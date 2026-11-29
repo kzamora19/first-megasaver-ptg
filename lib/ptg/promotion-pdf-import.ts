@@ -108,6 +108,14 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
     rows.push(row);
   }
   const savedByKey = new Map(saved.map(row => [sourceKey(row.branch_id, row.barcode, row.source_name, row.source_page, row.source_excerpt), row]));
+  // JSONB does not preserve object key order. Compare the component fields rather
+  // than relying on JSON.stringify of raw database objects.
+  const sameComponents = (previous: unknown, next: PromotionComponent[]) => Array.isArray(previous) &&
+    previous.length === next.length && next.every((part,index) => {
+      const saved = previous[index];
+      return saved && saved.id === part.id && saved.barcode === part.barcode &&
+        saved.quantity === part.quantity && saved.free === part.free;
+    });
   const selectedCodes = new Set(rows.map(row => code(row.barcode)).filter(Boolean));
   let alreadySaved = 0;
   const validDate = (value: string) => {
@@ -163,8 +171,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
 
   if (selection.sales) for (const branch of branches) {
     const available = catalog.filter(product => product.branch_id === branch.id);
-    const alreadyPresent = new Set(saved.filter(row => row.branch_id === branch.id)
-      .map(row => code(row.barcode)).filter(barcode => selectedCodes.has(barcode)));
+    const alreadyPresent = new Set<string>();
     const approved = [];
     for (const item of matchPromotionComponents(rows, available)) {
       const row = item.row as PromotionPdfOffer;
@@ -174,9 +181,10 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
       const prior = equivalents.get(row)!.map(source => savedByKey.get(sourceKey(branch.id, source.barcode, source.sourceName, source.sourcePage, source.sourceExcerpt))).find(previous =>
         previous && previous.valid_from === row.validFrom && previous.valid_to === row.validTo &&
         previous.memo_srp === row.memoSrp && previous.tag_price === row.tagPrice && previous.description === description &&
-        previous.price_conflict === false && JSON.stringify(previous.components) === JSON.stringify(item.components));
+        previous.price_conflict === false && sameComponents(previous.components,item.components));
       // Named imports must go through the destination so campaign metadata can be confirmed.
-      if (prior && !campaignFor(row)) {
+      if (prior && !campaignFor(row) && !row.printedMemoNumber) {
+        alreadyPresent.add(item.code);
         alreadySaved++;
         const dest = "Sales Tracker · " + branch.name;
         const savedMemo = alreadySavedByMemo.find(entry => entry.fileDigest === row.fileDigest && entry.destination === dest);
@@ -192,9 +200,12 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
         p_components: item.components, p_memo_srp: row.memoSrp, p_tag_price: row.tagPrice,
       });
     }
-    const ready = new Set(approved.map(offer => offer.p_barcode).filter(barcode => !alreadyPresent.has(barcode)));
+    const ready = new Set(approved.map(offer => offer.p_barcode));
+    // A barcode with a pending distinct offer is not fully confirmed yet.
+    for (const barcode of ready) alreadyPresent.delete(barcode);
+    const reviewedCodes = new Set([...alreadyPresent,...ready]);
     coverage.push({ branch: branch.name, total: selectedCodes.size, alreadyPresent: alreadyPresent.size,
-      ready: ready.size, needsReview: selectedCodes.size - alreadyPresent.size - ready.size });
+      ready: ready.size, needsReview: [...selectedCodes].filter(barcode => !reviewedCodes.has(barcode)).length });
     const byMemo = new Map<string, typeof approved>();
     for (const offer of approved) {
       const group = byMemo.get(offer.fileDigest) ?? [];
@@ -207,8 +218,8 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
       const payload = group.map(({fileDigest: _digest, campaign: _campaign, memoNumber: _memo, ...offer}) => offer);
       jobs.push({ key: branch.id + "-" + fileDigest + "-" + index, label: group.length + " promo offers · " + first.p_source_name, scope: "Sales Tracker · " + branch.name,
         target: "sales", state: "pending", promotion: { fileDigest, sourceFile: first.p_source_name, campaign: first.campaign, memoNumber: first.memoNumber }, sales: {
-          label: branch.name, rpc: first.campaign ? "import_named_source_priced_promotions" : "import_source_priced_promotions", status: "pending",
-          params: { p_branch: branch.id, p_offers: payload, ...(first.campaign ? { p_campaign: first.campaign, p_memo_number: first.memoNumber, p_file_digest: fileDigest } : {}) },
+          label: branch.name, rpc: "import_named_source_priced_promotions", status: "pending",
+          params: { p_branch: branch.id, p_offers: payload, p_campaign: first.campaign, p_memo_number: first.memoNumber, p_file_digest: fileDigest },
         } });
     }
   }
