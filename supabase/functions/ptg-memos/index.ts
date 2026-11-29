@@ -104,6 +104,25 @@ Deno.serve(async request => {
       if (error) return respond(origin, fail("Branch list unavailable."), 503);
       return respond(origin,{ok:true,branches:data});
     }
+    if (["registry-offers","registry-reconcile"].includes(requestedAction)) {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin,fail("System Admin access required."),403);
+      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin,fail("Registry not enabled."),503);
+      const params: Record<string,unknown> = {p_actor:session.userId};
+      let rpc = "promotion_registry_admin_offers";
+      if (requestedAction === "registry-offers") {
+        if (typeof body.barcode !== "string" || !body.barcode.trim() || body.barcode.length > 80 || typeof body.branchCode !== "string" || !body.branchCode.trim())
+          return respond(origin,fail("Exact barcode and branch required."),400);
+        params.p_barcode=body.barcode;params.p_branch=body.branchCode;
+      } else {
+        rpc="promotion_registry_reconciliation";
+        if (!Number.isSafeInteger(body.offset??0) || Number(body.offset??0)<0 || Number(body.offset??0)>50000)
+          return respond(origin,fail("Invalid audit page."),400);
+        params.p_offset=body.offset??0;
+      }
+      const {data,error}=await admin.rpc(rpc,params);
+      if(error||!data)return respond(origin,fail("Registry review unavailable."),error?.code==="22023"?400:503);
+      return respond(origin,{ok:true,review:data});
+    }
     if (["registry-revert","registry-override"].includes(requestedAction)) {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
       if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin, fail("Registry not enabled."), 503);
