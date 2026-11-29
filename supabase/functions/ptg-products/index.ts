@@ -208,24 +208,25 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
       .select("central_offer_id,source_digest").eq("central_offer_id",body.offerId)
       .eq("branch_id",branchId).eq("source_digest",offer.source_digest).is("revoked_at",null).maybeSingle();
     if(matchError||!match)return respond(origin,fail("Manager-reviewed branch match required."),409);
-    const secret=Deno.env.get("PTG_REGISTRY_SALES_TICKET_BRIDGE_SECRET")??"";
-    if(secret.length<32)return respond(origin,fail("Trusted ticket bridge is not configured."),503);
-    const target=new URL(salesUrl);
-    if(target.protocol!=="https:"||!/^([a-z0-9]{20})\.supabase\.co$/.test(target.hostname)||target.username||target.password||target.port||target.pathname!=="/"||target.search||target.hash)
-      return respond(origin,fail("Trusted Sales endpoint is not configured."),503);
+    // The Sales project pulls a receipt directly from this pinned HTTPS
+    // endpoint using the same verified Sales user JWT. It never accepts a
+    // receipt supplied by a browser, so a shared cross-project secret is unnecessary.
     const {data:receipt,error:receiptError}=await admin.rpc("promotion_registry_authorize_sale",{p_ticket:body.ticketId,p_actor:auth.user.id,
       p_branch:branch.code,p_offer:body.offerId,p_barcode:barcode,p_sold_on:body.soldOn});
     if(receiptError||!receipt)return respond(origin,fail("Central offer authorization unavailable."),receiptError?.code==="22023"?409:503);
-    try{
-      const response=await fetch(new URL("/functions/v1/central-promotion-ticket",target),{
-        method:"POST",headers:{"Content-Type":"application/json","apikey":salesKey,"Authorization":authorization,"x-central-promotion-bridge":secret},
-        body:JSON.stringify({branchId,authorization:receipt}),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)
-      });
-      const result=await response.json();
-      if(!response.ok||result.ok!==true||result.ticket?.ticket_id!==body.ticketId)
-        return respond(origin,fail("Ticket installation not confirmed. Retry the same ticket identifier or reconcile its receipt."),response.status===409?409:503);
-      return respond(origin,{ok:true,ticket:result.ticket});
-    }catch{return respond(origin,fail("Ticket installation outcome uncertain. Retry the same ticket identifier; do not create a new sale."),503);}
+    const c=receipt.candidate;
+    if(!c||receipt.ticket_id!==body.ticketId||receipt.actor_id!==auth.user.id||receipt.branch_code!==branch.code||c.offer_id!==body.offerId||c.barcode!==barcode)
+      return respond(origin,fail("Central authorization receipt failed identity validation."),503);
+    // Restrict the receipt to the sale snapshot contract. No raw PDF excerpt,
+    // cash, private installments or service credentials are returned.
+    return respond(origin,{ok:true,authorization:{
+      ticket_id:receipt.ticket_id,actor_id:receipt.actor_id,branch_code:receipt.branch_code,sold_on:receipt.sold_on,
+      issued_at:receipt.issued_at,expires_at:receipt.expires_at,source_digest:receipt.source_digest,
+      candidate:{offer_id:c.offer_id,memo_id:c.memo_id,barcode:c.barcode,description:c.description,
+        valid_from:c.valid_from,valid_to:c.valid_to,tag_price:c.tag_price,memo_srp:c.memo_srp,campaign:c.campaign,
+        source_file:c.source_file,source_page:c.source_page,
+        source_excerpt:"Central source SHA-256 "+receipt.source_digest+", page "+c.source_page,price_conflict:c.price_conflict}
+    }});
   }
   return respond(origin,{ok:true,offers,preview:true,branchCode:branch.code});
 }
