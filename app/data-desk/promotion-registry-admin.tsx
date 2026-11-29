@@ -5,7 +5,7 @@ import {getPtgAppSessionId} from "@/lib/ptg/auth-client";
 
 type Branch={branch_code:string;branch_name:string};
 type Override={mode:string;tag_price:number|null;cash_price:number|null;reason:string};
-type Offer={offer_id:string;memo_number:string;source_file:string;campaign:string;barcode:string;description:string;source_page:number;valid_from:string;valid_to:string;tag_price:number|null;cash_price:number|null;revoked_at:string|null;base_applicable:boolean;branch_override:Override|null};
+type Offer={offer_id:string;memo_number:string;source_file:string;campaign:string;barcode:string;description:string;source_page:number;valid_from:string;valid_to:string;tag_price:number|null;cash_price:number|null;revoked_at:string|null;base_applicable:boolean;branch_override:Override|null;marketing_approval?:{id:string;advertised_price:number;approved_at:string;evidence:string;current:boolean}|null};
 type Legacy={id:string;memo_id:string;source_file:string;period:string;actual_rows:number;registry_rows:number;campaign:string|null;registry_campaign:string|null;status:string};
 type Mode="include"|"exclude"|"price"|"inherit";
 const money=(n:number|null|undefined)=>n==null?"—":new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(n);
@@ -59,7 +59,7 @@ export default function PromotionRegistryAdmin({verifyPtg,disabled=false}:{verif
    try {
     const result=await request("registry-ad-approval",{offerId:current.offer_id,branchCode:branch,decision,price:decision==="approve"?Number(adPrice):null,evidence:adEvidence.trim()});
     if(result.ok!==true)throw Error("Advertising approval receipt unavailable.");
-    setAdConfirmed(false);setAdPrice("");setAdEvidence("");
+    await loadOffers();setAdConfirmed(false);setAdPrice("");setAdEvidence("");
     setMessage(decision==="approve"?"Advertising amount authorized. MegaPost checks current eligibility on export.":"Advertising authorization retired.");
    } catch(e){setUncertain(true);setAdConfirmed(false);throw e;}
   });
@@ -84,7 +84,8 @@ export default function PromotionRegistryAdmin({verifyPtg,disabled=false}:{verif
     {offers.map(o=><div key={o.offer_id}><label><input type="radio" name="admin-registry-offer" disabled={!!o.revoked_at||uncertain} checked={selected===o.offer_id} onChange={()=>choose(o)}/>
      {o.description} · {o.campaign||"Promotion"} · {money(o.tag_price)} · {date(o.valid_from)} to {date(o.valid_to)}</label>
      <p>{o.memo_number||"Unnumbered memo"} · {o.source_file}, page {o.source_page} · Base scope: {o.base_applicable?"Applicable":"Not applicable"} · {o.revoked_at?"Reverted":o.branch_override?.mode||"Inherit"}
-     {o.branch_override&&<> · Override Tag {money(o.branch_override.tag_price)} · Cash {money(o.branch_override.cash_price)} · {o.branch_override.reason}</>}</p></div>)}
+     {o.branch_override&&<> · Override Tag {money(o.branch_override.tag_price)} · Cash {money(o.branch_override.cash_price)} · {o.branch_override.reason}</>}
+     {o.marketing_approval&&<> · Advertising approval: {money(o.marketing_approval.advertised_price)} · {o.marketing_approval.current?"Current":"Stale — review required"}</>}</p></div>)}
     {current&&<div>
      <label>Exception <select disabled={uncertain} value={mode} onChange={e=>{setMode(e.target.value as Mode);setConfirmed(false);}}>
       <option value="inherit">Restore inherited scope / prices</option><option value="include">Include this branch</option><option value="exclude">Exclude this branch</option><option value="price" disabled={!current.base_applicable}>Override prices for applicable branch</option></select></label>
