@@ -101,7 +101,7 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
   const next=asBatch(await request("registry-status",{batchId:id}));
   setBatch(next);setUncertain(false);return next;
  }
- async function process(next:Batch) {
+ async function processMemos(next:Batch) {
   stop.current=false;
   for(const job of next.jobs) {
    if(stop.current||next.cancelled)break;
@@ -132,7 +132,7 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
    try {
     const receipt=asBatch(await request("registry-create",{batchId:id,memos}));
     pendingManifest.current=null;setBatch(receipt);setConfirmed(false);
-    await process(receipt);
+    await processMemos(receipt);
    } catch(e){setUncertain(true);throw e;}
   });
  }
@@ -156,7 +156,7 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
  async function resume() {
   if(!batch||batch.reverted||uncertain)return;
   await task(async()=>{
-   try{const next=asBatch(await request("registry-control",{batchId:batch.batch_id,control:"resume"}));setBatch(next);await process(next);}
+   try{const next=asBatch(await request("registry-control",{batchId:batch.batch_id,control:"resume"}));setBatch(next);await processMemos(next);}
    catch(e){setUncertain(true);throw e;}
   });
  }
