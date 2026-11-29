@@ -105,6 +105,10 @@ export default function StudioLaunchPage(){
       <>
         <p>Signed in as <strong>{account?.displayName||"PTG user"}</strong></p>
         <div style={{display:"grid",gap:16,gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))"}}>
+          {!requestedStudio&&process.env.NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO==="true"&&<div className="panel" style={{padding:16}}>
+            <h2>MegaPost Studio</h2><p>Review central promotion offers and prepare social-media caption drafts.</p>
+            <Link className="admin-button" href="/studios/megapost/">Open MegaPost Studio</Link>
+          </div>}
           {(requestedStudio?[requestedStudio]:(Object.keys(destinations) as Studio[])).map(studio=><div key={studio} className="panel" style={{padding:16,outline:requestedStudio===studio?"2px solid #355ee8":undefined}}>
             <h2>{destinations[studio].name}</h2><p>{destinations[studio].summary}</p>
             <button type="button" className="admin-button" disabled={busy!==null||!destinations[studio].url} onClick={()=>void launch(studio)}>
