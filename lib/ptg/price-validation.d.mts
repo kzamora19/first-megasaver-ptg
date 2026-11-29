@@ -15,3 +15,5 @@ export interface ProductPriceInput {
 }
 export function checkProductPrice(product: ProductPriceInput | null | undefined, today: string): PriceCheckIssue[];
 export function philippineToday(date?: Date): string;
+
+export function formatPromotionPeriod(period?: string | null): string;

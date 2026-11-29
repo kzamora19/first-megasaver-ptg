@@ -8,6 +8,7 @@ import { requestPtgLogos, usesEdgeAssets } from "@/lib/ptg/edge-assets";
 import { invokePtgData, usesEdgeData } from "@/lib/ptg/edge-api";
 import { withBasePath } from "@/lib/base-path";
 import { checkProductPrice, philippineToday } from "@/lib/ptg/price-validation.mjs";
+import { formatPromotionPeriod } from "@/lib/ptg/price-validation.mjs";
 import { reviewOfferConflicts, reviewInstallments } from "@/lib/ptg/price-conflicts.mjs";
 import { summarizePrintQueue } from "@/lib/ptg/print-queue-checks.mjs";
 import { visibleOffersForBarcode, memoEntriesForOffer } from "@/lib/ptg/offer-comparison.mjs";
@@ -176,7 +177,7 @@ function MemoSummary({ product }: { product: Product }) {
   const memo = memoInfo(product);
   const label = memoLabel(memo, product);
   if (!label) return null;
-  return <><br /><small>{product.campaign && <strong>{product.campaign} · </strong>}{label}{memo?.period ? <> · {memo.period}</> : null}{product.campaign === "SUBDEALER" && <> · <strong>{subdealerLifecycleLabel(product)}</strong></>}</small></>;
+  return <><br /><small>{product.campaign && <strong>{product.campaign} · </strong>}{label}{memo?.period ? <> · {formatPromotionPeriod(memo.period)}</> : null}{product.campaign === "SUBDEALER" && <> · <strong>{subdealerLifecycleLabel(product)}</strong></>}</small></>;
 }
 function SearchOfferLabel({ product }: { product: Product }) {
   const memo = memoInfo(product);
@@ -770,7 +771,7 @@ export default function ProductSearch({
             }}><option value="">All promotions</option>{campaigns.map(name => <option key={name} value={name}>{name}</option>)}</select></label>}
             <div className="legacy-memo-info">
               <label>MEMO_ID<input readOnly value={memoLabel(currentMemo, activeProduct)} /></label>
-              <label>PERIOD<input readOnly value={currentMemo?.period || ""} /></label>
+              <label>PERIOD<input readOnly value={formatPromotionPeriod(currentMemo?.period)} /></label>
               <label>IMPORT_DATE<input readOnly value={currentMemo?.created_at ? new Date(currentMemo.created_at).toLocaleDateString("en-US") : ""} /></label>
             </div>
           </div>
@@ -1094,12 +1095,12 @@ export default function ProductSearch({
           <dt>Status</dt><dd>{displayStatus(detailProduct)}</dd>
           {detailMemo && <>
             <dt>Memo ID</dt><dd>{memoLabel(detailMemo, detailProduct) || "—"}</dd>
-            <dt>Period</dt><dd>{detailMemo.period || "—"}</dd>
+            <dt>Period</dt><dd>{formatPromotionPeriod(detailMemo.period) || "—"}</dd>
             <dt>Import date</dt><dd>{detailMemo.created_at ? new Date(detailMemo.created_at).toLocaleDateString("en-US") : "—"}</dd>
           </>}
           {detailProduct.campaign === "7MBDS" && detailProduct.selling_starts_on && detailProduct.selling_ends_on && <>
             <dt>Selling period</dt>
-            <dd>{offerDate(detailProduct.selling_starts_on)}–{offerDate(detailProduct.selling_ends_on)}
+            <dd>{formatPromotionPeriod(detailProduct.selling_starts_on + " to " + detailProduct.selling_ends_on)}
               {detailProduct.early_print_only && <> · Early printing only</>}
             </dd>
           </>}
@@ -1111,7 +1112,7 @@ export default function ProductSearch({
             <p>These are references returned with the selected record, not a complete import or replacement history.</p>
             <ul>{memos.map((memo, index) => <li key={(memo.memo_id || "memo") + ":" + index}>
               <strong>{memoLabel(memo, detailProduct) || "Unnumbered memo"}</strong>
-              {memo.period ? " · " + memo.period : ""}
+              {memo.period ? " · " + formatPromotionPeriod(memo.period) : ""}
               {memo.created_at ? " · Imported " + new Date(memo.created_at).toLocaleDateString("en-PH") : ""}
             </li>)}</ul>
           </section> : null;
