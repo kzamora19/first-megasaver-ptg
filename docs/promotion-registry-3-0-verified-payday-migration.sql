@@ -123,7 +123,7 @@ create trigger registry_verified_memo_insert_guard before insert on promotion_re
 -- memo can only be retried as an exact complete source-cell proof.
 alter function public.promotion_registry_import_memo(uuid,text,text,text,text,text,text[],jsonb) set schema promotion_registry;
 create function public.promotion_registry_import_memo(p_actor uuid,p_digest text,p_file text,p_number text,p_campaign text,p_scope text,p_codes text[],p_offers jsonb)
-returns jsonb language plpgsql security invoker set search_path='' as $
+returns jsonb language plpgsql security invoker set search_path='' as $$
 declare v_receipt promotion_registry.legacy_migration_receipts%rowtype; v_memo promotion_registry.memos%rowtype; v_count int; v_hash text;
 begin
  perform promotion_registry.require_admin(p_actor);
@@ -170,7 +170,7 @@ begin
  end if;
  insert into promotion_registry.audit(memo_id,actor,action,details) values(v_memo.id,p_actor,'retry',jsonb_build_object('added',0,'skipped',jsonb_array_length(p_offers),'verified_source',true,'source_row_hash',v_hash));
  return jsonb_build_object('memo_id',v_memo.id,'added',0,'skipped',jsonb_array_length(p_offers),'verified_source',true);
-end;$;
+end;$$;
 revoke all on function public.promotion_registry_import_memo(uuid,text,text,text,text,text,text[],jsonb) from public,anon,authenticated;
 grant execute on function public.promotion_registry_import_memo(uuid,text,text,text,text,text,text[],jsonb) to service_role;
 
