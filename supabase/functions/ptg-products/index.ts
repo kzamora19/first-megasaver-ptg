@@ -191,7 +191,7 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
   return respond(origin,{ok:true,offers,preview:true,branchCode:branch.code});
 }
 
-async function registryCandidates(origin: string, session: ActiveSession, body: Record<string, unknown>) {
+async function registryCandidates(origin: string, session: ActiveSession, body: Record<string, unknown>, marketing = false) {
   if (session.mustChangePassword || !["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
     return respond(origin,fail("PTG access required."),403);
   if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_READ") !== "true")
@@ -211,8 +211,8 @@ async function registryCandidates(origin: string, session: ActiveSession, body: 
   const offers=data.map((o:Record<string,unknown>)=>({offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,description:o.description,
     valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,memo_srp:o.memo_srp,campaign:o.campaign,
     source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,
-    ...(canSeeCash?{cash_price:o.cash_price}:{}),
-    ...(session.role==="SYSTEM_ADMIN"?{source_excerpt:o.source_excerpt,restrictions:o.restrictions,installments:o.installments}:{})}));
+    ...(!marketing&&canSeeCash?{cash_price:o.cash_price}:{}),
+    ...(!marketing&&session.role==="SYSTEM_ADMIN"?{source_excerpt:o.source_excerpt,restrictions:o.restrictions,installments:o.installments}:{})}));
   return respond(origin,{ok:true,branchCode:branch.branch_code,offers,preview:true});
 }
 
@@ -387,7 +387,7 @@ Deno.serve(async request => {
           return respond(origin,fail("MegaPost Studio is not enabled."),503);
         if (!(session.role==="SYSTEM_ADMIN"||session.role==="BRANCH_ADMIN"||(session.role==="BRANCH_USER"&&session.legacyRole.trim().toUpperCase()==="TEAM LEADER")))
           return respond(origin,fail("Team Leader or higher access required."),403);
-        return await registryCandidates(origin,session,body);
+        return await registryCandidates(origin,session,body,true);
       case "inventory": return await productInventory(origin, session, body, request);
       case "insights": return await productInsights(origin, session, body, request);
       case "master-search": return await searchProductMaster(origin, session, body);
