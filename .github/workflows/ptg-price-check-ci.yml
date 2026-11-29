@@ -9,6 +9,8 @@ on:
       - 'app/price-memos/import/**'
       - 'lib/ptg/**'
       - 'supabase/functions/ptg-memos/index.ts'
+      - 'supabase/functions/ptg-products/index.ts'
+      - '.github/workflows/deploy-pages.yml'
       - 'supabase/migrations/20261118093000_append_only_memo_price_revisions.sql'
       - '.github/workflows/ptg-price-check-ci.yml'
   workflow_dispatch:
@@ -42,6 +44,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_test
           NEXT_PUBLIC_PTG_USE_EDGE_AUTH: "true"
           NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
+          NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "true"
+          NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "true"
       - name: Install real browser and PDF inspection tools
         run: |
           npm install --no-save --no-audit --no-fund --ignore-scripts playwright@1.56.1
