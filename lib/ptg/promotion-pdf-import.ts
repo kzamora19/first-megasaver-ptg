@@ -121,8 +121,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
     ...(!code(row.barcode) ? ["Missing barcode."] : []),
     ...([row.memoSrp, row.cashPayment, row.tagPrice, ...row.installments.map(term => term.amount)]
       .some(value => value != null && (!Number.isFinite(value) || value < 0)) ? ["Invalid printed price."] : []),
-    ...(!(row.tagPrice != null && row.tagPrice > 0) && !(row.cashPayment != null && row.cashPayment > 0)
-      ? ["No positive tagged or cash sale price."] : []),
+    ...(!(row.tagPrice != null && row.tagPrice > 0) ? ["Confirm the Tag This price; a cash-only price must not be substituted automatically."] : []),
   ].join(" ");
 
   if (selection.ptg) {
@@ -141,7 +140,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
         brand, category: row.category, barcode: code(row.barcode), model: row.description,
         remarks: row.remarks || row.category, period, source_file: row.sourceName,
         srp: row.memoSrp ?? 0, cash_payment: row.cashPayment ?? 0,
-        tag_this: row.tagPrice ?? row.cashPayment, ...installments,
+        tag_this: row.tagPrice, ...installments,
         eligible_for_price_tag: true, price_tag_status: "ELIGIBLE",
       });
       memoGroups.set(key, group);
@@ -176,7 +175,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
         p_barcode: item.code, p_description: [row.description, row.remarks].filter(Boolean).join(" · "),
         p_valid_from: row.validFrom || null, p_valid_to: row.validTo, p_price_conflict: false,
         p_source_name: row.sourceName, p_source_page: row.sourcePage, p_source_excerpt: row.sourceExcerpt,
-        p_components: item.components, p_memo_srp: row.memoSrp, p_tag_price: row.tagPrice ?? row.cashPayment ?? null,
+        p_components: item.components, p_memo_srp: row.memoSrp, p_tag_price: row.tagPrice,
       });
     }
     const ready = new Set(approved.map(offer => offer.p_barcode).filter(barcode => !alreadyPresent.has(barcode)));
