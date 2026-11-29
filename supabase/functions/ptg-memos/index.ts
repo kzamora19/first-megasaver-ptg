@@ -97,6 +97,13 @@ Deno.serve(async request => {
     }
     const body = await request.json() as Record<string, unknown>;
     const requestedAction = clean(body.action, 20).toLowerCase();
+    if (requestedAction === "registry-branches") {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
+      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin, fail("Registry not enabled."), 503);
+      const {data,error} = await admin.from("branches").select("branch_code,branch_name").eq("status","ACTIVE").order("branch_name");
+      if (error) return respond(origin, fail("Branch list unavailable."), 503);
+      return respond(origin,{ok:true,branches:data});
+    }
     // Registry 3.0 is opt-in until every consumer has completed compatibility testing.
     if (["registry-create", "registry-status", "registry-process", "registry-control"].includes(requestedAction)) {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
