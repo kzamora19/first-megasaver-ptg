@@ -4,9 +4,9 @@ import { useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
-import { runBatch, type Branch } from "@/lib/ptg/batch-import";
+import { runBatch, type BatchJob, type Branch } from "@/lib/ptg/batch-import";
 import { competingPromotionPrices, planPromotionPdfImport, type CatalogProduct, type SavedPromotion } from "@/lib/ptg/promotion-pdf-import";
-import { downloadPromotionWorkbook, readPromotionPdfs } from "@/lib/ptg/promotion-pdf-workbook";
+import { downloadPromotionImportReport, downloadPromotionWorkbook, readPromotionPdfs } from "@/lib/ptg/promotion-pdf-workbook";
 
 const mb = 1024 * 1024;
 const live = (process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_PDF_WRITES ??
@@ -14,6 +14,8 @@ const live = (process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_PDF_WRITES ??
 const pesos = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
+type PromotionHistoryEvent = { id: string; memoId: string; printedMemoNumber: string; campaign: string; sourceFile: string; period: string; createdAt: string; importedBy: string; action: string; added: number | null; skipped: number | null; total: number | null };
+type SalesHistoryEvent = {file_digest:string;branch_id:string;branch_name:string;memo_number:string;campaign:string;source_name:string;valid_from:string|null;valid_to:string|null;linked_by:string;importer:string;linked_at:string;offers:number;revoked_offers:number};
 type Props = { verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
 
 export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props) {
@@ -23,8 +25,23 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
   const [error, setError] = useState("");
   const [result, setResult] = useState<Awaited<ReturnType<typeof readPromotionPdfs>>>();
   const [excluded, setExcluded] = useState(new Set<string>());
-  const competingPrices = useMemo(() => result ? competingPromotionPrices(result.offers) : [], [result]);
-  const [destinations, setDestinations] = useState({ sales: true, ptg: true, start: "", end: "", barcode: "" });
+  const [excludedFiles, setExcludedFiles] = useState(new Set<string>());
+  const [currentJob, setCurrentJob] = useState("");
+  const [history, setHistory] = useState<PromotionHistoryEvent[]>([]);
+  const [historyError, setHistoryError] = useState("");
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [historyMore, setHistoryMore] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [renameValues, setRenameValues] = useState<Record<string,string>>({});
+  const [salesHistory,setSalesHistory] = useState<SalesHistoryEvent[]>([]);
+  const [salesHistoryBusy,setSalesHistoryBusy] = useState(false);
+  const [salesHistoryError,setSalesHistoryError] = useState("");
+  const [salesHistoryOffset,setSalesHistoryOffset] = useState(0);
+  const [salesHistoryMore,setSalesHistoryMore] = useState(false);
+  const [salesRenameValues,setSalesRenameValues] = useState<Record<string,string>>({});
+  const [existingCampaigns,setExistingCampaigns] = useState<string[]>([]);
+  const competingPrices = useMemo(() => result ? competingPromotionPrices(result.offers.filter(offer => !excludedFiles.has(offer.fileDigest))) : [], [result, excludedFiles]);
+  const [destinations, setDestinations] = useState({ sales: true, ptg: true, start: "", end: "", barcode: "", campaign: "", campaignOverrides: {} as Record<string,string> });
   const [review, setReview] = useState<Awaited<ReturnType<typeof planPromotionPdfImport>> & { scope?: Scope }>();
   const [confirmed, setConfirmed] = useState(false);
   const [exceptionQuery, setExceptionQuery] = useState("");
@@ -57,6 +74,119 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     return total + (Array.isArray(rows) ? rows.length : 0);
   }, 0);
 
+  const countJob = (job: BatchJob) => {
+    const rows = job.ptg?.body.products ?? job.sales?.params.p_offers;
+    return Array.isArray(rows) ? rows.length : 0;
+  };
+  const summaries = useMemo(() => (result?.memos ?? []).map(memo => {
+    const jobs = memo.state === "read" ? (review?.jobs ?? []).filter(job => job.promotion?.fileDigest === memo.digest) : [];
+    const errors = memo.state === "read" ? (review?.exceptions ?? []).filter(item => item.fileDigest === memo.digest) : [];
+    const prior = memo.state === "read" ? (review?.alreadySavedByMemo ?? []).filter(item => item.fileDigest === memo.digest) : [];
+    const selected = memo.state === "read" && !excludedFiles.has(memo.digest);
+    const added = jobs.reduce((sum,job) => sum + (job.resultCounts?.added ?? 0),0);
+    const skipped = jobs.reduce((sum,job) => sum + (job.resultCounts?.skipped ?? 0),0) + prior.reduce((sum,item) => sum + item.count,0);
+    const ready = jobs.filter(job => job.state === "pending" || job.state === "blocked").reduce((sum,job) => sum + countJob(job),0);
+    const blocked = jobs.filter(job => job.state === "blocked").length;
+    const unconfirmed = jobs.filter(job => job.state === "verify").length;
+    const active = jobs.some(job => job.key === currentJob);
+    const status = memo.state === "duplicate" ? "Duplicate file" : memo.state === "reference" ? "Reference only" : memo.state === "failed" ? "Failed" : memo.state === "empty" ? "Needs review" :
+      !selected ? "Excluded" : !review ? "Awaiting review" : active ? "Importing" : unconfirmed ? "Verify result" :
+      added + skipped > 0 && (ready > 0 || errors.length > 0 || memo.notes > 0) ? "Partial" :
+      blocked ? "Failed" : ready ? "Ready" : errors.length || memo.notes ? "Needs review" : added ? "Imported" : skipped ? "Skipped" : "No selected offers";
+    const campaign = (destinations.campaignOverrides[memo.digest] ?? destinations.campaign).trim();
+    const period = [memo.validFrom || destinations.start, memo.validTo || destinations.end].filter(Boolean).join(" to ");
+    const scopes = [...new Set([...jobs.map(job => job.scope),...errors.map(item => item.destination),...prior.map(item => item.destination)])];
+    const detail = scopes.map(scope => {
+      const matching = jobs.filter(job => job.scope === scope);
+      return { scope, added: matching.reduce((sum,job) => sum + (job.resultCounts?.added ?? 0),0),
+        skipped: matching.reduce((sum,job) => sum + (job.resultCounts?.skipped ?? 0),0) + prior.filter(item => item.destination === scope).reduce((sum,item) => sum + item.count,0),
+        ready: matching.filter(job => job.state === "pending" || job.state === "blocked").reduce((sum,job) => sum + countJob(job),0),
+        issues: errors.filter(item => item.destination === scope).length,
+        states: matching.map(job => job.state + (job.detail ? ": " + job.detail : "")).join(" · ") };
+    });
+    return { memo, selected, jobs, errors, added, skipped, ready, blocked, unconfirmed, status, campaign, period, detail };
+  }),[result,review,excludedFiles,currentJob,destinations]);
+  const suggestedNames = [...new Set((result?.memos ?? []).filter(memo => memo.state === "read" || memo.state === "reference").map(memo => memo.suggestedCampaign).filter(Boolean))];
+  const readyMemoCount = summaries.filter(row => row.ready > 0 && !row.unconfirmed).length;
+
+  function report() {
+    downloadPromotionImportReport(
+      [["Memo number","Number source","Source file","Promotion","Period","Extracted rows","Pending destination rows","Newly saved","Already present / duplicates","Exceptions","Review notes","Status"],...summaries.map(row => [row.memo.memoNumber,row.memo.memoNumberSource,row.memo.name,row.campaign,row.period,row.memo.rows,row.ready,row.added,row.skipped,row.errors.length,row.memo.notes,row.status])],
+      [["Source file","Memo number","Destination","Newly saved","Already present / duplicates","Pending rows","Exceptions","Result"],...summaries.flatMap(row => row.detail.map(item => [row.memo.name,row.memo.memoNumber,item.scope,item.added,item.skipped,item.ready,item.issues,item.states]))],
+      [["Memo file","Destination","Barcode","Description","Page","Issue"],...(review?.exceptions ?? []).map(item => [item.file,item.destination,item.barcode,item.description,item.page,item.reason])]);
+  }
+
+  async function loadHistory(reset = true) {
+    if (historyBusy) return;
+    setHistoryBusy(true); setHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      const data = await invokePtgData("ptg-memos",{action:"promotion-history",offset:reset ? 0 : historyOffset});
+      if (!Array.isArray(data.events)) throw new Error("Import history unavailable.");
+      const events = data.events as PromotionHistoryEvent[];
+      setHistory(previous => reset ? events : [...previous,...events]);
+      setHistoryOffset(Number(data.nextOffset) || 0); setHistoryMore(data.hasMore === true);
+    } catch (failure) { setHistoryError(failure instanceof Error ? failure.message : "Unable to load PTG history."); }
+    finally { setHistoryBusy(false); }
+  }
+
+  async function renameCampaign(memoId: string, original: string) {
+    const name = (renameValues[memoId] ?? original).trim();
+    if (historyBusy || name.length > 80) return;
+    setHistoryBusy(true); setHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      await invokePtgData("ptg-memos",{action:"promotion-rename",memoId,campaign:name});
+      setHistory(previous => previous.map(item => item.memoId === memoId ? {...item,campaign:name.toUpperCase()} : item));
+      setRenameValues(previous => ({...previous,[memoId]:name.toUpperCase()}));
+    } catch (failure) { setHistoryError(failure instanceof Error ? failure.message : "Unable to update promotion name."); }
+    finally { setHistoryBusy(false); }
+  }
+
+  async function loadExistingCampaigns() {
+    if (historyBusy) return;
+    setHistoryBusy(true);setHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      const data=await invokePtgData("ptg-memos",{action:"promotion-campaigns"});
+      if (!Array.isArray(data.campaigns)) throw new Error("Existing promotion names unavailable.");
+      setExistingCampaigns(data.campaigns.filter((item):item is string=>typeof item==="string"));
+    } catch(failure){setHistoryError(failure instanceof Error?failure.message:"Unable to load promotion names.");}
+    finally{setHistoryBusy(false);}
+  }
+
+  async function loadSalesHistory(reset=true) {
+    if(salesHistoryBusy)return;
+    setSalesHistoryBusy(true);setSalesHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      const access=await verifySales();
+      const offset=reset?0:salesHistoryOffset;
+      const {data,error}=await access.client.rpc("sales_promotion_pdf_history",{p_offset:offset,p_limit:40});
+      if(error||!Array.isArray(data?.events))throw new Error(error?.message||"Sales Tracker import history unavailable.");
+      const events=(data.events as SalesHistoryEvent[]).slice(0,40);
+      setSalesHistory(previous=>reset?events:[...previous,...events]);
+      setSalesHistoryOffset(offset+events.length);setSalesHistoryMore(data.hasMore===true);
+    }catch(failure){setSalesHistoryError(failure instanceof Error?failure.message:"Unable to load Sales Tracker history.");}
+    finally{setSalesHistoryBusy(false);}
+  }
+
+  async function renameSalesCampaign(item:SalesHistoryEvent) {
+    const key=item.branch_id+"|"+item.file_digest;
+    const campaign=(salesRenameValues[key]??item.campaign).trim();
+    if(salesHistoryBusy||campaign.length>80)return;
+    setSalesHistoryBusy(true);setSalesHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      const access=await verifySales();
+      const {data,error}=await access.client.rpc("sales_rename_pdf_promotion",{p_branch:item.branch_id,p_file_digest:item.file_digest,p_campaign:campaign});
+      if(error||!Number.isInteger(data?.changed)||typeof data?.campaign!=="string")throw new Error(error?.message||"Sales Tracker could not confirm the metadata correction.");
+      setSalesHistory(previous=>previous.map(row=>row.branch_id===item.branch_id&&row.file_digest===item.file_digest&&row.revoked_offers===0?{...row,campaign:data.campaign}:row));
+      setSalesRenameValues(previous=>({...previous,[key]:data.campaign}));
+    }catch(failure){setSalesHistoryError(failure instanceof Error?failure.message:"Unable to correct Sales Tracker promotion name.");}
+    finally{setSalesHistoryBusy(false);}
+  }
+
   function changeSelection(next: Partial<typeof destinations>) {
     setDestinations(current => ({ ...current, ...next }));
     setReview(undefined);
@@ -69,6 +199,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     if (busy.current || !files.length) return;
     setResult(undefined);
     setExcluded(new Set());
+    setExcludedFiles(new Set());
+    setDestinations(current => ({...current,campaign:"",campaignOverrides:{}}));
     setReview(undefined);
     setConfirmed(false);
     setError("");
@@ -96,7 +228,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       const access = destinations.sales ? await verifySales() : undefined;
       const catalog: CatalogProduct[] = [];
       const saved: SavedPromotion[] = [];
-      const selectedOffers = result.offers.filter(offer => !excluded.has(offer.id));
+      const selectedOffers = result.offers.filter(offer => !excluded.has(offer.id) && !excludedFiles.has(offer.fileDigest));
       if (access) for (let first = 0; ; first += 1000) {
         const response = await access.client.from("products").select("branch_id,barcode,brand,model_description,srp")
           .in("branch_id", access.scope.branches.map(branch => branch.id)).eq("active", true)
@@ -109,7 +241,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         const files = [...new Set(selectedOffers.map(offer => offer.sourceName))];
         for (let index = 0; index < files.length; index += 10) {
           for (let first = 0; ; first += 1000) {
-            const response = await access.client.from("reviewed_promotions").select("branch_id,barcode,source_name,source_page,source_excerpt")
+            const response = await access.client.from("reviewed_promotions").select("branch_id,barcode,source_name,source_page,source_excerpt,valid_from,valid_to,memo_srp,tag_price,description,price_conflict,components")
               .in("branch_id", access.scope.branches.map(branch => branch.id)).in("source_name", files.slice(index, index + 10))
               .is("revoked_at", null).order("id").range(first, first + 999);
             if (response.error) throw new Error("Could not check offers already saved in Sales Tracker.");
@@ -127,14 +259,17 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     finally { busy.current = false; setProgress(""); }
   }
 
-  async function save() {
+  async function save(onlyMemo?: string) {
     if (!live || !review || !confirmed || !pending || uncertain || busy.current) return;
+    const selectedJobs = onlyMemo ? review.jobs.filter(job => job.promotion?.fileDigest === onlyMemo) : review.jobs;
+    if (!selectedJobs.some(job => job.state === "pending" || job.state === "blocked")) return;
     busy.current = true;
     setProgress("Importing approved promotion offers…");
     setError("");
     let sales: Access | undefined;
     try {
-      await runBatch(review.jobs, async job => {
+      await runBatch(selectedJobs, async job => {
+        setCurrentJob(job.key);
         await verifyPtg(sessionId);
         if (job.sales) {
           sales = await verifySales();
@@ -146,8 +281,11 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
             const result = await invokePtgData(job.ptg.functionName, job.ptg.body);
             const summary = result.summary as { skipped?: boolean; totalProducts?: number; addedProducts?: number } | undefined;
             if (!summary || !Number.isInteger(summary.totalProducts) || !Number.isInteger(summary.addedProducts) || (summary.addedProducts ?? -1) < 0 || (summary.addedProducts ?? 0) > (summary.totalProducts ?? 0) || Boolean(summary.skipped) !== (summary.addedProducts === 0)) throw new Error("PTG could not confirm its import.");
-            return summary.skipped ? { state: "skipped", detail: "Offers already imported." }
-              : { state: "saved", detail: summary.addedProducts + " newly saved · " + summary.totalProducts + " total in memo." };
+            const added = summary.addedProducts!;
+            if (added > countJob(job)) throw new Error("PTG returned inconsistent offer counts.");
+            const resultCounts = {added,skipped:countJob(job)-added};
+            return summary.skipped ? { state: "skipped", detail: "Offers already imported.",resultCounts }
+              : { state: "saved", detail: added + " newly saved · " + summary.totalProducts + " total in memo.",resultCounts };
           } catch (failure) {
             if (failure instanceof Error && "status" in failure && [400, 401, 403, 429].includes(Number(failure.status))) {
               return { state: "blocked", detail: failure.message };
@@ -161,10 +299,10 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
           if (/^[0-9A-Z]{5}$/.test(error.code ?? "")) return { state: "blocked", detail: error.message };
           throw new Error(error.message);
         }
-        if (!Number.isInteger(data?.imported) || !Number.isInteger(data?.skipped)) throw new Error("Sales Tracker could not confirm its import.");
-        return { state: data.imported ? "saved" : "skipped", detail: data.imported + " saved · " + data.skipped + " already present." };
-      }, jobs => setReview({ ...review, jobs }));
-    } finally { busy.current = false; setProgress(""); setConfirmed(false); }
+        if (!Number.isInteger(data?.imported) || !Number.isInteger(data?.skipped) || data.imported < 0 || data.skipped < 0 || data.imported + data.skipped !== countJob(job)) throw new Error("Sales Tracker could not confirm its import.");
+        return { state: data.imported ? "saved" : "skipped", detail: data.imported + " saved · " + data.skipped + " already present.",resultCounts:{added:data.imported,skipped:data.skipped} };
+      }, jobs => setReview(previous => previous ? {...previous,jobs:previous.jobs.map(job => jobs.find(updated => updated.key === job.key) ?? job)} : previous));
+    } finally { busy.current = false; setCurrentJob(""); setProgress(""); setConfirmed(false); }
   }
 
   return <main className="ptg-main">
@@ -183,15 +321,48 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       {progress && <p role="status">{progress}</p>}
       {error && <p role="alert">{error}</p>}
       {result && <>
-        <p role="status">{result.offerCount} offer rows converted · {result.reviewCount} review notes</p>
+        <section aria-label="Batch import summary" style={{border:"1px solid #cbd5e1",borderRadius:10,padding:16,background:"var(--card-bg, Canvas)",margin:"12px 0"}}>
+          <h2>Batch import summary</h2>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(108px,1fr))",gap:12}}>
+            {[["Files selected",result.memos.length],["Imported",summaries.filter(row => row.status === "Imported").length],["Partial",summaries.filter(row => row.status === "Partial").length],["Skipped / duplicate",summaries.filter(row => ["Skipped","Duplicate file"].includes(row.status)).length],["Failed / needs review",summaries.filter(row => ["Failed","Needs review","Verify result"].includes(row.status)).length],["Extracted product rows",result.offerCount],["Ready memos",readyMemoCount]].map(([label,value]) => <div key={label}><small>{label}</small><div style={{fontSize:"1.25rem",fontWeight:700}}>{value}</div></div>)}
+          </div>
+        </section>
+        <h2>Memo summary</h2>
+        <div style={{overflowX:"auto"}}>
+          <table className="admin-table" style={{width:"100%",borderCollapse:"collapse"}}>
+            <thead><tr><th scope="col">Select</th><th scope="col">Memo no.</th><th scope="col">Period</th><th scope="col">Source file / Promotion</th><th scope="col">Products</th><th scope="col">Status</th></tr></thead>
+            <tbody>{summaries.map(row => <tr key={row.memo.id} style={{borderBottom:"1px solid #cbd5e1",verticalAlign:"top"}}>
+              <td style={{padding:8}}><input aria-label={"Include "+row.memo.name} type="checkbox" checked={row.selected} disabled={row.memo.state !== "read" || Boolean(progress) || uncertain || started} onChange={event => {const next = new Set(excludedFiles); if (event.target.checked) next.delete(row.memo.digest); else next.add(row.memo.digest);setExcludedFiles(next);changeSelection({});}} /></td>
+              <td style={{padding:8}}>{row.memo.memoNumber || "—"}{row.memo.memoNumberSource === "filename" && <div><small>From filename</small></div>}</td>
+              <td style={{padding:8}}>{row.period || "—"}</td>
+              <td style={{padding:8}}><strong>{row.memo.name}</strong><div><small>{row.campaign || "Unnamed promotion"}</small></div>
+                {row.memo.state === "read" && <details><summary>Promotion override</summary><label>Promotion name <input type="text" maxLength={80} value={destinations.campaignOverrides[row.memo.digest] ?? ""} placeholder="Use batch name" disabled={Boolean(progress) || uncertain || started} onChange={event => {const next={...destinations.campaignOverrides};if(event.target.value) next[row.memo.digest]=event.target.value;else delete next[row.memo.digest];changeSelection({campaignOverrides:next});}} /></label></details>}
+                {(row.detail.length > 0 || row.memo.issue || row.memo.notes > 0) && <details><summary>View memo details</summary>
+                  {row.memo.issue && <p>{row.memo.issue}</p>}
+                  {row.memo.notes > 0 && <p>{row.memo.notes} PDF review notes. See the reference workbook.</p>}
+                  {row.detail.map(item => <p key={item.scope}><strong>{item.scope}</strong><br />{item.added} saved · {item.skipped} already present / duplicate · {item.ready} pending · {item.issues} exceptions{item.states && <><br /><small>{item.states}</small></>}</p>)}
+                  {row.ready > 0 && <button type="button" className="admin-button" disabled={!live || !confirmed || Boolean(progress) || uncertain} onClick={() => void save(row.memo.digest)}>Import / retry this memo</button>}
+                </details>}
+              </td>
+              <td style={{padding:8}}>{row.memo.rows}<div><small>{review ? row.added+" saved · "+row.skipped+" skipped" : ""}</small></div></td>
+              <td style={{padding:8}}><strong style={{color:row.status==="Imported"?"#15803d":row.status==="Failed"?"#b91c1c":["Partial","Verify result","Needs review"].includes(row.status)?"#a16207":undefined}}>{row.status}</strong>{row.ready>0 && <div><small>{row.ready} destination rows ready</small></div>}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <p><small>Product counts are extracted PDF rows; destination counts include each selected branch separately.</small></p>
         {result.reviewCount > 0 && <p>Open the Review sheet for the PDF pages and rows that need attention.</p>}
         <button type="button" className="admin-button" onClick={() => downloadPromotionWorkbook(result.book)}>Download Excel for reference</button>
-        {result.offerCount > 0 && <fieldset disabled={Boolean(progress) || uncertain}>
+        <button type="button" className="admin-button" onClick={report}>Download import results</button>
+        {result.offerCount > 0 && <fieldset disabled={Boolean(progress) || uncertain || started}>
           <legend>Promotion destinations</legend>
           <p><label><input type="checkbox" checked={destinations.sales} onChange={event => changeSelection({ sales: event.target.checked })} /> Sales Tracker</label>{" "}
             <label><input type="checkbox" checked={destinations.ptg} onChange={event => changeSelection({ ptg: event.target.checked })} /> PTG</label></p>
           <p><label>Only this barcode <input type="search" value={destinations.barcode} placeholder="Optional"
             onChange={event => changeSelection({ barcode: event.target.value })} /></label></p>
+          <p><label>Promotion name for this batch (optional) <input maxLength={80} list="promotion-pdf-campaign-suggestions" value={destinations.campaign} placeholder="e.g. PAYDAY SULIT BUYS" onChange={event => changeSelection({campaign:event.target.value})} /></label></p>
+          <datalist id="promotion-pdf-campaign-suggestions">{[...new Set([...suggestedNames,...existingCampaigns])].map(name => <option key={name} value={name}/>)}</datalist>
+          <button type="button" disabled={historyBusy} onClick={()=>void loadExistingCampaigns()}>Load existing promotion names</button>
+          {suggestedNames.length === 1 && <p>Suggested from printed memo: <button type="button" onClick={() => changeSelection({campaign:suggestedNames[0]})}>{suggestedNames[0]}</button></p>}
           <p>Supply dates where the PDF leaves them blank.</p>
           <p><label>Start date <input type="date" value={destinations.start} onChange={event => changeSelection({ start: event.target.value })} /></label>{" "}
             <label>End date <input type="date" value={destinations.end} onChange={event => changeSelection({ end: event.target.value })} /></label></p>
@@ -213,7 +384,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
               })}
             </fieldset>)}
           </details>}
-          <button type="button" className="admin-button" disabled={!destinations.sales && !destinations.ptg} onClick={() => void prepare()}>Review import</button>
+          <button type="button" className="admin-button" disabled={(!destinations.sales && !destinations.ptg) || !summaries.some(row => row.selected)} onClick={() => void prepare()}>Review import</button>
         </fieldset>}
       </>}
     </section>
@@ -223,7 +394,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       <p><strong>{readyOffers} destination offer rows pending import</strong> · {review.exceptions.length} destination exceptions</p>
       {review.coverage.length > 0 && <div>
         <h3>Sales Tracker barcode coverage</h3>
-        <ul>{review.coverage.map(row => <li key={row.branch}>{row.branch} · {row.total} barcodes · {row.alreadyPresent} already saved · {row.ready} ready to add · {row.needsReview} need review</li>)}</ul>
+        <details><summary>Show branch coverage</summary><ul>{review.coverage.map(row => <li key={row.branch}>{row.branch} · {row.total} barcodes · {row.alreadyPresent} already saved · {row.ready} ready to add · {row.needsReview} need review</li>)}</ul></details>
       </div>}
       {review.alreadySaved > 0 && <p>{review.alreadySaved} Sales Tracker offers already saved across the selected branches.</p>}
       {review.repeatedRows > 0 && <p>{review.repeatedRows} repeated bundle rows combined for this import.</p>}
@@ -260,12 +431,36 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
             <button type="button" className="admin-button" disabled={uncertain} onClick={() => { setReview(undefined); setConfirmed(false); }}>Cancel review</button>
             <button type="button" className="admin-button" disabled={uncertain} onClick={() => void prepare()}>Revalidate</button>
-            <button type="button" className="admin-button" disabled={!live || !pending || uncertain || !confirmed} onClick={() => void save()}>Import ready offers ({readyOffers})</button>
+            <button type="button" className="admin-button" disabled={!live || !pending || uncertain || !confirmed} onClick={() => void save()}>Import {readyMemoCount} ready memo(s)</button>
           </div>
           {!pending && <p>{completed ? "All reviewed batches have been confirmed." : "Import is unavailable until at least one batch passes validation."}</p>}
           {review.exceptions.length > 0 && pending && <p>Only validated batches will be imported; exceptions are not saved.</p>}
         </fieldset>
       </div>
     </section>}
+    <section className="admin-card">
+      <h2>PTG promotion import history</h2>
+      <p>Server-confirmed PTG memo imports and metadata changes. Sales Tracker history is listed separately below.</p>
+      <button type="button" className="admin-button" disabled={historyBusy} onClick={() => void loadHistory()}>Load / refresh history</button>
+      {historyError && <p role="alert">{historyError}</p>}
+      {history.length>0 && <div style={{overflowX:"auto"}}><table className="admin-table"><thead><tr><th>Memo</th><th>Source file</th><th>Period</th><th>Promotion</th><th>Result</th><th>Importer / Time</th></tr></thead><tbody>
+        {history.map(event => <tr key={event.id}><td>{event.printedMemoNumber || "—"}</td><td>{event.sourceFile}</td><td>{event.period}</td><td>{event.campaign || "—"}
+          <details><summary>Correct PTG promotion name</summary><input aria-label="Corrected promotion name" maxLength={80} value={renameValues[event.memoId] ?? event.campaign} onChange={e => setRenameValues(previous => ({...previous,[event.memoId]:e.target.value}))}/><button type="button" disabled={historyBusy} onClick={() => void renameCampaign(event.memoId,event.campaign)}>Save PTG name</button></details>
+        </td><td>{event.action} · {event.added ?? "—"} saved · {event.skipped ?? "—"} skipped</td><td>{event.importedBy}<br/><small>{new Date(event.createdAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})}</small></td></tr>)}
+      </tbody></table></div>}
+      {historyMore && <button type="button" disabled={historyBusy} onClick={() => void loadHistory(false)}>Load more</button>}
+    </section>
+    <section className="admin-card">
+      <h2>Sales Tracker promotion import history</h2>
+      <p>Confirmed offers linked to PDF memos, grouped by branch, campaign, period and importer. Older offers without PDF metadata are not included.</p>
+      <button type="button" className="admin-button" disabled={salesHistoryBusy} onClick={()=>void loadSalesHistory()}>Load / refresh Sales Tracker history</button>
+      {salesHistoryError&&<p role="alert">{salesHistoryError}</p>}
+      {salesHistory.length>0&&<div style={{overflowX:"auto"}}><table className="admin-table"><thead><tr><th>Memo / Source</th><th>Branch</th><th>Period</th><th>Promotion</th><th>Confirmed offers</th><th>Importer / Time</th></tr></thead><tbody>
+        {salesHistory.map((event,index)=>{const key=event.branch_id+"|"+event.file_digest;return <tr key={key+"|"+index}><td>{event.memo_number||"—"}<br/><small>{event.source_name}</small></td><td>{event.branch_name}</td><td>{event.valid_from||"—"} to {event.valid_to||"—"}</td>
+          <td>{event.campaign||"—"}{event.revoked_offers===0&&<details><summary>Correct branch promotion name</summary><input aria-label="Corrected Sales Tracker promotion name" maxLength={80} value={salesRenameValues[key]??event.campaign} onChange={e=>setSalesRenameValues(previous=>({...previous,[key]:e.target.value}))}/><button type="button" disabled={salesHistoryBusy} onClick={()=>void renameSalesCampaign(event)}>Save branch name</button></details>}</td>
+          <td>{event.offers-event.revoked_offers} active records{event.revoked_offers>0&&<><br/><small>{event.revoked_offers} revoked</small></>}</td><td>{event.importer}<br/><small>{new Date(event.linked_at).toLocaleString("en-PH",{timeZone:"Asia/Manila"})}</small></td></tr>})}
+      </tbody></table></div>}
+      {salesHistoryMore&&<button type="button" disabled={salesHistoryBusy} onClick={()=>void loadSalesHistory(false)}>Load more</button>}
+    </section>
   </main>;
 }

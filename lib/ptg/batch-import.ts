@@ -37,7 +37,7 @@ export type SalesPreview = {
 export type SalesJob = { label: string; rpc: string; params: Record<string, unknown>; status: string; result?: unknown };
 export type BatchJob = {
   key: string; label: string; scope: string; target: "sales" | "ptg"; state: "pending" | "saved" | "skipped" | "blocked" | "verify";
-  detail?: string; sales?: SalesJob; ptg?: { functionName: string; body: Record<string, unknown> };
+  detail?: string; promotion?: { fileDigest: string; sourceFile: string; campaign: string; memoNumber: string }; resultCounts?: { added: number; skipped: number }; sales?: SalesJob; ptg?: { functionName: string; body: Record<string, unknown> };
 };
 export type Engine = {
   inspectWorkbook(book: XLSX.WorkBook, file: string, fileId: string, xlsx: typeof XLSX): Sheet[];
@@ -164,7 +164,7 @@ export function buildBatchPlan(
 }
 
 export async function runBatch(jobs: BatchJob[], authorize: (job: BatchJob) => Promise<void>,
-  write: (job: BatchJob) => Promise<{ state: "saved" | "skipped" | "blocked"; detail?: string }>, update: (jobs: BatchJob[]) => void) {
+  write: (job: BatchJob) => Promise<{ state: "saved" | "skipped" | "blocked"; detail?: string; resultCounts?: { added: number; skipped: number } }>, update: (jobs: BatchJob[]) => void) {
   const current = [...jobs];
   for (const [index, job] of current.entries()) {
     if (job.state === "saved" || job.state === "skipped") continue;

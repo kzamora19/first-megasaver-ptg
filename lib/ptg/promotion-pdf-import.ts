@@ -3,10 +3,10 @@ import type { BatchJob, Branch } from "./batch-import";
 import type { PromotionPdfOffer } from "./promotion-pdf-workbook";
 
 export type CatalogProduct = { branch_id: string; barcode: string; brand: string; model_description: string; srp: number | null };
-export type SavedPromotion = { branch_id: string; barcode: string; source_name: string; source_page: number; source_excerpt: string };
+export type SavedPromotion = { branch_id: string; barcode: string; source_name: string; source_page: number; source_excerpt: string; valid_from?: string | null; valid_to?: string | null; memo_srp?: number | null; tag_price?: number | null; description?: string; price_conflict?: boolean; components?: unknown };
 export type PromotionComponent = { id: string; barcode: string; quantity: number; free: boolean };
-type Selection = { sales: boolean; ptg: boolean; start: string; end: string; barcode?: string };
-type Exception = { destination: string; barcode: string; description: string; file: string; page: number; reason: string };
+type Selection = { sales: boolean; ptg: boolean; start: string; end: string; barcode?: string; campaign?: string; campaignOverrides?: Record<string, string> };
+type Exception = { fileDigest: string; destination: string; barcode: string; description: string; file: string; page: number; reason: string };
 type BranchCoverage = { branch: string; total: number; alreadyPresent: number; ready: number; needsReview: number };
 const code = (value: string) => {
   const text = String(value ?? "").trim();
@@ -67,8 +67,11 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
   const jobs: BatchJob[] = [];
   const exceptions: Exception[] = [];
   const coverage: BranchCoverage[] = [];
+  const alreadySavedByMemo: { fileDigest: string; destination: string; count: number }[] = [];
+  const campaignFor = (row: PromotionPdfOffer) => (selection.campaignOverrides?.[row.fileDigest] ?? selection.campaign ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+  if (offers.some(row => campaignFor(row).length > 80 || campaignFor(row) === "SUBDEALER")) throw new Error("Use a valid promotion name (up to 80 characters, not SUBDEALER).");
   const addException = (destination: string, offer: PromotionPdfOffer, reason: string) =>
-    exceptions.push({ destination, barcode: code(offer.barcode), description: offer.description,
+    exceptions.push({ fileDigest: offer.fileDigest, destination, barcode: code(offer.barcode), description: offer.description,
       file: offer.sourceName, page: offer.sourcePage, reason });
   const requestedBarcode = code(selection.barcode?.trim() ?? "").toUpperCase();
   const unique = new Map<string, PromotionPdfOffer>();
@@ -104,7 +107,15 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
     equivalents.set(row, [row]);
     rows.push(row);
   }
-  const savedKeys = new Set(saved.map(row => sourceKey(row.branch_id, row.barcode, row.source_name, row.source_page, row.source_excerpt)));
+  const savedByKey = new Map(saved.map(row => [sourceKey(row.branch_id, row.barcode, row.source_name, row.source_page, row.source_excerpt), row]));
+  // JSONB does not preserve object key order. Compare the component fields rather
+  // than relying on JSON.stringify of raw database objects.
+  const sameComponents = (previous: unknown, next: PromotionComponent[]) => Array.isArray(previous) &&
+    previous.length === next.length && next.every((part,index) => {
+      const saved = previous[index];
+      return saved && saved.id === part.id && saved.barcode === part.barcode &&
+        saved.quantity === part.quantity && saved.free === part.free;
+    });
   const selectedCodes = new Set(rows.map(row => code(row.barcode)).filter(Boolean));
   let alreadySaved = 0;
   const validDate = (value: string) => {
@@ -125,7 +136,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
   ].join(" ");
 
   if (selection.ptg) {
-    const memoGroups = new Map<string, { file: string; period: string; products: Record<string, unknown>[] }>();
+    const memoGroups = new Map<string, { file: string; fileDigest: string; campaign: string; memoNumber: string; period: string; products: Record<string, unknown>[] }>();
     for (const row of rows) {
       const brand = offerBrand(row, catalog, brands);
       const reason = issue(row) || (row.tagPrice == null && row.cashPayment == null ? "This offer has installment terms only. PTG needs a tag or cash amount."
@@ -133,7 +144,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
       if (reason) { addException("PTG", row, reason); continue; }
       const period = row.validFrom ? row.validFrom + " to " + row.validTo : "Until " + row.validTo;
       const key = row.fileDigest + "|" + period;
-      const group = memoGroups.get(key) ?? { file: row.sourceName, period, products: [] as Record<string, unknown>[] };
+      const group = memoGroups.get(key) ?? { file: row.sourceName, fileDigest: row.fileDigest, campaign: campaignFor(row), memoNumber: row.printedMemoNumber || "", period, products: [] as Record<string, unknown>[] };
       const installments = Object.fromEntries(row.installments.map(term =>
         ["months_" + term.months, term.basis === "monthly" ? Math.round(term.amount * term.months * 100) / 100 : term.amount]));
       group.products.push({
@@ -151,43 +162,66 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
       jobs.push({
         key: memoId, label: group.products.length + " promo offers · " + group.file,
         scope: "PTG shared offers · " + group.period, target: "ptg", state: "pending",
+        promotion: { fileDigest: group.fileDigest, sourceFile: group.file, campaign: group.campaign, memoNumber: group.memoNumber },
         ptg: { functionName: "ptg-memos", body: { action: "import", memoId, period: group.period,
-          memoType: "MEMO_LIST", sourceFile: group.file, duplicateAction: "SKIP", products: group.products } },
+          memoType: "MEMO_LIST", sourceFile: group.file, duplicateAction: "SKIP", campaign: group.campaign, printedMemoNumber: group.memoNumber, products: group.products } },
       });
     }
   }
 
   if (selection.sales) for (const branch of branches) {
     const available = catalog.filter(product => product.branch_id === branch.id);
-    const alreadyPresent = new Set(saved.filter(row => row.branch_id === branch.id)
-      .map(row => code(row.barcode)).filter(barcode => selectedCodes.has(barcode)));
-    const pending = rows.filter(row => {
-      if (!equivalents.get(row)!.some(source => savedKeys.has(sourceKey(branch.id, source.barcode, source.sourceName, source.sourcePage, source.sourceExcerpt)))) return true;
-      alreadySaved++;
-      return false;
-    });
+    const alreadyPresent = new Set<string>();
     const approved = [];
-    for (const item of matchPromotionComponents(pending, available)) {
+    for (const item of matchPromotionComponents(rows, available)) {
       const row = item.row as PromotionPdfOffer;
       const reason = [issue(row), ...item.reasons].filter(Boolean).join(" ");
       if (reason) { addException("Sales Tracker · " + branch.name, row, reason); continue; }
+      const description = [row.description, row.remarks].filter(Boolean).join(" · ");
+      const prior = equivalents.get(row)!.map(source => savedByKey.get(sourceKey(branch.id, source.barcode, source.sourceName, source.sourcePage, source.sourceExcerpt))).find(previous =>
+        previous && previous.valid_from === row.validFrom && previous.valid_to === row.validTo &&
+        previous.memo_srp === row.memoSrp && previous.tag_price === row.tagPrice && previous.description === description &&
+        previous.price_conflict === false && sameComponents(previous.components,item.components));
+      // Named imports must go through the destination so campaign metadata can be confirmed.
+      if (prior && !campaignFor(row) && !row.printedMemoNumber) {
+        alreadyPresent.add(item.code);
+        alreadySaved++;
+        const dest = "Sales Tracker · " + branch.name;
+        const savedMemo = alreadySavedByMemo.find(entry => entry.fileDigest === row.fileDigest && entry.destination === dest);
+        if (savedMemo) savedMemo.count++;
+        else alreadySavedByMemo.push({ fileDigest: row.fileDigest, destination: dest, count: 1 });
+        continue;
+      }
       approved.push({
-        p_barcode: item.code, p_description: [row.description, row.remarks].filter(Boolean).join(" · "),
+        fileDigest: row.fileDigest, campaign: campaignFor(row), memoNumber: row.printedMemoNumber || "",
+        p_barcode: item.code, p_description: description,
         p_valid_from: row.validFrom || null, p_valid_to: row.validTo, p_price_conflict: false,
         p_source_name: row.sourceName, p_source_page: row.sourcePage, p_source_excerpt: row.sourceExcerpt,
         p_components: item.components, p_memo_srp: row.memoSrp, p_tag_price: row.tagPrice,
       });
     }
-    const ready = new Set(approved.map(offer => offer.p_barcode).filter(barcode => !alreadyPresent.has(barcode)));
+    const ready = new Set(approved.map(offer => offer.p_barcode));
+    // A barcode with a pending distinct offer is not fully confirmed yet.
+    for (const barcode of ready) alreadyPresent.delete(barcode);
+    const reviewedCodes = new Set([...alreadyPresent,...ready]);
     coverage.push({ branch: branch.name, total: selectedCodes.size, alreadyPresent: alreadyPresent.size,
-      ready: ready.size, needsReview: selectedCodes.size - alreadyPresent.size - ready.size });
-    for (let index = 0; index < approved.length; index += 500) {
-      const group = approved.slice(index, index + 500);
-      jobs.push({ key: branch.id + "-" + index, label: group.length + " promo offers", scope: "Sales Tracker · " + branch.name,
-        target: "sales", state: "pending", sales: {
-          label: branch.name, rpc: "import_source_priced_promotions", status: "pending", params: { p_branch: branch.id, p_offers: group },
+      ready: ready.size, needsReview: [...selectedCodes].filter(barcode => !reviewedCodes.has(barcode)).length });
+    const byMemo = new Map<string, typeof approved>();
+    for (const offer of approved) {
+      const group = byMemo.get(offer.fileDigest) ?? [];
+      group.push(offer);
+      byMemo.set(offer.fileDigest, group);
+    }
+    for (const [fileDigest, offers] of byMemo) for (let index = 0; index < offers.length; index += 500) {
+      const group = offers.slice(index, index + 500);
+      const first = group[0];
+      const payload = group.map(({fileDigest: _digest, campaign: _campaign, memoNumber: _memo, ...offer}) => offer);
+      jobs.push({ key: branch.id + "-" + fileDigest + "-" + index, label: group.length + " promo offers · " + first.p_source_name, scope: "Sales Tracker · " + branch.name,
+        target: "sales", state: "pending", promotion: { fileDigest, sourceFile: first.p_source_name, campaign: first.campaign, memoNumber: first.memoNumber }, sales: {
+          label: branch.name, rpc: "import_named_source_priced_promotions", status: "pending",
+          params: { p_branch: branch.id, p_offers: payload, p_campaign: first.campaign, p_memo_number: first.memoNumber, p_file_digest: fileDigest },
         } });
     }
   }
-  return { jobs, exceptions, coverage, alreadySaved, repeatedRows: unique.size - rows.length };
+  return { jobs, exceptions, coverage, alreadySaved, alreadySavedByMemo, repeatedRows: unique.size - rows.length };
 }
