@@ -5,7 +5,7 @@ import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 
 export const usesEdgeData = process.env.NEXT_PUBLIC_PTG_USE_EDGE_DATA === "true";
 
-export async function invokePtgData(functionName: string, body: Record<string, unknown>) {
+export async function invokePtgData(functionName: string, body: Record<string, unknown>, signal?: AbortSignal) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publicKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !publicKey) throw new Error("Supabase public environment variables are not configured.");
@@ -22,6 +22,7 @@ export async function invokePtgData(functionName: string, body: Record<string, u
 
   const response = await fetch(url.replace(/\/$/, "") + "/functions/v1/" + encodeURIComponent(functionName), {
     method: "POST",
+    signal,
     headers,
     body: JSON.stringify(body),
   });
