@@ -4,6 +4,7 @@ import Link from "next/link";
 import {invokePtgAuth,type EdgeAuthResponse,getPtgAppSessionId} from "@/lib/ptg/auth-client";
 import {invokePtgData} from "@/lib/ptg/edge-api";
 import {withBasePath} from "@/lib/base-path";
+import {megaPostPhotoLibraryEnabled,resolveMegaPostPhotos,getMegaPostPhoto,type SharedPhotoResult} from "@/lib/ptg/megapost-photo-library";
 import {philippineToday} from "@/lib/ptg/price-validation.mjs";
 import {templates,layouts,validApproval,sameApproval,safeFileName,storeZip,type ArtworkOffer} from "@/lib/ptg/megapost-artwork.mjs";
 type Account=NonNullable<EdgeAuthResponse["account"]>;
@@ -69,6 +70,9 @@ export default function MegaPostStudio(){
  const [template,setTemplate]=useState<Template>("payday"),[layout,setLayout]=useState<Layout>("square"),[photo,setPhoto]=useState(""),[freebie,setFreebie]=useState(""),[terms,setTerms]=useState("Subject to product availability and applicable promotion terms.");
  const [confirmed,setConfirmed]=useState(false),[queue,setQueue]=useState<Draft[]>([]),[preview,setPreview]=useState(""),[previewCaption,setPreviewCaption]=useState(""),[format,setFormat]=useState<"png"|"jpg">("png");
  const lock=useRef(false),session=useRef("");
+ const [library,setLibrary]=useState<SharedPhotoResult>(),[librarySelection,setLibrarySelection]=useState("");
+ const [libraryConfirmed,setLibraryConfirmed]=useState(false);
+ function resetLibrary(){setLibrary(undefined);setLibrarySelection("");setLibraryConfirmed(false);}
  useEffect(()=>{
   if(!enabled){setChecking(false);return;}let active=true;session.current=getPtgAppSessionId();
   void invokePtgAuth("session").then(r=>{if(active&&allowed(r.account)){setAccount(r.account);setBranch(r.account?.branchCode??"");setBranchName(r.account?.branchName??"");}else if(active)setMessage("Studio access requires an active Team Leader or higher account.");}).catch(()=>{if(active)setMessage("Sign in to PTG to open MegaPost.");}).finally(()=>{if(active)setChecking(false);});
@@ -86,11 +90,19 @@ export default function MegaPostStudio(){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage("");
   try{await checkAccount();await fn();}catch(e){setMessage(e instanceof Error?e.message:"MegaPost operation failed.");}finally{lock.current=false;setBusy(false);}
  }
- async function lookup(){if(!barcode.trim()||!branch.trim())return;await task(async()=>{setOffers([]);setSelected("");setPhoto("");invalidate();const rows=await candidates(barcode.trim(),branch.trim());setOffers(rows);setMessage(rows.length?"Choose an active source with current advertising authorization.":"No active offer matches this exact barcode and branch.");});}
+ async function lookup(){if(!barcode.trim()||!branch.trim())return;await task(async()=>{setOffers([]);setSelected("");setPhoto("");resetLibrary();invalidate();const rows=await candidates(barcode.trim(),branch.trim());setOffers(rows);setMessage(rows.length?"Choose an active source with current advertising authorization.":"No active offer matches this exact barcode and branch.");});}
  async function upload(file:File|undefined){
   invalidate();setPhoto("");if(!file)return;
   if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>10*1024*1024){setMessage("Choose PNG, JPEG or WebP up to 10 MB.");return;}
   try{const src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error("Photo could not be read."));reader.readAsDataURL(file);});const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");setPhoto(src);}catch(e){setMessage(e instanceof Error?e.message:"Invalid photo.");}
+ }
+ async function searchLibrary(){
+  if(!offer||!megaPostPhotoLibraryEnabled)return;
+  await task(async()=>{resetLibrary();invalidate();const rows=await resolveMegaPostPhotos({barcode:offer.barcode,description:offer.description});setLibrary(rows);setMessage(rows.photos.length?"Review the library match before selecting the photo.":"No shared photo found. Upload a product image manually.");});
+ }
+ async function chooseLibraryPhoto(){
+  if(!offer||!libraryConfirmed||!library?.photos.some(p=>p.id===librarySelection))return;
+  await task(async()=>{invalidate();const src=await getMegaPostPhoto(librarySelection);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");setPhoto(src);setMessage("Shared product photo selected. Confirm the artwork and source terms before export.");});
  }
  function buildDraft():Draft{
   if(!offer||!validApproval(offer,philippineToday())||!confirmed||!photo||!branchName.trim()||!terms.trim())throw Error("An active approved offer, photo, branch name, terms and confirmation are required.");
@@ -123,12 +135,19 @@ export default function MegaPostStudio(){
    <label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);setOffers([]);setSelected("");setPhoto("");invalidate();}}/></label>
    <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setOffers([]);setSelected("");setPhoto("");invalidate();}}/></label>
    <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>Find active offers</button>
-   {offers.map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy||!validApproval(o,philippineToday())} onChange={()=>{setSelected(o.offer_id);setPhoto("");invalidate();}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
+   {offers.map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy||!validApproval(o,philippineToday())} onChange={()=>{setSelected(o.offer_id);setPhoto("");resetLibrary();invalidate();}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
   </section>
   {eligible&&offer&&<section className="panel install-panel"><h2>2. Artwork and caption</h2><p>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong>. Tag This and cash are not used as fallbacks.</p>
    <fieldset disabled={busy}>
     <label>Campaign template <select value={template} onChange={e=>{setTemplate(e.target.value as Template);invalidate();}}>{Object.entries(templates).map(([key,t])=><option key={key} value={key}>{t.label}</option>)}</select></label>
     <label>Layout <select value={layout} onChange={e=>{setLayout(e.target.value as Layout);invalidate();}}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{key} · {dim.join(" × ")}</option>)}</select></label>
+    {megaPostPhotoLibraryEnabled&&<details><summary>Shared MegaFlyer product photo library</summary>
+      <button type="button" disabled={busy} onClick={()=>void searchLibrary()}>Find matching product photos</button>
+      {library&&<><p>{library.match==="barcode"?"Barcode match":library.match==="model"?"Model suggestion":library.match==="description"?"Description suggestion — verify manually":"No match"}.</p>
+      {library.photos.map(p=><label key={p.id}><input type="radio" name="shared-photo" checked={librarySelection===p.id} onChange={()=>{setLibrarySelection(p.id);setLibraryConfirmed(false);}}/>{[p.barcode_norm,p.brand_norm,p.model_norm,p.description,p.is_primary?"Primary":""].filter(Boolean).join(" · ")}</label>)}
+      {!!library.photos.length&&<><label><input type="checkbox" checked={libraryConfirmed} onChange={e=>setLibraryConfirmed(e.target.checked)}/> I verified that this is the exact product being advertised.</label>
+      <button type="button" disabled={busy||!libraryConfirmed||!librarySelection} onClick={()=>void chooseLibraryPhoto()}>Use selected shared photo</button></>}</>}
+    </details>}
     <label>Product photo (manual upload) <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void upload(e.target.files?.[0])}/></label>
     <label>Branch name <input maxLength={80} value={branchName} disabled={!!account.branchName} onChange={e=>{setBranchName(e.target.value);invalidate();}}/></label>
     <label>Public contact details <input maxLength={100} value={contact} onChange={e=>{setContact(e.target.value);invalidate();}}/></label>
