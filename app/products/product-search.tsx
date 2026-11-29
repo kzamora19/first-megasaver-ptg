@@ -1097,7 +1097,7 @@ export default function ProductSearch({
           <p role="status">{registryMessage}</p>
           {registryOffers.map(o=><div key={o.offer_id}><strong>{o.campaign||"Promotion"} · {o.tag_price===null?"Tag price not available":peso(o.tag_price)}</strong>
             {canSeeCashPrice&&o.cash_price!=null&&<> · Cash {peso(o.cash_price)}</>}
-            <p>{o.valid_from} to {o.valid_to} · {o.source_file}, page {o.source_page}</p>
+            <p>{new Date(o.valid_from+"T00:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"})} to {new Date(o.valid_to+"T00:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"})} · {o.source_file}, page {o.source_page}</p>
             {o.price_conflict&&<p role="alert">Competing active offers: review required. Do not substitute a price automatically.</p>}</div>)}
         </section>}
         <dl className="legacy-product-details">
