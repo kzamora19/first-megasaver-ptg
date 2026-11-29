@@ -23,6 +23,7 @@ export default function PromotionRegistryAdmin({verifyPtg,disabled=false}:{verif
  const [legacy,setLegacy]=useState<Legacy[]>([]),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[loaded,setLoaded]=useState(false);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState(""),[uncertain,setUncertain]=useState(false);
  const lock=useRef(false);
+ const [adPrice,setAdPrice]=useState(""),[adEvidence,setAdEvidence]=useState(""),[adConfirmed,setAdConfirmed]=useState(false);
  function reset(){setOffers([]);setSelected("");setReason("");setConfirmed(false);setUncertain(false);}
  async function task(fn:()=>Promise<void>){
   if(disabled||lock.current)return;
@@ -39,7 +40,7 @@ export default function PromotionRegistryAdmin({verifyPtg,disabled=false}:{verif
   setOffers(rows.slice(0,100));setSelected("");setConfirmed(false);setReason("");setUncertain(false);
   setMessage(rows.length?(rows.length>100?"First 100 results only; review exact source before any change.":"Offers loaded, including future, expired and excluded offers."):"No central offer for this exact barcode.");
  }
- function choose(o:Offer){setSelected(o.offer_id);const current=o.branch_override;setMode((current?.mode as Mode)??"inherit");setTag(current?.tag_price==null?"":String(current.tag_price));setCash(current?.cash_price==null?"":String(current.cash_price));setReason("");setConfirmed(false);}
+ function choose(o:Offer){setAdPrice("");setAdEvidence("");setAdConfirmed(false);setSelected(o.offer_id);const current=o.branch_override;setMode((current?.mode as Mode)??"inherit");setTag(current?.tag_price==null?"":String(current.tag_price));setCash(current?.cash_price==null?"":String(current.cash_price));setReason("");setConfirmed(false);}
  const current=offers.find(o=>o.offer_id===selected);
  const valid=!!current&&!current.revoked_at&&!!reason.trim()&&reason.trim().length<=1000&&confirmed&&!uncertain&&
   (mode!=="price"||(current.base_applicable&&validPrice(tag,true)&&validPrice(cash,false)&&(tag.trim()!==""||cash.trim()!=="")));
@@ -50,6 +51,17 @@ export default function PromotionRegistryAdmin({verifyPtg,disabled=false}:{verif
     await request("registry-override",{offerId:current.offer_id,branchCode:branch,mode,tagPrice:mode==="price"?price(tag):null,cashPrice:mode==="price"?price(cash):null,reason:reason.trim()});
     await loadOffers();setMessage("Branch exception saved and verified.");
    }catch(e){setUncertain(true);setConfirmed(false);throw e;}
+  });
+ }
+ async function marketing(decision:"approve"|"revoke"){
+  if(!current||current.revoked_at||uncertain||!adConfirmed||!adEvidence.trim()||(decision==="approve"&&(!adPrice.trim()||!validPrice(adPrice,true))))return;
+  await task(async()=>{
+   try {
+    const result=await request("registry-ad-approval",{offerId:current.offer_id,branchCode:branch,decision,price:decision==="approve"?Number(adPrice):null,evidence:adEvidence.trim()});
+    if(result.ok!==true)throw Error("Advertising approval receipt unavailable.");
+    setAdConfirmed(false);setAdPrice("");setAdEvidence("");
+    setMessage(decision==="approve"?"Advertising amount authorized. MegaPost checks current eligibility on export.":"Advertising authorization retired.");
+   } catch(e){setUncertain(true);setAdConfirmed(false);throw e;}
   });
  }
  async function reconcile(next:number){
@@ -80,6 +92,14 @@ export default function PromotionRegistryAdmin({verifyPtg,disabled=false}:{verif
      <label>Documented reason <textarea maxLength={1000} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
      <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I verified this source offer, branch and authorized exception.</label>
      <button className="admin-button" type="button" disabled={!valid} onClick={()=>void save()}>Save audited exception</button>
+     {process.env.NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO==="true"&&<details><summary>Independent advertising-price authorization</summary>
+       <p>Do not copy Tag This or cash prices automatically. Record the approved public amount and evidence from authorized marketing instructions.</p>
+       <label>Advertising amount <input inputMode="decimal" value={adPrice} onChange={e=>{setAdPrice(e.target.value);setAdConfirmed(false);}}/></label>
+       <label>Authorization reference or reason <textarea maxLength={1000} value={adEvidence} onChange={e=>{setAdEvidence(e.target.value);setAdConfirmed(false);}}/></label>
+       <label><input type="checkbox" checked={adConfirmed} onChange={e=>setAdConfirmed(e.target.checked)}/> I independently verified the authorized public price and source, or the reason for retiring approval.</label>
+       <button type="button" disabled={uncertain||!adConfirmed||!adEvidence.trim()||!adPrice.trim()||!validPrice(adPrice,true)} onClick={()=>void marketing("approve")}>Authorize public amount</button>
+       <button type="button" disabled={uncertain||!adConfirmed||!adEvidence.trim()} onClick={()=>void marketing("revoke")}>Retire authorization</button>
+     </details>}
     </div>}
    </fieldset>
    {uncertain&&<p role="alert">Verification required before another change. Reload the current branch and barcode to confirm the outcome.</p>}
