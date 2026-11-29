@@ -178,7 +178,7 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
   const {data:profile,error:profileError}=await sales.from("profiles").select("id,dealer_id,role,active").eq("id",auth.user.id).maybeSingle();
   if(profileError||!profile?.active||!["ps","manager","district_manager","admin"].includes(profile.role)||!profile.dealer_id)
     return respond(origin,fail("Sales Tracker promotion access required."),403);
-  const {data:allowed,error:accessError}=await sales.rpc("can_access_branch",{p_branch:branchId});
+  const {data:allowed,error:accessError}=await sales.rpc("can_access_branch",{p_branch_id:branchId});
   if(accessError||allowed!==true)return respond(origin,fail("Branch access denied."),403);
   const {data:branch,error:branchError}=await sales.from("branches").select("code,dealer_id").eq("id",branchId).eq("dealer_id",profile.dealer_id).maybeSingle();
   if(branchError||!branch?.code)return respond(origin,fail("Canonical branch mapping unavailable."),403);
