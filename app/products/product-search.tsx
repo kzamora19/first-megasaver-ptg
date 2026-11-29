@@ -167,16 +167,21 @@ const memoLabel = (memo: MemoInfo | null, product: Product | null) => {
   const source = memo?.source_file || product?.source_file;
   return source?.trim().replace(/\.pdf$/i, "") || memoId;
 };
+function subdealerLifecycleLabel(product: Product) {
+  if (product.early_print_only) return "UPCOMING · EARLY PRINT ONLY" + (product.selling_starts_on ? " · Starts " + product.selling_starts_on : "");
+  if (product.selling_ends_on && product.selling_ends_on < philippineToday()) return "LAST EFFECTIVE · VERIFY PERIOD";
+  return "CURRENT";
+}
 function MemoSummary({ product }: { product: Product }) {
   const memo = memoInfo(product);
   const label = memoLabel(memo, product);
   if (!label) return null;
-  return <><br /><small>{product.campaign && <strong>{product.campaign} · </strong>}{label}{memo?.period ? <> · {memo.period}</> : null}</small></>;
+  return <><br /><small>{product.campaign && <strong>{product.campaign} · </strong>}{label}{memo?.period ? <> · {memo.period}</> : null}{product.campaign === "SUBDEALER" && <> · <strong>{subdealerLifecycleLabel(product)}</strong></>}</small></>;
 }
 function SearchOfferLabel({ product }: { product: Product }) {
   const memo = memoInfo(product);
   if (!memo) return null;
-  const label = product.campaign === "SUBDEALER" ? "SUBDEALER · RESTRICTED"
+  const label = product.campaign === "SUBDEALER" ? "SUBDEALER · RESTRICTED · " + subdealerLifecycleLabel(product)
     : product.campaign
     ? product.campaign + " PROMO"
     : /^PDF-[a-f0-9]{64}$/i.test(memo.memo_id) ? "PROMO" : "REGULAR MONTHLY";
