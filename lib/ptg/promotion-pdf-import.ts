@@ -27,7 +27,17 @@ function printedBundleParts(description: string, knownBrands: string[]) {
 }
 
 function offerBrand(offer: PromotionPdfOffer, catalog: CatalogProduct[], brands: string[]) {
-  if (offer.brand) return offer.brand;
+  if (offer.brand) {
+    // Wrapped PDF cells can split one brand into two lines. Resolve only a unique
+    // compact match against known brands; keep the source excerpt unchanged.
+    const compact = words(offer.brand).replace(/ /g, "");
+    const names = [...new Set([...brands, ...catalog.map(product => product.brand)]
+      .filter(Boolean).map(brand => brand.trim().toUpperCase()))];
+    const exact = names.filter(brand => words(brand) === words(offer.brand));
+    if (exact.length === 1) return exact[0];
+    const joined = names.filter(brand => words(brand).replace(/ /g, "") === compact);
+    return joined.length === 1 ? joined[0] : offer.brand;
+  }
   const sameBarcode = [...new Set(catalog.filter(product => code(product.barcode) === code(offer.barcode))
     .map(product => product.brand).filter(brand => brand && !/^unclassified$/i.test(brand)))];
   if (sameBarcode.length === 1) return sameBarcode[0];
