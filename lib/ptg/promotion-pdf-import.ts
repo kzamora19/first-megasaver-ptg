@@ -8,7 +8,10 @@ export type PromotionComponent = { id: string; barcode: string; quantity: number
 type Selection = { sales: boolean; ptg: boolean; start: string; end: string; barcode?: string };
 type Exception = { destination: string; barcode: string; description: string; file: string; page: number; reason: string };
 type BranchCoverage = { branch: string; total: number; alreadyPresent: number; ready: number; needsReview: number };
-const code = (value: string) => /^\d{1,7}$/.test(value) ? value.padStart(8, "0") : value;
+const code = (value: string) => {
+  const text = String(value ?? "").trim();
+  return /^\d{1,7}$/.test(text) ? text.padStart(8, "0") : text;
+};
 const words = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
 const sourceKey = (branch: string, barcode: string, file: string, page: number, excerpt: string) =>
   JSON.stringify([branch, code(barcode), file, page, excerpt]);
@@ -154,7 +157,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
     const approved = [];
     for (const item of matchPromotionComponents(pending, available)) {
       const row = item.row as PromotionPdfOffer;
-      const reason = issue(row) || item.reasons.join(" ");
+      const reason = [issue(row), ...item.reasons].filter(Boolean).join(" ");
       if (reason) { addException("Sales Tracker · " + branch.name, row, reason); continue; }
       approved.push({
         p_barcode: item.code, p_description: [row.description, row.remarks].filter(Boolean).join(" · "),
