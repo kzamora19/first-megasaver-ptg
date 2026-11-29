@@ -382,6 +382,12 @@ Deno.serve(async request => {
       case "search": return await searchMemoProducts(origin, session, body, request);
       case "comparable-offers": return await comparableOffers(origin, session, body);
       case "registry-candidates": return await registryCandidates(origin, session, body);
+      case "megapost-candidates":
+        if (Deno.env.get("PTG_ENABLE_MEGAPOST_STUDIO")!=="true")
+          return respond(origin,fail("MegaPost Studio is not enabled."),503);
+        if (!(session.role==="SYSTEM_ADMIN"||session.role==="BRANCH_ADMIN"||(session.role==="BRANCH_USER"&&session.legacyRole.trim().toUpperCase()==="TEAM LEADER")))
+          return respond(origin,fail("Team Leader or higher access required."),403);
+        return await registryCandidates(origin,session,body);
       case "inventory": return await productInventory(origin, session, body, request);
       case "insights": return await productInsights(origin, session, body, request);
       case "master-search": return await searchProductMaster(origin, session, body);
