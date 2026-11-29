@@ -221,6 +221,30 @@ async function registryCandidates(origin: string, session: ActiveSession, body: 
   return respond(origin,{ok:true,branchCode:branch.branch_code,offers,preview:true});
 }
 
+// Explicit queue selection/revalidation only; legacy search is not silently replaced.
+async function registryPrintProduct(origin:string,session:ActiveSession,body:Record<string,unknown>){
+  if(session.mustChangePassword||!["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
+    return respond(origin,fail("PTG access required."),403);
+  if(Deno.env.get("PTG_ENABLE_REGISTRY_PTG_QUEUE")!=="true")
+    return respond(origin,fail("Central price-tag queue is disabled."),503);
+  if(typeof body.offerId!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.offerId)||
+     typeof body.barcode!=="string"||!body.barcode.trim()||body.barcode.length>80)
+    return respond(origin,fail("Exact source offer and barcode required."),400);
+  let q=admin.from("branches").select("branch_code").eq("status","ACTIVE").eq("operational_status","ON");
+  if(session.branchId)q=q.eq("id",session.branchId);
+  else if(session.role==="SYSTEM_ADMIN"&&typeof body.branchCode==="string"&&body.branchCode.trim())q=q.eq("branch_code",body.branchCode);
+  else return respond(origin,fail("Authorized branch required."),403);
+  const {data:branch,error:branchError}=await q.maybeSingle();
+  if(branchError||!branch)return respond(origin,fail("Branch unavailable."),403);
+  const {data,error}=await admin.rpc("promotion_registry_ptg_product",{p_branch:branch.branch_code,p_offer:body.offerId});
+  if(error)return respond(origin,fail("Central price could not be verified."),503);
+  if(!data||data.barcode!==body.barcode)return respond(origin,fail("Offer is no longer active for this exact barcode and branch."),409);
+  if(data.eligible_for_price_tag!==true)return respond(origin,fail(data.registry_block_reason||"This central price needs review."),409);
+  const {cash_payment,...visible}=data;
+  const canSeeCash=session.role==="SYSTEM_ADMIN"||(session.role==="BRANCH_ADMIN"&&session.legacyRole.trim().toUpperCase()==="BRANCH MANAGER");
+  return respond(origin,{ok:true,branchCode:branch.branch_code,product:{...visible,has_cash_payment:Number(cash_payment??0)!==0,...(canSeeCash?{cash_payment}:{})}});
+}
+
 async function comparableOffers(origin: string, session: ActiveSession, body: Record<string, unknown>) {
   if (session.mustChangePassword || !["SYSTEM_ADMIN", "BRANCH_ADMIN", "BRANCH_USER"].includes(session.role))
     return respond(origin, fail("PTG access is not enabled for this account."), 403);
@@ -387,6 +411,7 @@ Deno.serve(async request => {
       case "search": return await searchMemoProducts(origin, session, body, request);
       case "comparable-offers": return await comparableOffers(origin, session, body);
       case "registry-candidates": return await registryCandidates(origin, session, body);
+      case "registry-print": return await registryPrintProduct(origin,session,body);
       case "megapost-candidates":
         if (Deno.env.get("PTG_ENABLE_MEGAPOST_STUDIO")!=="true")
           return respond(origin,fail("MegaPost Studio is not enabled."),503);
