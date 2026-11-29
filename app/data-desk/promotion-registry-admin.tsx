@@ -6,7 +6,7 @@ import {getPtgAppSessionId} from "@/lib/ptg/auth-client";
 type Branch={branch_code:string;branch_name:string};
 type Override={mode:string;tag_price:number|null;cash_price:number|null;reason:string};
 type Offer={offer_id:string;memo_number:string;source_file:string;campaign:string;barcode:string;description:string;source_page:number;valid_from:string;valid_to:string;tag_price:number|null;cash_price:number|null;revoked_at:string|null;base_applicable:boolean;branch_override:Override|null;marketing_approval?:{id:string;advertised_price:number;approved_at:string;evidence:string;current:boolean}|null};
-type Legacy={id:string;memo_id:string;source_file:string;period:string;actual_rows:number;registry_rows:number;campaign:string|null;registry_campaign:string|null;status:string};
+type Legacy={id:string;memo_id:string;source_file:string;period:string;actual_rows:number;registry_rows:number;campaign:string|null;registry_campaign:string|null;status:string;verified_count?:number;printed_count?:number;source_exceptions?:number;exception_details?:{source_page:number;barcode:string;description:string;remarks:string;months:number;amount:number;printed_repeats:number;reason:string}[]};
 type Mode="include"|"exclude"|"price"|"inherit";
 const money=(n:number|null|undefined)=>n==null?"—":new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(n);
 const date=(s:string)=>{const d=new Date(s+"T00:00:00Z");return Number.isFinite(d.getTime())?d.toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}):s||"—";};
@@ -109,7 +109,11 @@ export default function PromotionRegistryAdmin({verifyPtg,disabled=false}:{verif
    <p>Match existing PDF memo identities by file digest. Counts alone do not certify equivalent offers. Re-import original source PDFs for review; no legacy record is changed here.</p>
    <button type="button" disabled={busy||disabled} onClick={()=>void reconcile(0)}>Check existing PDF memos</button>
    {loaded&&<><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Source PDF / memo</th><th>Legacy offers</th><th>Registry offers</th><th>Review status</th></tr></thead>
-   <tbody>{legacy.map(row=><tr key={row.id}><td>{row.source_file}<br/>{row.memo_id}<br/>{row.campaign??"Unnamed promotion"}</td><td>{row.actual_rows}</td><td>{row.registry_rows}</td><td>{row.status}{row.registry_campaign!==row.campaign&&row.registry_campaign&&<> · Campaign differs: {row.registry_campaign}</>}</td></tr>)}</tbody></table></div>
+   <tbody>{legacy.map(row=><tr key={row.id}><td>{row.source_file}<br/>{row.memo_id}<br/>{row.campaign??"Unnamed promotion"}</td><td>{row.actual_rows}</td><td>{row.registry_rows}</td><td>{row.status}{row.registry_campaign!==row.campaign&&row.registry_campaign&&<> · Campaign differs: {row.registry_campaign}</>}
+      {typeof row.verified_count==="number"&&<p>{row.verified_count} verified offers · {row.printed_count??row.verified_count} printed rows</p>}
+      {!!row.source_exceptions&&<details><summary>{row.source_exceptions} printed installment-only rows — review</summary>
+       {(row.exception_details??[]).map(e=><p key={[e.source_page,e.barcode,e.description,e.amount].join("|")}>Page {e.source_page} · {e.barcode} · {e.description} · {e.months} months: {money(e.amount)}{e.printed_repeats>1?" · "+e.printed_repeats+" identical printed rows":""} · {e.reason}</p>)}
+       {!row.exception_details?.length&&<p>Source exception details unavailable; review the original memo.</p>}</details>}</td></tr>)}</tbody></table></div>
    {!legacy.length&&<p>No PDF memos found on this page.</p>}
    <button type="button" disabled={busy||disabled||offset===0} onClick={()=>void reconcile(Math.max(0,offset-50))}>Previous</button>
    <button type="button" disabled={busy||disabled||!more} onClick={()=>void reconcile(offset+50)}>Next</button></>}
