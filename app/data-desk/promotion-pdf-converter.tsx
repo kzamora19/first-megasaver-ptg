@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
+import { formatPromotionPeriod } from "@/lib/ptg/price-validation.mjs";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { runBatch, type BatchJob, type Branch } from "@/lib/ptg/batch-import";
 import { competingPromotionPrices, planPromotionPdfImport, type CatalogProduct, type SavedPromotion } from "@/lib/ptg/promotion-pdf-import";
@@ -334,7 +335,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
             <tbody>{summaries.map(row => <tr key={row.memo.id} style={{borderBottom:"1px solid #cbd5e1",verticalAlign:"top"}}>
               <td style={{padding:8}}><input aria-label={"Include "+row.memo.name} type="checkbox" checked={row.selected} disabled={row.memo.state !== "read" || Boolean(progress) || uncertain || started} onChange={event => {const next = new Set(excludedFiles); if (event.target.checked) next.delete(row.memo.digest); else next.add(row.memo.digest);setExcludedFiles(next);changeSelection({});}} /></td>
               <td style={{padding:8}}>{row.memo.memoNumber || "—"}{row.memo.memoNumberSource === "filename" && <div><small>From filename</small></div>}</td>
-              <td style={{padding:8}}>{row.period || "—"}</td>
+              <td style={{padding:8}}>{formatPromotionPeriod(row.period) || "—"}</td>
               <td style={{padding:8}}><strong>{row.memo.name}</strong><div><small>{row.campaign || "Unnamed promotion"}</small></div>
                 {row.memo.state === "read" && <details><summary>Promotion override</summary><label>Promotion name <input type="text" maxLength={80} value={destinations.campaignOverrides[row.memo.digest] ?? ""} placeholder="Use batch name" disabled={Boolean(progress) || uncertain || started} onChange={event => {const next={...destinations.campaignOverrides};if(event.target.value) next[row.memo.digest]=event.target.value;else delete next[row.memo.digest];changeSelection({campaignOverrides:next});}} /></label></details>}
                 {(row.detail.length > 0 || row.memo.issue || row.memo.notes > 0) && <details><summary>View memo details</summary>
@@ -456,7 +457,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       <button type="button" className="admin-button" disabled={salesHistoryBusy} onClick={()=>void loadSalesHistory()}>Load / refresh Sales Tracker history</button>
       {salesHistoryError&&<p role="alert">{salesHistoryError}</p>}
       {salesHistory.length>0&&<div style={{overflowX:"auto"}}><table className="admin-table"><thead><tr><th>Memo / Source</th><th>Branch</th><th>Period</th><th>Promotion</th><th>Confirmed offers</th><th>Importer / Time</th></tr></thead><tbody>
-        {salesHistory.map((event,index)=>{const key=event.branch_id+"|"+event.file_digest;return <tr key={key+"|"+index}><td>{event.memo_number||"—"}<br/><small>{event.source_name}</small></td><td>{event.branch_name}</td><td>{event.valid_from||"—"} to {event.valid_to||"—"}</td>
+        {salesHistory.map((event,index)=>{const key=event.branch_id+"|"+event.file_digest;return <tr key={key+"|"+index}><td>{event.memo_number||"—"}<br/><small>{event.source_name}</small></td><td>{event.branch_name}</td><td>{formatPromotionPeriod(event.valid_from)||"—"} to {formatPromotionPeriod(event.valid_to)||"—"}</td>
           <td>{event.campaign||"—"}{event.revoked_offers===0&&<details><summary>Correct branch promotion name</summary><input aria-label="Corrected Sales Tracker promotion name" maxLength={80} value={salesRenameValues[key]??event.campaign} onChange={e=>setSalesRenameValues(previous=>({...previous,[key]:e.target.value}))}/><button type="button" disabled={salesHistoryBusy} onClick={()=>void renameSalesCampaign(event)}>Save branch name</button></details>}</td>
           <td>{event.offers-event.revoked_offers} active records{event.revoked_offers>0&&<><br/><small>{event.revoked_offers} revoked</small></>}</td><td>{event.importer}<br/><small>{new Date(event.linked_at).toLocaleString("en-PH",{timeZone:"Asia/Manila"})}</small></td></tr>})}
       </tbody></table></div>}
