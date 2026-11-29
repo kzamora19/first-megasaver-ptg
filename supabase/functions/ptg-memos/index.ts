@@ -123,6 +123,21 @@ Deno.serve(async request => {
       if(error||!data)return respond(origin,fail("Registry review unavailable."),error?.code==="22023"?400:503);
       return respond(origin,{ok:true,review:data});
     }
+    if (requestedAction === "registry-ad-approval") {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin,fail("System Admin access required."),403);
+      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true" || Deno.env.get("PTG_ENABLE_MEGAPOST_STUDIO") !== "true")
+        return respond(origin,fail("Marketing approval is disabled."),503);
+      if (typeof body.offerId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.offerId) ||
+          typeof body.branchCode !== "string" || !body.branchCode.trim() ||
+          typeof body.evidence !== "string" || !body.evidence.trim() || body.evidence.length > 1000 ||
+          !["approve","revoke"].includes(String(body.decision)) ||
+          (body.decision==="approve" && (typeof body.price!=="number" || !Number.isFinite(body.price))))
+        return respond(origin,fail("Offer, branch, documented authorization and decision required."),400);
+      const {data,error}=await admin.rpc("promotion_registry_marketing_approve",{p_actor:session.userId,p_offer:body.offerId,
+        p_branch:body.branchCode,p_price:body.decision==="approve"?body.price:null,p_evidence:body.evidence,p_action:body.decision});
+      if(error||!data)return respond(origin,fail(error?.code==="22023"?error.message:"Advertising approval outcome unavailable; verify before retrying."),error?.code==="22023"?400:503);
+      return respond(origin,{ok:true,result:data});
+    }
     if (["registry-revert","registry-override"].includes(requestedAction)) {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
       if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin, fail("Registry not enabled."), 503);
