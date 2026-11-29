@@ -7,8 +7,8 @@ import { readPromotionPdfs, downloadPromotionWorkbook, downloadPromotionImportRe
 
 type Scope = "all" | "selected" | "specific";
 type Branch = {branch_code:string;branch_name:string};
-type Job = {file_digest:string;filename:string;memo_number:string;campaign:string;product_count:number;state:string;attempts:number;result?:{added:number;skipped:number};error_message?:string};
-type Batch = {batch_id:string;cancelled:boolean;total:number;completed:number;failed:number;remaining:number;jobs:Job[]};
+type Job = {file_digest:string;filename:string;memo_number:string;campaign:string;product_count:number;state:string;attempts:number;result?:{added:number;skipped:number};error_message?:string;valid_from?:string;valid_to?:string;source_count?:number;exceptions?:{barcode:string;page:number|null;reason:string}[]};
+type Batch = {batch_id:string;cancelled:boolean;reverted?:boolean;total:number;completed:number;failed:number;remaining:number;jobs:Job[]};
 type Config = {campaign?:string;scope?:Scope;codes?:string[];excluded?:boolean};
 const key = "branchline-promotion-registry-active-batch";
 const dateFormat = new Intl.DateTimeFormat("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"});
@@ -60,6 +60,7 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
  const [campaign,setCampaign]=useState(""),[start,setStart]=useState(""),[end,setEnd]=useState("");
  const [confirmed,setConfirmed]=useState(false),[batch,setBatch]=useState<Batch>(),[batchId,setBatchId]=useState("");
  const [uncertain,setUncertain]=useState(false),[current,setCurrent]=useState("");
+ const [revertReason,setRevertReason]=useState("");
  const [excluded,setExcluded]=useState<Set<string>>(new Set());
  const pendingManifest=useRef<{id:string;memos:unknown[]}|null>(null);
  const summary=useMemo(()=> (result?.memos??[]).map(m=>{
@@ -125,7 +126,8 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
   await task(async()=>{
    const id=crypto.randomUUID();
    const memos=selected.map(s=>({file_digest:s.m.digest,file:s.m.name,memo_number:s.m.memoNumber,campaign:s.name,
-    applicability:s.scope,branch_codes:s.codes,offers:s.ready.map(o=>toRow(o,start,end))}));
+    applicability:s.scope,branch_codes:s.codes,offers:s.ready.map(o=>toRow(o,start,end)),source_count:s.m.rows,
+    exceptions:[...s.errors.map(e=>({barcode:e.offer.barcode,page:e.offer.sourcePage,reason:e.reason})),...(result?.offers??[]).filter(o=>o.fileDigest===s.m.digest&&excluded.has(o.id)).map(o=>({barcode:o.barcode,page:o.sourcePage,reason:"Explicitly excluded during source review."}))]}));
    pendingManifest.current={id,memos};setBatchId(id);sessionStorage.setItem(key,id);
    try {
     const receipt=asBatch(await request("registry-create",{batchId:id,memos}));
@@ -139,7 +141,8 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
    const id=batchId.trim()||sessionStorage.getItem(key)||"";
    if(!id)throw new Error("Enter the batch identifier.");
    setBatchId(id);
-   await refresh(id);sessionStorage.setItem(key,id);
+   try {await refresh(id);sessionStorage.setItem(key,id);pendingManifest.current=null;}
+   catch(e){setUncertain(true);throw e;}
   });
  }
  async function retryCreate() {
@@ -151,18 +154,25 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
   });
  }
  async function resume() {
-  if(!batch||uncertain)return;
+  if(!batch||batch.reverted||uncertain)return;
   await task(async()=>{
    try{const next=asBatch(await request("registry-control",{batchId:batch.batch_id,control:"resume"}));setBatch(next);await process(next);}
+   catch(e){setUncertain(true);throw e;}
+  });
+ }
+ async function revertBatch() {
+  if(!batch||batch.reverted||uncertain||!revertReason.trim())return;
+  await task(async()=>{
+   try{await request("registry-revert",{batchId:batch.batch_id,reason:revertReason.trim()});await refresh(batch.batch_id);setRevertReason("");}
    catch(e){setUncertain(true);throw e;}
   });
  }
  function exportReport() {
   downloadPromotionImportReport([["Memo","Source","Promotion","Period","Products","Registry status"],
    ...summary.map(s=>[s.m.memoNumber,s.m.name,s.name,[s.m.validFrom||start,s.m.validTo||end].map(displayDate).join(" to "),s.m.rows,statusLabel(batch?.jobs.find(j=>j.file_digest===s.m.digest)?.state??"ready")]),
-   ...(summary.length?[]:(batch?.jobs??[]).map(j=>[j.memo_number,j.filename,j.campaign,"",j.product_count,statusLabel(j.state)]))],
+   ...(summary.length?[]:(batch?.jobs??[]).map(j=>[j.memo_number,j.filename,j.campaign,[j.valid_from??"",j.valid_to??""].map(displayDate).join(" to "),j.source_count??j.product_count,statusLabel(j.state)]))],
    [["Destination","State"],["PTG","Pending consumer integration"],["Sales Tracker","Pending consumer integration"]],
-   [["PDF","Page","Barcode","Issue"],...summary.flatMap(s=>s.errors.map(e=>[s.m.name,e.offer.sourcePage,e.offer.barcode,e.reason]))]);
+   [["PDF","Page","Barcode","Issue"],...summary.flatMap(s=>s.errors.map(e=>[s.m.name,e.offer.sourcePage,e.offer.barcode,e.reason])),...(!summary.length?(batch?.jobs??[]).flatMap(j=>(j.exceptions??[]).map(e=>[j.filename,e.page??"",e.barcode,e.reason])):[])]);
  }
  const completed=batch?batch.completed+batch.failed:0;
  const pct=batch&&batch.total?Math.floor(completed/batch.total*100):0;
@@ -173,9 +183,10 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
    <label>Recover batch ID <input value={batchId} disabled={busy||!!batch} onChange={e=>setBatchId(e.target.value)}/></label>
    <button className="admin-button" disabled={busy} onClick={()=>void recover()}>Verify / recover batch</button>
    {uncertain&&pendingManifest.current&&<button disabled={busy} onClick={()=>void retryCreate()}>Retry identical batch creation</button>}
-   {batch&&!busy&&!uncertain&&(batch.remaining>0||batch.failed>0||batch.cancelled)&&<button className="admin-button" onClick={()=>void resume()}>Resume / retry pending memos</button>}
+   {batch&&!batch.reverted&&!busy&&!uncertain&&(batch.remaining>0||batch.failed>0||batch.cancelled)&&<button className="admin-button" onClick={()=>void resume()}>Resume / retry pending memos</button>}
    {busy&&current&&<button onClick={()=>{stop.current=true;setMessage("Cancellation requested; completing the current memo safely…");}}>Cancel after current memo</button>}
-   {batch&&!busy&&!uncertain&&!batch.remaining&&<button onClick={()=>{sessionStorage.removeItem(key);setBatch(undefined);setBatchId("");setResult(undefined);pendingManifest.current=null;setConfirmed(false);}}>Start new review</button>}
+   {batch&&!busy&&!uncertain&&(!batch.remaining||batch.reverted)&&<button onClick={()=>{sessionStorage.removeItem(key);setBatch(undefined);setBatchId("");setResult(undefined);pendingManifest.current=null;setConfirmed(false);}}>Start new review</button>}
+   {batch&&!batch.reverted&&!busy&&!uncertain&&process.env.NEXT_PUBLIC_PTG_ENABLE_REGISTRY_REVERSION==="true"&&<details><summary>Authorized batch reversion</summary><p>Revoke only offers created by this batch. Shared offers and overrides require manual review.</p><label>Reason <textarea maxLength={1000} value={revertReason} onChange={e=>setRevertReason(e.target.value)}/></label><button disabled={!revertReason.trim()} onClick={()=>void revertBatch()}>Revert batch</button></details>}
    {uncertain&&<p role="alert">Verification required. Do not create a new batch while the previous outcome is unknown.</p>}
    {batch&&<div role="status"><progress value={completed} max={batch.total}/><p>{pct}% · {batch.completed} completed · {batch.failed} failed · {batch.remaining} remaining</p></div>}
    {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
@@ -211,7 +222,7 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
        </details></td>
       <td>{s.m.rows}<small> · {s.ready.length} ready</small></td><td>Pending destination</td><td>Pending destination</td>
       <td>{state}{job?.error_message&&<p>{job.error_message}</p>}</td></tr>;
-    })}{!summary.length&&batch?.jobs.map(j=><tr key={j.file_digest}><td>{j.memo_number}</td><td>—</td><td>{j.filename}<br/>{j.campaign}</td><td>{j.product_count}</td><td>Pending destination</td><td>Pending destination</td><td>{statusLabel(j.state)}{j.error_message&&<p>{j.error_message}</p>}</td></tr>)}</tbody>
+    })}{!summary.length&&batch?.jobs.map(j=><tr key={j.file_digest}><td>{j.memo_number}</td><td>{displayDate(j.valid_from??"")} to {displayDate(j.valid_to??"")}</td><td>{j.filename}<br/>{j.campaign}{!!j.exceptions?.length&&<details><summary>Source exceptions</summary>{j.exceptions.map((e,i)=><p key={i}>{e.barcode} · page {e.page??"—"} · {e.reason}</p>)}</details>}</td><td>{j.source_count??j.product_count}</td><td>Pending destination</td><td>Pending destination</td><td>{statusLabel(j.state)}{j.error_message&&<p>{j.error_message}</p>}</td></tr>)}</tbody>
    </table></div>
    {summary.some(s=>s.selected&&s.ready.length)&&!batchId&&<p><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> I reviewed the valid offers, excluded rows and applicability. Exceptions are not imported.</label> <button className="admin-button" disabled={busy||!confirmed||summary.some(s=>s.selected&&(!s.scopeValid||!s.nameValid))} onClick={()=>void begin()}>Import once to registry</button></p>}
   </section>
