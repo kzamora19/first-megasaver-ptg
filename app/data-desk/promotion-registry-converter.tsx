@@ -66,16 +66,16 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
   const cfg=config[m.digest]??{},scope=cfg.scope??"all",codes=scope==="all"?[]:cfg.codes??[];
   const offers=(result?.offers??[]).filter(o=>o.fileDigest===m.digest&&!excluded.has(o.id));
   const errors=offers.flatMap(o=>validate(o,start,end).map(reason=>({offer:o,reason})));
-  const bad=new Set(errors.map(x=>x.offer.id)), seen=new Map<string,string>(), ready:PromotionPdfOffer[]=[];
+  const bad=new Set(errors.map(x=>x.offer.id)), seen=new Map<string,{value:string;offer:PromotionPdfOffer}>(), ready:PromotionPdfOffer[]=[];
   for(const o of offers) {
    if(bad.has(o.id))continue;
    const id=JSON.stringify([o.sourcePage,o.barcode,o.sourceExcerpt]), value=JSON.stringify(toRow(o,start,end));
    const prior=seen.get(id);
-   if(prior===value)continue;
-   if(prior!==undefined){errors.push({offer:o,reason:"Conflicting values for the same source row."});bad.add(o.id);continue;}
-   seen.set(id,value);ready.push(o);
+   if(prior?.value===value)continue;
+   if(prior!==undefined){errors.push({offer:o,reason:"Conflicting values for the same source row."},{offer:prior.offer,reason:"Conflicting values for the same source row."});bad.add(o.id);bad.add(prior.offer.id);continue;}
+   seen.set(id,{value,offer:o});ready.push(o);
   }
-  const name=(cfg.campaign??campaign??m.suggestedCampaign).trim().replace(/\s+/g," ").toUpperCase();
+  const name=(cfg.campaign??(campaign||m.suggestedCampaign)).trim().replace(/\s+/g," ").toUpperCase();
   const scopeValid=scope==="all"||(scope==="specific"?codes.length===1:codes.length>0);
   const nameValid=name.length<=80&&name!=="SUBDEALER";
   return {m,cfg,scope,codes,name,scopeValid,nameValid,errors,ready:ready.filter(o=>!bad.has(o.id)),selected:m.state==="read"&&!cfg.excluded};
@@ -194,7 +194,7 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
     <thead><tr><th>Memo number</th><th>Period</th><th>Source PDF / Promotion</th><th>Products</th><th>PTG</th><th>Sales Tracker</th><th>Overall status</th></tr></thead>
     <tbody>{summary.map(s=>{
      const job=batch?.jobs.find(j=>j.file_digest===s.m.digest);
-     const state=current===s.m.digest?"Importing":job?statusLabel(job.state):s.m.state!=="read"?(s.m.state==="duplicate"?"Already imported":s.m.state==="failed"?"Failed":"Needs review"):!s.selected?"Excluded":s.ready.length?"Ready":"Needs review";
+     const state=current===s.m.digest?"Importing":job?(["imported","already_imported"].includes(job.state)&&s.errors.length?"Partially imported":statusLabel(job.state)):s.m.state!=="read"?(s.m.state==="duplicate"?"Already imported":s.m.state==="failed"?"Failed":"Needs review"):!s.selected?"Excluded":s.ready.length?"Ready":"Needs review";
      return <tr key={s.m.id}><td>{s.m.memoNumber||"—"}</td><td>{displayDate(s.m.validFrom||start)} to {displayDate(s.m.validTo||end)}</td>
       <td><strong>{s.m.name}</strong><p>{s.name||s.m.suggestedCampaign||"Unnamed promotion"}</p>
        <details><summary>Applicability and source exceptions</summary>
