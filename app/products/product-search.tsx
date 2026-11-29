@@ -259,6 +259,9 @@ export default function ProductSearch({
   const [printPreferences, setPrintPreferences] = useState<Record<string, { format: FormatKey; copies: number }>>({});
   const [bulkBrand, setBulkBrand] = useState("");
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [registryOffers,setRegistryOffers]=useState<{offer_id:string;campaign:string;source_file:string;source_page:number;tag_price:number|null;cash_price?:number|null;valid_from:string;valid_to:string;price_conflict:boolean}[]>([]);
+  const [registryMessage,setRegistryMessage]=useState("");
+  const registryPreview=process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ==="true" && !demo;
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [inStock, setInStock] = useState(false);
   const [memoFilter, setMemoFilter] = useState<MemoFilter>("all");
@@ -390,6 +393,18 @@ export default function ProductSearch({
   useEffect(() => { void loadProducts("", 1); }, [loadProducts]);
 
   const detailBarcode = detailProduct?.barcode;
+  useEffect(()=>{
+    setRegistryOffers([]);setRegistryMessage("");
+    if(!registryPreview||!usesEdgeData||!detailBarcode)return;
+    const controller=new AbortController();let active=true;
+    setRegistryMessage("Checking central promotion candidates…");
+    const timer=setTimeout(()=>controller.abort(),20000);
+    void invokePtgData("ptg-products",{action:"registry-candidates",barcode:detailBarcode,branchCode},controller.signal)
+      .then(data=>{if(!active)return;const offers=Array.isArray(data.offers)?data.offers:[];setRegistryOffers(offers as typeof registryOffers);setRegistryMessage(offers.length?"Central registry candidates found. Review only; current PTG price is unchanged.":"No active central offer for this exact barcode and branch.");})
+      .catch(()=>{if(active)setRegistryMessage("Central registry could not be checked. Existing PTG price is unchanged.");})
+      .finally(()=>clearTimeout(timer));
+    return ()=>{active=false;clearTimeout(timer);controller.abort();};
+  },[detailBarcode,registryPreview,branchCode]);
   useEffect(() => {
     if (!inventoryEnabled || !detailBarcode) return;
     let current = true;
@@ -1078,6 +1093,13 @@ export default function ProductSearch({
             comparisonPartial ? "Only the first 50 searchable offer rows were checked; results may be incomplete." :
             "Currently searchable same-barcode offers checked. Older replaced memo prices are not included."}
         </p>}
+        {registryPreview&&<section className="ptg-price-checks" aria-label="Central promotion registry preview"><strong>Central promotion registry — review only</strong>
+          <p role="status">{registryMessage}</p>
+          {registryOffers.map(o=><div key={o.offer_id}><strong>{o.campaign||"Promotion"} · {o.tag_price===null?"Tag price not available":peso(o.tag_price)}</strong>
+            {canSeeCashPrice&&o.cash_price!=null&&<> · Cash {peso(o.cash_price)}</>}
+            <p>{o.valid_from} to {o.valid_to} · {o.source_file}, page {o.source_page}</p>
+            {o.price_conflict&&<p role="alert">Competing active offers: review required. Do not substitute a price automatically.</p>}</div>)}
+        </section>}
         <dl className="legacy-product-details">
           <dt>Brand</dt><dd>{detailProduct.brand || "—"}</dd>
           <dt>Full description</dt><dd>{detailProduct.description || detailProduct.model || "—"}</dd>
