@@ -44,6 +44,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Verify promotion PDF extraction and destination planning
+        run: node --experimental-strip-types --test lib/ptg/promotion-pdf-layout.test.mjs lib/ptg/promotion-pdf-import.test.mjs
       - name: Verify Subdealer PDF field extraction
         run: node --test lib/ptg/subdealer-layout.test.mjs
       - name: Verify PTG responsive screen and print separation

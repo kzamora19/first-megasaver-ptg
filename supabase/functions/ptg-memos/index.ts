@@ -5,7 +5,7 @@ const serviceKey = Deno.env.get("SUPABASE_SECRET_KEY") ?? Deno.env.get("SUPABASE
 const publicKey = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY")!;
 const allowedOrigins = new Set(
   (Deno.env.get("PTG_ALLOWED_ORIGINS") ?? "https://kzamora19.github.io,http://localhost:3000,http://127.0.0.1:3000")
-    .split(",").map(value => value.trim()).filter(Boolean),
+    .split(",").map(value => value.trim()).filter(Boolean).concat(["https://first-megasaver-ptg.vercel.app"]),
 );
 const admin = createClient(projectUrl, serviceKey, {
   auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
@@ -178,7 +178,20 @@ Deno.serve(async request => {
     const period = clean(body.period, 120);
     const importKind = clean(body.importKind, 40).toUpperCase();
     const isSubdealer = importKind === "SUBDEALER_PDF";
+    const isPromotionPdf = !isSubdealer && /^PDF-[0-9a-f]{64}$/.test(memoId);
+    if (!isSubdealer && /^PDF-/i.test(memoId) && !isPromotionPdf) {
+      return respond(origin, fail("Invalid promotion PDF identifier."), 400);
+    }
+    if (isPromotionPdf && session.role !== "SYSTEM_ADMIN") {
+      return respond(origin, fail("Only System Admin can import shared promotion PDFs."), 403);
+    }
+    if (isPromotionPdf && (!/\.pdf$/i.test(sourceFile) || memoType !== "MEMO_LIST" ||
+        !/^\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}$/.test(period) ||
+        clean(body.duplicateAction, 20).toUpperCase() !== "SKIP")) {
+      return respond(origin, fail("Shared promotion PDF imports require confirmed dates and append-only import."), 400);
+    }
     const campaign = typeof body.campaign === "string" ? body.campaign.trim() : "";
+    if (isPromotionPdf && campaign) return respond(origin, fail("PDF campaign metadata is derived from the reviewed memo."), 400);
     // The generic importer cannot impersonate the restricted subdealer workflow.
     if (campaign.toUpperCase() === "SUBDEALER" && !isSubdealer) {
       return respond(origin, fail("Use SUBDEALER MEMO IMPORTER for restricted prices."), 403);
@@ -194,6 +207,16 @@ Deno.serve(async request => {
         !["SKIP", "REPLACE"].includes(action)) {
       return respond(origin, fail("A memo number, source file and valid product rows are required."), 400);
     }
+    if (isPromotionPdf && body.products.some(value => {
+      if (!value || typeof value !== "object") return true;
+      const row = value as Record<string, unknown>;
+      const fields = ["srp","cash_payment","tag_this","months_6","months_9","months_12","months_18","months_24"];
+      return typeof row.tag_this !== "number" || row.tag_this <= 0 || fields.some(field => {
+        const amount = row[field];
+        return amount != null && (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || amount > 9999999999.99 ||
+          Math.abs(amount - Math.round(amount * 100) / 100) > 1e-8);
+      });
+    })) return respond(origin, fail("A reviewed PDF row has an invalid price or missing Tag This amount."), 400);
     const products = body.products.map(value => {
       const row = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
       return {
@@ -222,7 +245,12 @@ Deno.serve(async request => {
       return respond(origin, fail("One or more product rows contain missing identifiers or invalid prices."), 400);
     }
 
-    const { data, error } = await admin.rpc(isSubdealer ? "import_subdealer_price_memo" : "import_price_memo", {
+    const { data, error } = isPromotionPdf
+      ? await admin.rpc("ptg_import_shared_promotion_pdf", {
+          p_memo_id: memoId, p_period: period, p_source_file: sourceFile,
+          p_imported_by: session.userId, p_products: products,
+        })
+      : await admin.rpc(isSubdealer ? "import_subdealer_price_memo" : "import_price_memo", {
       ...(isSubdealer ? {} : { p_branch_id: null }),
       p_memo_id: memoId,
       p_period: period,
@@ -233,14 +261,21 @@ Deno.serve(async request => {
       p_products: products,
       ...(!isSubdealer && campaign ? { p_campaign: campaign } : {}),
     });
+    if (isPromotionPdf && error?.code === "PGRST202") {
+      return respond(origin, fail("Shared PDF import is not enabled on this backend. No offers were imported."), 400);
+    }
+    if (isPromotionPdf && error?.code === "42501") return respond(origin, fail("System Admin authorization is required."), 403);
+    if (isPromotionPdf && ["22023", "22007", "22008"].includes(error?.code ?? "")) {
+      return respond(origin, fail("The PDF memo failed backend validation. Review dates, identifiers and prices."), 400);
+    }
     if (error) return respond(origin, fail("Price memo import failed. The existing memo was not changed."), 500);
-    const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number };
+    const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number; addedProducts?: number };
     if (!result.skipped) {
       await admin.from("security_audit_logs").insert({
         actor_user_id: session.userId,
         branch_id: null,
         event_category: "PRICE_MEMO",
-        action: result.duplicate ? "REPLACE" : "IMPORT",
+        action: isPromotionPdf ? "IMPORT" : result.duplicate ? "REPLACE" : "IMPORT",
         target_identifier: memoId,
         outcome: "SUCCESS",
         message: "Shared price memo import completed.",
@@ -249,6 +284,7 @@ Deno.serve(async request => {
           period,
           memo_type: isSubdealer ? "SUBDEALER" : memoType,
           total_products: result.totalProducts,
+          ...(isPromotionPdf ? { added_products: result.addedProducts } : {}),
           superseded_product_rows: (result as { supersededProductsRemoved?: number }).supersededProductsRemoved ?? 0,
           scope: "ALL_BRANCHES",
         },
@@ -256,6 +292,7 @@ Deno.serve(async request => {
     }
     return respond(origin, { ok: true, summary: {
       skipped: result.skipped === true,
+      ...(isPromotionPdf ? { addedProducts: result.addedProducts } : {}),
       duplicate: result.duplicate === true,
       totalProducts: result.totalProducts ?? 0,
     } });

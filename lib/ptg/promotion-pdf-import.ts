@@ -8,7 +8,10 @@ export type PromotionComponent = { id: string; barcode: string; quantity: number
 type Selection = { sales: boolean; ptg: boolean; start: string; end: string; barcode?: string };
 type Exception = { destination: string; barcode: string; description: string; file: string; page: number; reason: string };
 type BranchCoverage = { branch: string; total: number; alreadyPresent: number; ready: number; needsReview: number };
-const code = (value: string) => /^\d{1,7}$/.test(value) ? value.padStart(8, "0") : value;
+const code = (value: string) => {
+  const text = String(value ?? "").trim();
+  return /^\d{1,7}$/.test(text) ? text.padStart(8, "0") : text;
+};
 const words = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
 const sourceKey = (branch: string, barcode: string, file: string, page: number, excerpt: string) =>
   JSON.stringify([branch, code(barcode), file, page, excerpt]);
@@ -27,7 +30,17 @@ function printedBundleParts(description: string, knownBrands: string[]) {
 }
 
 function offerBrand(offer: PromotionPdfOffer, catalog: CatalogProduct[], brands: string[]) {
-  if (offer.brand) return offer.brand;
+  if (offer.brand) {
+    // Wrapped PDF cells can split one brand into two lines. Resolve only a unique
+    // compact match against known brands; keep the source excerpt unchanged.
+    const compact = words(offer.brand).replace(/ /g, "");
+    const names = [...new Set([...brands, ...catalog.map(product => product.brand)]
+      .filter(Boolean).map(brand => brand.trim().toUpperCase()))];
+    const exact = names.filter(brand => words(brand) === words(offer.brand));
+    if (exact.length === 1) return exact[0];
+    const joined = names.filter(brand => words(brand).replace(/ /g, "") === compact);
+    return joined.length === 1 ? joined[0] : offer.brand;
+  }
   const sameBarcode = [...new Set(catalog.filter(product => code(product.barcode) === code(offer.barcode))
     .map(product => product.brand).filter(brand => brand && !/^unclassified$/i.test(brand)))];
   if (sameBarcode.length === 1) return sameBarcode[0];
@@ -94,10 +107,22 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
   const savedKeys = new Set(saved.map(row => sourceKey(row.branch_id, row.barcode, row.source_name, row.source_page, row.source_excerpt)));
   const selectedCodes = new Set(rows.map(row => code(row.barcode)).filter(Boolean));
   let alreadySaved = 0;
-  const issue = (row: PromotionPdfOffer) => row.warnings.length ? row.warnings.join(" ")
-    : !row.validTo ? "Confirm the offer end date."
-    : row.validFrom && row.validTo < row.validFrom ? "The offer end date is earlier than its start date."
-    : "";
+  const validDate = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value + "T00:00:00Z");
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  const issue = (row: PromotionPdfOffer) => [
+    ...row.warnings,
+    ...(!row.validFrom ? ["Confirm the offer start date."] : !validDate(row.validFrom) ? ["Invalid offer start date."] : []),
+    ...(!row.validTo ? ["Confirm the offer end date."] : !validDate(row.validTo) ? ["Invalid offer end date."] : []),
+    ...(row.validFrom && row.validTo && row.validTo < row.validFrom ? ["The offer end date is earlier than its start date."] : []),
+    ...(!row.description?.trim() ? ["Missing product description."] : []),
+    ...(!code(row.barcode) ? ["Missing barcode."] : []),
+    ...([row.memoSrp, row.cashPayment, row.tagPrice, ...row.installments.map(term => term.amount)]
+      .some(value => value != null && (!Number.isFinite(value) || value < 0 || value > 9999999999.99 || Math.abs(value - Math.round(value * 100) / 100) > 1e-8)) ? ["Invalid printed price."] : []),
+    ...(!(row.tagPrice != null && row.tagPrice > 0) ? ["Confirm the Tag This price; a cash-only price must not be substituted automatically."] : []),
+  ].join(" ");
 
   if (selection.ptg) {
     const memoGroups = new Map<string, { file: string; period: string; products: Record<string, unknown>[] }>();
@@ -115,7 +140,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
         brand, category: row.category, barcode: code(row.barcode), model: row.description,
         remarks: row.remarks || row.category, period, source_file: row.sourceName,
         srp: row.memoSrp ?? 0, cash_payment: row.cashPayment ?? 0,
-        tag_this: row.tagPrice ?? row.cashPayment, ...installments,
+        tag_this: row.tagPrice, ...installments,
         eligible_for_price_tag: true, price_tag_status: "ELIGIBLE",
       });
       memoGroups.set(key, group);
@@ -144,13 +169,13 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
     const approved = [];
     for (const item of matchPromotionComponents(pending, available)) {
       const row = item.row as PromotionPdfOffer;
-      const reason = issue(row) || item.reasons.join(" ");
+      const reason = [issue(row), ...item.reasons].filter(Boolean).join(" ");
       if (reason) { addException("Sales Tracker · " + branch.name, row, reason); continue; }
       approved.push({
         p_barcode: item.code, p_description: [row.description, row.remarks].filter(Boolean).join(" · "),
         p_valid_from: row.validFrom || null, p_valid_to: row.validTo, p_price_conflict: false,
         p_source_name: row.sourceName, p_source_page: row.sourcePage, p_source_excerpt: row.sourceExcerpt,
-        p_components: item.components, p_memo_srp: row.memoSrp, p_tag_price: row.tagPrice ?? row.cashPayment ?? null,
+        p_components: item.components, p_memo_srp: row.memoSrp, p_tag_price: row.tagPrice,
       });
     }
     const ready = new Set(approved.map(offer => offer.p_barcode).filter(barcode => !alreadyPresent.has(barcode)));
