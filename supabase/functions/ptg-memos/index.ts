@@ -104,6 +104,31 @@ Deno.serve(async request => {
       if (error) return respond(origin, fail("Branch list unavailable."), 503);
       return respond(origin,{ok:true,branches:data});
     }
+    if (["registry-revert","registry-override"].includes(requestedAction)) {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
+      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin, fail("Registry not enabled."), 503);
+      const uuid = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (!reason || reason.length > 1000) return respond(origin,fail("A documented reason is required."),400);
+      let rpc: string; let params: Record<string, unknown>;
+      if (requestedAction === "registry-revert") {
+        if (Deno.env.get("PTG_ENABLE_REGISTRY_REVERSION") !== "true") return respond(origin,fail("Reversion is disabled until consumer history protection is verified."),403);
+        if (!uuid(body.batchId)) return respond(origin,fail("Invalid batch identifier."),400);
+        rpc = "promotion_registry_revert_batch";
+        params = {p_actor:session.userId,p_batch:body.batchId,p_reason:reason};
+      } else {
+        if (!uuid(body.offerId) || typeof body.branchCode !== "string" || !body.branchCode.trim() || !["include","exclude","price","inherit"].includes(String(body.mode)))
+          return respond(origin,fail("Provide an offer, branch and override mode."),400);
+        if ((body.tagPrice!=null && (typeof body.tagPrice!=="number" || !Number.isFinite(body.tagPrice))) ||
+            (body.cashPrice!=null && (typeof body.cashPrice!=="number" || !Number.isFinite(body.cashPrice))))
+          return respond(origin,fail("Prices must be valid printed amounts."),400);
+        rpc = "promotion_registry_set_override";
+        params = {p_actor:session.userId,p_offer:body.offerId,p_branch:body.branchCode,p_mode:body.mode,p_tag:body.tagPrice??null,p_cash:body.cashPrice??null,p_reason:reason};
+      }
+      const {data,error} = await admin.rpc(rpc,params);
+      if (error || !data) return respond(origin,fail(error?.code==="22023"?error.message:"Registry change rejected. Verify the result before retrying."),error?.code==="22023"?400:503);
+      return respond(origin,{ok:true,result:data});
+    }
     // Registry 3.0 is opt-in until every consumer has completed compatibility testing.
     if (["registry-create", "registry-status", "registry-process", "registry-control"].includes(requestedAction)) {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
@@ -148,7 +173,12 @@ Deno.serve(async request => {
               restrictions:row.restrictions});
           }
           memos.push({file_digest:memo.file_digest,file:memo.file,memo_number:memo.memo_number,
-            campaign:memo.campaign,applicability:memo.applicability,branch_codes:memo.branch_codes,offers});
+            campaign:memo.campaign,applicability:memo.applicability,branch_codes:memo.branch_codes,offers,
+            source_count:Number.isSafeInteger(memo.source_count)&&Number(memo.source_count)>=offers.length?memo.source_count:offers.length,
+            exceptions:Array.isArray(memo.exceptions)?memo.exceptions.slice(0,10000).map((raw:unknown)=>{
+              const item = raw && typeof raw==="object" ? raw as Record<string,unknown> : {};
+              return {barcode:clean(item.barcode,80),page:Number.isSafeInteger(item.page)?item.page:null,reason:clean(item.reason,500)};
+            }):[]});
         }
         params.p_memos = memos;
       } else if (requestedAction === "registry-process") {
