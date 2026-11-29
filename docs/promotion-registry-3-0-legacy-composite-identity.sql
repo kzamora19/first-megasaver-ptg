@@ -1,4 +1,5 @@
--- Legacy PTG identity hashes the file digest and exact period, not just the file.\ncreate or replace function public.promotion_registry_reconciliation(p_actor uuid,p_offset int default 0)
+-- Legacy PTG identity hashes the file digest and exact period, not just the file.
+create or replace function public.promotion_registry_reconciliation(p_actor uuid,p_offset int default 0)
 returns jsonb language plpgsql stable security invoker set search_path='' as $$
 declare v_result jsonb;
 begin
