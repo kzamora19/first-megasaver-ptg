@@ -97,6 +97,72 @@ Deno.serve(async request => {
     }
     const body = await request.json() as Record<string, unknown>;
     const requestedAction = clean(body.action, 20).toLowerCase();
+    // Registry 3.0 is opt-in until every consumer has completed compatibility testing.
+    if (["registry-create", "registry-status", "registry-process", "registry-control"].includes(requestedAction)) {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
+      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true")
+        return respond(origin, fail("Central promotion import is not enabled in this environment."), 503);
+      const batchId = typeof body.batchId === "string" ? body.batchId : "";
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId))
+        return respond(origin, fail("Provide a valid batch identifier."), 400);
+      const params: Record<string, unknown> = {p_actor: session.userId, p_batch: batchId};
+      let rpc = "promotion_registry_batch_status";
+      if (requestedAction === "registry-create") {
+        rpc = "promotion_registry_create_batch";
+        if (!Array.isArray(body.memos) || body.memos.length < 1 || body.memos.length > 250)
+          return respond(origin, fail("Provide 1–250 reviewed memos."), 400);
+        const memos: Record<string, unknown>[] = [];
+        let offerCount = 0;
+        for (const candidate of body.memos) {
+          if (!candidate || typeof candidate !== "object" || Array.isArray(candidate))
+            return respond(origin, fail("Invalid memo manifest."), 400);
+          const memo = candidate as Record<string, unknown>;
+          if (!Array.isArray(memo.offers) || !memo.offers.length || memo.offers.length > 3000)
+            return respond(origin, fail("Provide 1–3000 reviewed offers per memo."), 400);
+          offerCount += memo.offers.length;
+          if (offerCount > 10000) return respond(origin, fail("Split batches above 10,000 offers."), 400);
+          const offers: Record<string, unknown>[] = [];
+          for (const raw of memo.offers) {
+            if (!raw || typeof raw !== "object" || Array.isArray(raw))
+              return respond(origin, fail("Invalid source offer."), 400);
+            const row = raw as Record<string, unknown>;
+            if (typeof row.barcode !== "string" || !row.barcode.trim() || row.barcode.length > 80 ||
+                !Number.isInteger(row.source_page) || Number(row.source_page) < 1 ||
+                typeof row.source_excerpt !== "string" || !row.source_excerpt.trim() || row.source_excerpt.length > 4000)
+              return respond(origin, fail("Source barcode, page and excerpt are required."), 400);
+            // Identity is derived from source evidence, never supplied by the caller.
+            const identity = JSON.stringify([row.source_page, row.barcode, row.source_excerpt]);
+            const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+            const sourceKey = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
+            offers.push({source_key:sourceKey,barcode:row.barcode,description:row.description,
+              brand:row.brand,category:row.category,valid_from:row.valid_from,valid_to:row.valid_to,
+              source_page:row.source_page,source_excerpt:row.source_excerpt,memo_srp:row.memo_srp,
+              cash_price:row.cash_price,tag_price:row.tag_price,installments:row.installments,
+              restrictions:row.restrictions});
+          }
+          memos.push({file_digest:memo.file_digest,file:memo.file,memo_number:memo.memo_number,
+            campaign:memo.campaign,applicability:memo.applicability,branch_codes:memo.branch_codes,offers});
+        }
+        params.p_memos = memos;
+      } else if (requestedAction === "registry-process") {
+        rpc = "promotion_registry_process_memo";
+        if (typeof body.fileDigest !== "string" || !/^[0-9a-f]{64}$/.test(body.fileDigest))
+          return respond(origin, fail("Provide a valid memo digest."), 400);
+        params.p_digest = body.fileDigest;
+      } else if (requestedAction === "registry-control") {
+        rpc = "promotion_registry_control_batch";
+        if (body.control !== "cancel" && body.control !== "resume")
+          return respond(origin, fail("Invalid batch action."), 400);
+        params.p_action = body.control;
+      }
+      const {data,error} = await admin.rpc(rpc,params);
+      if (error || !data) {
+        const status = error?.code === "42501" ? 403 : error?.code === "22023" || error?.code === "23505" ? 400 : 503;
+        return respond(origin, fail(status === 503 ? "Registry result unavailable. Check batch status before retrying." :
+          status === 403 ? "System Admin access required." : "Registry request rejected. Review the batch manifest."), status);
+      }
+      return respond(origin, {ok:true, batch:data});
+    }
     if (requestedAction === "price-revisions") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
       const memoNumber = clean(body.memoId, 120);
