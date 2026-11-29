@@ -158,6 +158,32 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
   return respond(origin, { ok: true, products, total: data.total, campaigns: data.campaigns ?? [], page, pageSize: 5 });
 }
 
+// Read-only registry preview. This does not change effective legacy search or print eligibility.
+async function registryCandidates(origin: string, session: ActiveSession, body: Record<string, unknown>) {
+  if (session.mustChangePassword || !["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
+    return respond(origin,fail("PTG access required."),403);
+  if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_READ") !== "true")
+    return respond(origin,fail("Registry consumer preview is disabled."),503);
+  const barcode = typeof body.barcode === "string" ? body.barcode : "";
+  if (!barcode.trim() || barcode.length > 80) return respond(origin,fail("Valid barcode required."),400);
+  let query = admin.from("branches").select("branch_code").eq("status","ACTIVE").eq("operational_status","ON");
+  if (session.branchId) query = query.eq("id",session.branchId);
+  else if (session.role==="SYSTEM_ADMIN" && typeof body.branchCode==="string" && body.branchCode.trim())
+    query = query.eq("branch_code",body.branchCode);
+  else return respond(origin,fail("Select an authorized branch to review offers."),403);
+  const {data:branch,error:branchError}=await query.maybeSingle();
+  if (branchError || !branch) return respond(origin,fail("Authorized branch unavailable."),403);
+  const {data,error}=await admin.rpc("promotion_registry_active_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
+  if(error||!Array.isArray(data)) return respond(origin,fail("Central promotion offers unavailable."),503);
+  const canSeeCash = session.role==="SYSTEM_ADMIN" || (session.role==="BRANCH_ADMIN"&&session.legacyRole.trim().toUpperCase()==="BRANCH MANAGER");
+  const offers=data.map((o:Record<string,unknown>)=>({offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,description:o.description,
+    valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,memo_srp:o.memo_srp,campaign:o.campaign,
+    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,
+    ...(canSeeCash?{cash_price:o.cash_price}:{}),
+    ...(session.role==="SYSTEM_ADMIN"?{source_excerpt:o.source_excerpt,restrictions:o.restrictions,installments:o.installments}:{})}));
+  return respond(origin,{ok:true,branchCode:branch.branch_code,offers,preview:true});
+}
+
 async function comparableOffers(origin: string, session: ActiveSession, body: Record<string, unknown>) {
   if (session.mustChangePassword || !["SYSTEM_ADMIN", "BRANCH_ADMIN", "BRANCH_USER"].includes(session.role))
     return respond(origin, fail("PTG access is not enabled for this account."), 403);
@@ -322,6 +348,7 @@ Deno.serve(async request => {
     switch (String(body.action ?? "")) {
       case "search": return await searchMemoProducts(origin, session, body, request);
       case "comparable-offers": return await comparableOffers(origin, session, body);
+      case "registry-candidates": return await registryCandidates(origin, session, body);
       case "inventory": return await productInventory(origin, session, body, request);
       case "insights": return await productInsights(origin, session, body, request);
       case "master-search": return await searchProductMaster(origin, session, body);
