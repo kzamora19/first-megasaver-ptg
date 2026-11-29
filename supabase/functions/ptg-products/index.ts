@@ -162,7 +162,7 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
 // Sales Tracker token is validated by its own trusted project. No shared service credentials,
 // caller-provided URL, or user metadata are accepted. RLS and can_access_branch are rechecked.
 async function salesRegistryCandidates(origin:string,request:Request,body:Record<string,unknown>) {
-  if(Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_SALES_READ")!=="true")
+  if(!(await registryReleaseEnabled("sales_read")))
     return respond(origin,fail("Sales registry preview is disabled."),503);
   const salesUrl=Deno.env.get("PTG_REGISTRY_SALES_URL"), salesKey=Deno.env.get("PTG_REGISTRY_SALES_PUBLISHABLE_KEY");
   if(!salesUrl||!salesKey)return respond(origin,fail("Sales registry integration is not configured."),503);
@@ -189,7 +189,7 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
     description:o.description,valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,campaign:o.campaign,
     source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,source_digest:o.source_digest,restrictions:o.restrictions}));
   if(body.action==="sales-registry-authorize"){
-    if(Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_SALES_WRITE")!=="true")
+    if(!(await registryReleaseEnabled("sales_write")))
       return respond(origin,fail("Central sale authorization is disabled."),503);
     if(profile.role!=="ps"||profile.branch_id!==branchId)
       return respond(origin,fail("Assigned product specialist required."),403);
@@ -229,7 +229,7 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
 async function registryCandidates(origin: string, session: ActiveSession, body: Record<string, unknown>, marketing = false) {
   if (session.mustChangePassword || !["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
     return respond(origin,fail("PTG access required."),403);
-  if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_READ") !== "true")
+  if (!(await registryReleaseEnabled("registry_read")))
     return respond(origin,fail("Registry consumer preview is disabled."),503);
   const barcode = typeof body.barcode === "string" ? body.barcode : "";
   if (!barcode.trim() || barcode.length > 80) return respond(origin,fail("Valid barcode required."),400);
@@ -260,7 +260,7 @@ async function registryCandidates(origin: string, session: ActiveSession, body: 
 async function registryPrintProduct(origin:string,session:ActiveSession,body:Record<string,unknown>){
   if(session.mustChangePassword||!["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
     return respond(origin,fail("PTG access required."),403);
-  if(Deno.env.get("PTG_ENABLE_REGISTRY_PTG_QUEUE")!=="true")
+  if(!(await registryReleaseEnabled("ptg_queue")))
     return respond(origin,fail("Central price-tag queue is disabled."),503);
   if(typeof body.offerId!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.offerId)||
      typeof body.barcode!=="string"||!body.barcode.trim()||body.barcode.length>80)
@@ -425,6 +425,11 @@ async function importProductMaster(origin: string, session: ActiveSession, body:
   return respond(origin, { ok: true, summary: { received: input.length, uniqueValid: rows.length, inserted, updated, invalidRows, duplicateRows } });
 }
 
+// Private release switches fail closed on configuration or database failure.
+async function registryReleaseEnabled(name:string):Promise<boolean>{
+  try{const {data,error}=await admin.rpc("promotion_registry_release_enabled",{p_name:name});return !error&&data===true;}catch{return false;}
+}
+
 Deno.serve(async request => {
   const origin = request.headers.get("origin") ?? "";
   if (!origin || !allowedOrigins.has(origin)) return new Response(JSON.stringify({ ok: false, message: "Request origin is not allowed." }), {
@@ -448,7 +453,7 @@ Deno.serve(async request => {
       case "registry-candidates": return await registryCandidates(origin, session, body);
       case "registry-print": return await registryPrintProduct(origin,session,body);
       case "megapost-candidates":
-        if (Deno.env.get("PTG_ENABLE_MEGAPOST_STUDIO")!=="true")
+        if (!(await registryReleaseEnabled("megapost")))
           return respond(origin,fail("MegaPost Studio is not enabled."),503);
         if (!(session.role==="SYSTEM_ADMIN"||session.role==="BRANCH_ADMIN"||(session.role==="BRANCH_USER"&&session.legacyRole.trim().toUpperCase()==="TEAM LEADER")))
           return respond(origin,fail("Team Leader or higher access required."),403);
