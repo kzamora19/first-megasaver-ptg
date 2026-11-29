@@ -5,7 +5,8 @@
 -- Do not modify the existing PTG memo or Sales Tracker history.
 create table promotion_registry.legacy_migration_receipts (
  memo_id uuid primary key references promotion_registry.memos(id) on delete restrict,
- legacy_memo_id uuid not null unique references public.price_memos(id) on delete restrict,
+ -- Keep the historical identifier without introducing a new restriction on legacy retention.
+ legacy_memo_id uuid not null unique,
  file_digest text not null unique check(file_digest ~ '^[0-9a-f]{64}$'),
  verified_row_hash text not null check(verified_row_hash ~ '^[0-9a-f]{64}$'),
  verified_count int not null check(verified_count>0),
@@ -117,4 +118,60 @@ begin
 end;$$;
 revoke all on function promotion_registry.guard_verified_memo_insert() from public,anon,authenticated;
 create trigger registry_verified_memo_insert_guard before insert on promotion_registry.offers for each row execute function promotion_registry.guard_verified_memo_insert();
+
+-- Preserve the standard authenticated System Admin import path. A verified
+-- memo can only be retried as an exact complete source-cell proof.
+alter function public.promotion_registry_import_memo(uuid,text,text,text,text,text,text[],jsonb) set schema promotion_registry;
+create function public.promotion_registry_import_memo(p_actor uuid,p_digest text,p_file text,p_number text,p_campaign text,p_scope text,p_codes text[],p_offers jsonb)
+returns jsonb language plpgsql security invoker set search_path='' as $
+declare v_receipt promotion_registry.legacy_migration_receipts%rowtype; v_memo promotion_registry.memos%rowtype; v_count int; v_hash text;
+begin
+ perform promotion_registry.require_admin(p_actor);
+ perform pg_advisory_xact_lock(hashtextextended('promotion-registry|'||coalesce(p_digest,''),0));
+ select * into v_receipt from promotion_registry.legacy_migration_receipts where file_digest=p_digest;
+ if not found then
+  return promotion_registry.promotion_registry_import_memo(p_actor,p_digest,p_file,p_number,p_campaign,p_scope,p_codes,p_offers);
+ end if;
+ select * into strict v_memo from promotion_registry.memos where id=v_receipt.memo_id;
+ if (v_memo.memo_number,v_memo.campaign,v_memo.applicability,v_memo.branch_codes)
+ is distinct from (coalesce(p_number,''),upper(btrim(regexp_replace(coalesce(p_campaign,''),'[[:space:]]+',' ','g'))),p_scope,p_codes)
+ or jsonb_typeof(p_offers) is distinct from 'array' then
+  raise exception using errcode='22023',message='Verified source already imported with different metadata; review existing central memo.';
+ end if;
+ if jsonb_array_length(p_offers) not between 1 and 3000 then raise exception using errcode='22023',message='Complete verified source required';end if;
+ if exists(select 1 from jsonb_populate_recordset(null::promotion_registry.offers,p_offers) x
+   where x.valid_from is distinct from '2026-11-28'::date or x.valid_to is distinct from '2026-11-30'::date
+   or x.source_page is null or x.barcode is null or x.description is null or x.category is null
+   or x.memo_srp is null or x.cash_price is null or x.tag_price is null
+   or jsonb_typeof(x.installments) is distinct from 'array') then
+  raise exception using errcode='22023',message='Verified source fields differ; review existing central memo.';
+ end if;
+ if exists(select 1 from jsonb_populate_recordset(null::promotion_registry.offers,p_offers) x
+   where jsonb_array_length(x.installments)<>5 or
+    (select count(distinct (v->>'months')::int) from jsonb_array_elements(x.installments) v
+      where (v->>'months')::int in (6,9,12,18,24) and v->>'basis' in ('monthly','total') and (v->>'amount')::numeric>0)<>5) then
+   raise exception using errcode='22023',message='Verified installment terms differ; review existing central memo.';
+ end if;
+ with canonical as (
+ select distinct concat_ws('|',x.source_page,x.barcode,regexp_replace(trim(x.description),'\s+',' ','g'),regexp_replace(trim(x.category),'\s+',' ','g'),
+ regexp_replace(trim(coalesce(x.restrictions,'')),'\s+',' ','g'),
+ round(x.memo_srp*100)::bigint::text,round(x.cash_price*100)::bigint::text,round(x.tag_price*100)::bigint::text,
+ (select round((v->>'amount')::numeric*case when v->>'basis'='monthly' then 6 else 1 end*100)::bigint::text from jsonb_array_elements(x.installments) v where (v->>'months')::int=6),
+ (select round((v->>'amount')::numeric*case when v->>'basis'='monthly' then 9 else 1 end*100)::bigint::text from jsonb_array_elements(x.installments) v where (v->>'months')::int=9),
+ (select round((v->>'amount')::numeric*case when v->>'basis'='monthly' then 12 else 1 end*100)::bigint::text from jsonb_array_elements(x.installments) v where (v->>'months')::int=12),
+ (select round((v->>'amount')::numeric*case when v->>'basis'='monthly' then 18 else 1 end*100)::bigint::text from jsonb_array_elements(x.installments) v where (v->>'months')::int=18),
+ (select round((v->>'amount')::numeric*case when v->>'basis'='monthly' then 24 else 1 end*100)::bigint::text from jsonb_array_elements(x.installments) v where (v->>'months')::int=24)) row_text
+ from jsonb_populate_recordset(null::promotion_registry.offers,p_offers) x
+ )
+ select count(*),encode(sha256(convert_to(string_agg(row_text,chr(10) order by row_text collate "C"),'UTF8')),'hex') into v_count,v_hash from canonical;
+ if v_count<>v_receipt.verified_count or v_hash is distinct from v_receipt.verified_row_hash
+ or (select count(*) from promotion_registry.offers where memo_id=v_memo.id and revoked_at is null)<>v_receipt.verified_count then
+  raise exception using errcode='22023',message='Verified source already imported; extracted rows or terms differ. Review the original and existing central offers; no duplicates added.';
+ end if;
+ insert into promotion_registry.audit(memo_id,actor,action,details) values(v_memo.id,p_actor,'retry',jsonb_build_object('added',0,'skipped',jsonb_array_length(p_offers),'verified_source',true,'source_row_hash',v_hash));
+ return jsonb_build_object('memo_id',v_memo.id,'added',0,'skipped',jsonb_array_length(p_offers),'verified_source',true);
+end;$;
+revoke all on function public.promotion_registry_import_memo(uuid,text,text,text,text,text,text[],jsonb) from public,anon,authenticated;
+grant execute on function public.promotion_registry_import_memo(uuid,text,text,text,text,text,text[],jsonb) to service_role;
+
 notify pgrst,'reload schema';
