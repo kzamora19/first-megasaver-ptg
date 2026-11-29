@@ -47,7 +47,7 @@ export async function createPromotionWorkbook(files: File[], inspect: (file: Fil
         continue;
       }
       const document = await inspect(file);
-      const sourceText = document.pages.slice(0, 2).flatMap(page => page.items.map(item => item.text)).join(" ").replace(/\s+/g, " ").trim();
+      const sourceText = document.pages.slice(0, 2).flatMap((page: {items: {text: string}[]}) => page.items.map(item => item.text)).join(" ").replace(/\s+/g, " ").trim();
       const printed = sourceText.match(/\bmemo\s*(?:no\.?|number)\s*[:#.]?\s*((?:MKGT|MKTG)\s*[-–]\s*\d+|\d{6,12})\b/i)?.[1];
       const filename = file.name.match(/\b((?:MKGT|MKTG)[-– ]\d+|\d{6,12})(?=\b)/i)?.[1];
       memo.memoNumber = (printed || filename || "").replace(/\s*[-– ]\s*/g, "-").toUpperCase();
