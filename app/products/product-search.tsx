@@ -54,6 +54,7 @@ export type Product = {
   registry_offer_id?: string;
   registry_source_page?: number;
   registry_branch_code?: string;
+  registry_payment_profile?: string;
 };
 type FormatKey = "ONE" | "TWO" | "FOUR" | "SIX" | "AIRCON" | "SMALL_APPS" | "CARAVAN";
 type LogoKey = "header" | "promo" | "social" | "appHeader" | `aircon:${string}`;
@@ -517,10 +518,11 @@ export default function ProductSearch({
   }
 
   async function centralProduct(offerId:string,barcode:string,expectedBranch:string){
-    const data=await invokePtgData("ptg-products",{action:"registry-print",offerId,barcode,branchCode:expectedBranch},AbortSignal.timeout(20000));
+    const data=await invokePtgData("ptg-products",{action:"registry-print",offerId,barcode,branchCode:expectedBranch,printTermsVersion:2},AbortSignal.timeout(20000));
     const product=data.product as Product|undefined;
     if(!product||product.registry_offer_id!==offerId||product.barcode!==barcode||product.eligible_for_price_tag!==true||typeof data.branchCode!=="string"||(expectedBranch&&data.branchCode!==expectedBranch))
       throw Error("Central offer could not be verified.");
+    if(product.registry_payment_profile&&product.registry_payment_profile!=="verified_payday_tag_this_v1")throw Error("Unsupported central payment-term profile.");
     return {...product,registry_branch_code:data.branchCode as string};
   }
   async function addCentralOffer(offerId:string){
@@ -541,7 +543,7 @@ export default function ProductSearch({
     const unique=new Map(products.filter(p=>p.registry_offer_id).map(p=>[p.registry_offer_id!,p]));
     for(const product of unique.values()){
       const current=await centralProduct(product.registry_offer_id!,product.barcode,product.registry_branch_code||branchCode);
-      const fields=["id","memo_id","barcode","brand","category","description","model","sub_category","srp","tag_this","cash_payment","has_cash_payment","months_6","months_9","months_12","months_18","months_24","remarks","campaign","source_file","selling_starts_on","selling_ends_on","registry_source_page","registry_branch_code"] as const;
+      const fields=["id","memo_id","barcode","brand","category","description","model","sub_category","srp","tag_this","cash_payment","has_cash_payment","months_6","months_9","months_12","months_18","months_24","remarks","campaign","source_file","selling_starts_on","selling_ends_on","registry_source_page","registry_branch_code","registry_payment_profile"] as const;
       if(fields.some(field=>product[field]!==current[field]))throw Error("Central price or terms changed for "+product.barcode+". Remove it and select the offer again.");
     }
   }
@@ -586,7 +588,8 @@ export default function ProductSearch({
   const plannedGroups = groupedPrintPlan(queue, printPreferences, batchDefaultFormat);
   const printQueue = expandedPrintBatch(queue, printPreferences, format, batchDefaultFormat, batchPlannerEnabled);
   const invalidAircon = format === "AIRCON" ? printQueue.filter(product => airconSlot(product) < 0) : [];
-  const printable = invalidAircon.length === 0;
+  const invalidCentralFormat=printQueue.some(product=>product.registry_payment_profile&&(!["ONE","TWO","FOUR"].includes(format)||product.registry_payment_profile!=="verified_payday_tag_this_v1"));
+  const printable = invalidAircon.length === 0&&!invalidCentralFormat;
   const airconPages = format === "AIRCON" ? airconSheets(printQueue) : [];
   const tagsPerSheet = sheetSizes[format];
   const sheets = Array.from({ length: Math.ceil(printQueue.length / tagsPerSheet) }, (_, index) => printQueue.slice(index * tagsPerSheet, (index + 1) * tagsPerSheet));
@@ -738,7 +741,7 @@ export default function ProductSearch({
       return;
     }
     if (!printable) {
-      setMessage("Remove items without a supported Aircon capacity before printing.");
+      setMessage(invalidCentralFormat?"Verified Payday terms require 1, 1/2 or 2x2 price-tag format.":"Remove items without a supported Aircon capacity before printing.");
       return;
     }
     if(printQueue.some(p=>p.registry_offer_id)){
@@ -979,6 +982,7 @@ export default function ProductSearch({
         {printable && queue.length === 0 && <div className="legacy-preview-empty ptg-print-hide">Select products above to print price tags.</div>}
         {queue.length > 0 && <section className="ptg-print-preflight ptg-print-hide" aria-label="Print preflight summary">
           <strong>Print preflight — {printReview.items} product(s), {printReview.pages} estimated page(s)</strong>
+          {invalidCentralFormat&&<p role="alert">Verified Payday payment terms require 1, 1/2 or 2x2 price-tag format. Other formats cannot preserve the printed terms yet.</p>}
           {printReview.problems.length ? <>
             <p>{printReview.problems.length} item check(s) need review. These are advisory checks, not a measured text-fit test. Review the actual print preview before printing.</p>
             <ul>{printReview.problems.slice(0, 6).map((issue, index) => <li key={issue.code + ":" + index}>
@@ -1039,7 +1043,8 @@ export default function ProductSearch({
             const term = !hasCashPayment
               ? Number(/\b(6|9|12|18|24)-MONTH CREDIT CARD ONLY\b/i.exec(product.remarks || "")?.[1] || 0) : 0;
             const termTotal = term ? amount(product["months_" + term as "months_6"]) : 0;
-            const priceCaption = termTotal ? `CREDIT CARD · ${term} MONTHS` : "CASH / STRAIGHT";
+            const verifiedPayday=product.registry_payment_profile==="verified_payday_tag_this_v1";
+            const priceCaption = verifiedPayday?"CARD / DEFERRED / CASH TERM / H.C.":termTotal ? `CREDIT CARD · ${term} MONTHS` : "CASH / STRAIGHT";
             if (compact) return <article className="ptg-compact-tag" key={product.id + ":" + copyIndex}>
               <header className="ptg-compact-header">
                 {logos.header && <img src={artworkUrl("header")} className="ptg-compact-main-logo" alt="Price tag header artwork" />}
@@ -1066,11 +1071,11 @@ export default function ProductSearch({
                 <div className="legacy-brand-label">Brand:</div><div className="legacy-brand-value">{product.brand}</div>
                 <div className="legacy-model-label">MODEL:</div><div className="legacy-model-value" style={{ fontSize: modelDescription.length > 90 ? 24 : modelDescription.length > 55 ? 30 : 38 }}>{modelDescription}</div>
                 <div className="legacy-srp-label">SRP:</div><div className="legacy-srp">{peso(product.srp)}</div>
-                <div className="legacy-cash">{priceCaption}</div>
-                <div className="legacy-pay-label">{termTotal ? "TOTAL:" : "PAY NOW:"}</div><div className="legacy-pay-value">{peso(termTotal || pay)}</div>
+                <div className="legacy-cash" style={verifiedPayday?{fontSize:13,whiteSpace:"normal",lineHeight:1.05}:undefined}>{priceCaption}</div>
+                <div className="legacy-pay-label">{verifiedPayday?"TAG THIS:":termTotal ? "TOTAL:" : "PAY NOW:"}</div><div className="legacy-pay-value">{peso(termTotal || pay)}</div>
                 <div className="legacy-valid-until">{endDate(memo?.period || "") ? "Valid Until: " + endDate(memo?.period || "") : ""}</div>
                 <div className="legacy-save-label">SAVE:</div><div className="legacy-save-value">{savings < 0 ? "−" : ""}{peso(Math.abs(savings))}</div>
-                <div className="legacy-installment-logo"><span>FOR INSTALLMENT: CREDIT CARD</span></div>
+                <div className="legacy-installment-logo"><span>{verifiedPayday?"0% INSTALLMENT: H.C. / CARD":"FOR INSTALLMENT: CREDIT CARD"}</span></div>
                 <div className="legacy-installments">
                   {[6, 9, 12, 18, 24].map(months => {
                     const installmentTotal = amount(product["months_" + months as "months_6"]);
