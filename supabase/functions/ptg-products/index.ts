@@ -175,19 +175,54 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
   const sales=createClient(salesUrl,salesKey,{auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false},global:{headers:{Authorization:authorization}}});
   const {data:auth,error:authError}=await sales.auth.getUser(authorization.slice(7));
   if(authError||!auth.user)return respond(origin,fail("Sales Tracker session is invalid."),401);
-  const {data:profile,error:profileError}=await sales.from("profiles").select("id,dealer_id,role,active").eq("id",auth.user.id).maybeSingle();
+  const {data:profile,error:profileError}=await sales.from("profiles").select("id,dealer_id,branch_id,role,active").eq("id",auth.user.id).maybeSingle();
   if(profileError||!profile?.active||!["ps","manager","district_manager","admin"].includes(profile.role)||!profile.dealer_id)
     return respond(origin,fail("Sales Tracker promotion access required."),403);
   const {data:allowed,error:accessError}=await sales.rpc("can_access_branch",{p_branch_id:branchId});
   if(accessError||allowed!==true)return respond(origin,fail("Branch access denied."),403);
   const {data:branch,error:branchError}=await sales.from("branches").select("code,dealer_id").eq("id",branchId).eq("dealer_id",profile.dealer_id).maybeSingle();
   if(branchError||!branch?.code)return respond(origin,fail("Canonical branch mapping unavailable."),403);
-  const {data,error}=await admin.rpc("promotion_registry_active_candidates",{p_branch:branch.code,p_barcode:barcode});
+  const {data,error}=await admin.rpc("promotion_registry_sales_candidates",{p_branch:branch.code,p_barcode:barcode});
   if(error||!Array.isArray(data))return respond(origin,fail("Registry lookup unavailable."),503);
-  // The preview is not a reviewed local sale offer. No cash, raw excerpts or tokens returned.
+  // Explicit source identity and review information; no cash, raw excerpts or tokens returned.
   const offers=data.map((o:Record<string,unknown>)=>({offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,
     description:o.description,valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,campaign:o.campaign,
-    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict}));
+    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,source_digest:o.source_digest,restrictions:o.restrictions}));
+  if(body.action==="sales-registry-authorize"){
+    if(Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_SALES_WRITE")!=="true")
+      return respond(origin,fail("Central sale authorization is disabled."),503);
+    if(profile.role!=="ps"||profile.branch_id!==branchId)
+      return respond(origin,fail("Assigned product specialist required."),403);
+    const uuid=(value:unknown)=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    if(!uuid(body.ticketId)||!uuid(body.offerId)||typeof body.soldOn!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.soldOn))
+      return respond(origin,fail("Valid ticket identity, source offer and sale date required."),400);
+    const offer=offers.find((o:Record<string,unknown>)=>o.offer_id===body.offerId);
+    if(!offer||offer.price_conflict!==false||!(Number(offer.tag_price)>0))
+      return respond(origin,fail("Central offer is unavailable or conflicting."),409);
+    // Precheck the manager-reviewed catalog match before pinning a source.
+    const {data:match,error:matchError}=await sales.from("central_promotion_branch_matches")
+      .select("central_offer_id,source_digest").eq("central_offer_id",body.offerId)
+      .eq("branch_id",branchId).eq("source_digest",offer.source_digest).is("revoked_at",null).maybeSingle();
+    if(matchError||!match)return respond(origin,fail("Manager-reviewed branch match required."),409);
+    const secret=Deno.env.get("PTG_REGISTRY_SALES_TICKET_BRIDGE_SECRET")??"";
+    if(secret.length<32)return respond(origin,fail("Trusted ticket bridge is not configured."),503);
+    const target=new URL(salesUrl);
+    if(target.protocol!=="https:"||!/^([a-z0-9]{20})\.supabase\.co$/.test(target.hostname)||target.username||target.password||target.port||target.pathname!=="/"||target.search||target.hash)
+      return respond(origin,fail("Trusted Sales endpoint is not configured."),503);
+    const {data:receipt,error:receiptError}=await admin.rpc("promotion_registry_authorize_sale",{p_ticket:body.ticketId,p_actor:auth.user.id,
+      p_branch:branch.code,p_offer:body.offerId,p_barcode:barcode,p_sold_on:body.soldOn});
+    if(receiptError||!receipt)return respond(origin,fail("Central offer authorization unavailable."),receiptError?.code==="22023"?409:503);
+    try{
+      const response=await fetch(new URL("/functions/v1/central-promotion-ticket",target),{
+        method:"POST",headers:{"Content-Type":"application/json","apikey":salesKey,"Authorization":authorization,"x-central-promotion-bridge":secret},
+        body:JSON.stringify({branchId,authorization:receipt}),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)
+      });
+      const result=await response.json();
+      if(!response.ok||result.ok!==true||result.ticket?.ticket_id!==body.ticketId)
+        return respond(origin,fail("Ticket installation not confirmed. Retry the same ticket identifier or reconcile its receipt."),response.status===409?409:503);
+      return respond(origin,{ok:true,ticket:result.ticket});
+    }catch{return respond(origin,fail("Ticket installation outcome uncertain. Retry the same ticket identifier; do not create a new sale."),503);}
+  }
   return respond(origin,{ok:true,offers,preview:true,branchCode:branch.code});
 }
 
@@ -404,7 +439,7 @@ Deno.serve(async request => {
   if (request.method !== "POST") return respond(origin, fail("Method not allowed."), 405);
   try {
     const body = await request.json() as Record<string, unknown>;
-    if (body.action === "sales-registry-candidates") return await salesRegistryCandidates(origin,request,body);
+    if (body.action === "sales-registry-candidates" || body.action === "sales-registry-authorize") return await salesRegistryCandidates(origin,request,body);
     const session = await getSession(request);
     if (!session) return respond(origin, fail("Please sign in again."), 401);
     switch (String(body.action ?? "")) {
