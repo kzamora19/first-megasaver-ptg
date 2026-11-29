@@ -107,10 +107,23 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
   const savedKeys = new Set(saved.map(row => sourceKey(row.branch_id, row.barcode, row.source_name, row.source_page, row.source_excerpt)));
   const selectedCodes = new Set(rows.map(row => code(row.barcode)).filter(Boolean));
   let alreadySaved = 0;
-  const issue = (row: PromotionPdfOffer) => row.warnings.length ? row.warnings.join(" ")
-    : !row.validTo ? "Confirm the offer end date."
-    : row.validFrom && row.validTo < row.validFrom ? "The offer end date is earlier than its start date."
-    : "";
+  const validDate = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value + "T00:00:00Z");
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  const issue = (row: PromotionPdfOffer) => [
+    ...row.warnings,
+    ...(!row.validFrom ? ["Confirm the offer start date."] : !validDate(row.validFrom) ? ["Invalid offer start date."] : []),
+    ...(!row.validTo ? ["Confirm the offer end date."] : !validDate(row.validTo) ? ["Invalid offer end date."] : []),
+    ...(row.validFrom && row.validTo && row.validTo < row.validFrom ? ["The offer end date is earlier than its start date."] : []),
+    ...(!row.description?.trim() ? ["Missing product description."] : []),
+    ...(!code(row.barcode) ? ["Missing barcode."] : []),
+    ...([row.memoSrp, row.cashPayment, row.tagPrice, ...row.installments.map(term => term.amount)]
+      .some(value => value != null && (!Number.isFinite(value) || value < 0)) ? ["Invalid printed price."] : []),
+    ...(!(row.tagPrice != null && row.tagPrice > 0) && !(row.cashPayment != null && row.cashPayment > 0)
+      ? ["No positive tagged or cash sale price."] : []),
+  ].join(" ");
 
   if (selection.ptg) {
     const memoGroups = new Map<string, { file: string; period: string; products: Record<string, unknown>[] }>();
