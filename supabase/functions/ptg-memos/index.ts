@@ -75,6 +75,11 @@ async function getSession(request: Request): Promise<ActiveSession | null> {
   };
 }
 
+// Private release switches fail closed on configuration or database failure.
+async function registryReleaseEnabled(name:string):Promise<boolean>{
+  try{const {data,error}=await admin.rpc("promotion_registry_release_enabled",{p_name:name});return !error&&data===true;}catch{return false;}
+}
+
 Deno.serve(async request => {
   const origin = request.headers.get("origin") ?? "";
   if (!origin || !allowedOrigins.has(origin)) return new Response(JSON.stringify({ ok: false, message: "Request origin is not allowed." }), {
@@ -99,14 +104,14 @@ Deno.serve(async request => {
     const requestedAction = clean(body.action, 20).toLowerCase();
     if (requestedAction === "registry-branches") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
-      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin, fail("Registry not enabled."), 503);
+      if (!(await registryReleaseEnabled("admin_import"))) return respond(origin, fail("Registry not enabled."), 503);
       const {data,error} = await admin.from("branches").select("branch_code,branch_name").eq("status","ACTIVE").order("branch_name");
       if (error) return respond(origin, fail("Branch list unavailable."), 503);
       return respond(origin,{ok:true,branches:data});
     }
     if (["registry-offers","registry-reconcile"].includes(requestedAction)) {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin,fail("System Admin access required."),403);
-      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin,fail("Registry not enabled."),503);
+      if (!(await registryReleaseEnabled("admin_import"))) return respond(origin,fail("Registry not enabled."),503);
       const params: Record<string,unknown> = {p_actor:session.userId};
       let rpc = "promotion_registry_admin_offers";
       if (requestedAction === "registry-offers") {
@@ -125,7 +130,7 @@ Deno.serve(async request => {
     }
     if (requestedAction === "registry-ad-approval") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin,fail("System Admin access required."),403);
-      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true" || Deno.env.get("PTG_ENABLE_MEGAPOST_STUDIO") !== "true")
+      if (!(await registryReleaseEnabled("admin_import")) || !(await registryReleaseEnabled("megapost")))
         return respond(origin,fail("Marketing approval is disabled."),503);
       if (typeof body.offerId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.offerId) ||
           typeof body.branchCode !== "string" || !body.branchCode.trim() ||
@@ -140,13 +145,13 @@ Deno.serve(async request => {
     }
     if (["registry-revert","registry-override"].includes(requestedAction)) {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
-      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true") return respond(origin, fail("Registry not enabled."), 503);
+      if (!(await registryReleaseEnabled("admin_import"))) return respond(origin, fail("Registry not enabled."), 503);
       const uuid = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
       const reason = typeof body.reason === "string" ? body.reason.trim() : "";
       if (!reason || reason.length > 1000) return respond(origin,fail("A documented reason is required."),400);
       let rpc: string; let params: Record<string, unknown>;
       if (requestedAction === "registry-revert") {
-        if (Deno.env.get("PTG_ENABLE_REGISTRY_REVERSION") !== "true") return respond(origin,fail("Reversion is disabled until consumer history protection is verified."),403);
+        if (!(await registryReleaseEnabled("reversion"))) return respond(origin,fail("Reversion is disabled until consumer history protection is verified."),403);
         if (!uuid(body.batchId)) return respond(origin,fail("Invalid batch identifier."),400);
         rpc = "promotion_registry_revert_batch";
         params = {p_actor:session.userId,p_batch:body.batchId,p_reason:reason};
@@ -166,7 +171,7 @@ Deno.serve(async request => {
     // Registry 3.0 is opt-in until every consumer has completed compatibility testing.
     if (["registry-create", "registry-status", "registry-process", "registry-control"].includes(requestedAction)) {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
-      if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY") !== "true")
+      if (!(await registryReleaseEnabled("admin_import")))
         return respond(origin, fail("Central promotion import is not enabled in this environment."), 503);
       const batchId = typeof body.batchId === "string" ? body.batchId : "";
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId))
