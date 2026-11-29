@@ -205,6 +205,11 @@ async function registryCandidates(origin: string, session: ActiveSession, body: 
   else return respond(origin,fail("Select an authorized branch to review offers."),403);
   const {data:branch,error:branchError}=await query.maybeSingle();
   if (branchError || !branch) return respond(origin,fail("Authorized branch unavailable."),403);
+  if(marketing){
+    const {data,error}=await admin.rpc("promotion_registry_marketing_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
+    if(error||!Array.isArray(data))return respond(origin,fail("Marketing approval lookup unavailable."),503);
+    return respond(origin,{ok:true,branchCode:branch.branch_code,offers:data,preview:true});
+  }
   const {data,error}=await admin.rpc("promotion_registry_active_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
   if(error||!Array.isArray(data)) return respond(origin,fail("Central promotion offers unavailable."),503);
   const canSeeCash = session.role==="SYSTEM_ADMIN" || (session.role==="BRANCH_ADMIN"&&session.legacyRole.trim().toUpperCase()==="BRANCH MANAGER");
