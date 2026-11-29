@@ -164,7 +164,11 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
 async function salesRegistryCandidates(origin:string,request:Request,body:Record<string,unknown>) {
   if(!(await registryReleaseEnabled("sales_read")))
     return respond(origin,fail("Sales registry preview is disabled."),503);
-  const salesUrl=Deno.env.get("PTG_REGISTRY_SALES_URL"), salesKey=Deno.env.get("PTG_REGISTRY_SALES_PUBLISHABLE_KEY");
+  // Only the verified production PTG project may default to the existing Sales project.
+  // Staging never falls through to production credentials or data.
+  const production=projectUrl.replace(/\/$/,"")==="https://agknxlowackphvwyvxge.supabase.co";
+  const salesUrl=Deno.env.get("PTG_REGISTRY_SALES_URL")??(production?new URL(salesInventoryUrl).origin:undefined);
+  const salesKey=Deno.env.get("PTG_REGISTRY_SALES_PUBLISHABLE_KEY")??(production?salesPublicKey:undefined);
   if(!salesUrl||!salesKey)return respond(origin,fail("Sales registry integration is not configured."),503);
   const authorization=request.headers.get("authorization")??"";
   if(!authorization.startsWith("Bearer "))return respond(origin,fail("Sign in to Sales Tracker."),401);
