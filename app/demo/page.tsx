@@ -29,6 +29,8 @@ const sampleProducts = [
   months_18: 0,
   months_24: 0,
   remarks: "Demo only",
+  // Synthetic payment profile for the browser regression (no registry ID or live price).
+  ...(model === "DEMO-REF7" ? {registry_payment_profile:"verified_payday_tag_this_v1"} : {}),
   eligible_for_price_tag: true,
   price_memos: { memo_id: "DEMO-MEMO", period: "Sample period", memo_type: "DEMO" },
 }));
