@@ -2,12 +2,14 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import ClientSessionGate from "@/components/client-session-gate";
 import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import BatchImport from "./batch-import";
 import PromotionPdfConverter from "./promotion-pdf-converter";
+import PromotionRegistryConverter from "./promotion-registry-converter";
 import SubdealerMemoImporter from "@/app/price-memos/subdealer/subdealer-memo-importer";
 import UnifiedInvitations from "./unified-invitations";
 import WorkspaceInvitations from "./workspace-invitations";
@@ -252,6 +254,8 @@ function DataDeskView() {
   const catalog = query.get("mode") === "catalog";
   const srp = query.get("mode") === "srp";
   const promotionPdf = query.get("mode") === "promotion-pdf";
+  const centralPromotion = query.get("mode") === "promotion-registry";
+  const centralAvailable = process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY === "true";
   const subdealerPdf = query.get("mode") === "subdealer";
   const unifiedInvites = query.get("mode") === "invitations";
   const invitationDrafts = query.get("mode") === "invitation-drafts";
@@ -259,7 +263,15 @@ function DataDeskView() {
   return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
     unifiedInvites ? <WorkspaceInvitations /> :
     invitationDrafts ? <UnifiedInvitations verifyPtg={verifyPtg} verifySales={verifySales} /> :
-    promotionPdf ? <PromotionPdfConverter verifyPtg={verifyPtg} verifySales={verifySales} /> :
+    centralPromotion && centralAvailable ? <>
+      <section className="admin-card"><Link href="/data-desk/?mode=promotion-pdf">Return to existing Promotion PDF Import</Link>
+        <p><strong>Controlled central registry release.</strong> This tool stores offers once in the central registry. It does not replace existing PTG selling prices or create Sales Tracker branch records. Do not assume central-only offers are active in other applications until their integrations are released.</p></section>
+      <PromotionRegistryConverter verifyPtg={verifyPtg} />
+    </> :
+    promotionPdf ? <>
+      {centralAvailable && <section className="admin-card"><p><strong>Promotion PDF Import 3.0 — central registry pilot.</strong> Review and import centrally without changing the existing importer.</p><Link href="/data-desk/?mode=promotion-registry">Open central promotion registry</Link></section>}
+      <PromotionPdfConverter verifyPtg={verifyPtg} verifySales={verifySales} />
+    </> :
     subdealerPdf ? <main className="ptg-main shell admin-shell">
       <section className="hero admin-hero">
         <p className="eyebrow">PRICE MEMO MANAGEMENT</p>

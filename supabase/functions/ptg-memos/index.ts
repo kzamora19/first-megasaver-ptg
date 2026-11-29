@@ -75,6 +75,11 @@ async function getSession(request: Request): Promise<ActiveSession | null> {
   };
 }
 
+// Private release switches fail closed on configuration or database failure.
+async function registryReleaseEnabled(name:string):Promise<boolean>{
+  try{const {data,error}=await admin.rpc("promotion_registry_release_enabled",{p_name:name});return !error&&data===true;}catch{return false;}
+}
+
 Deno.serve(async request => {
   const origin = request.headers.get("origin") ?? "";
   if (!origin || !allowedOrigins.has(origin)) return new Response(JSON.stringify({ ok: false, message: "Request origin is not allowed." }), {
@@ -97,6 +102,143 @@ Deno.serve(async request => {
     }
     const body = await request.json() as Record<string, unknown>;
     const requestedAction = clean(body.action, 20).toLowerCase();
+    if (requestedAction === "registry-branches") {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
+      if (!(await registryReleaseEnabled("admin_import"))) return respond(origin, fail("Registry not enabled."), 503);
+      const {data,error} = await admin.from("branches").select("branch_code,branch_name").eq("status","ACTIVE").order("branch_name");
+      if (error) return respond(origin, fail("Branch list unavailable."), 503);
+      return respond(origin,{ok:true,branches:data});
+    }
+    if (["registry-offers","registry-reconcile"].includes(requestedAction)) {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin,fail("System Admin access required."),403);
+      if (!(await registryReleaseEnabled("admin_import"))) return respond(origin,fail("Registry not enabled."),503);
+      const params: Record<string,unknown> = {p_actor:session.userId};
+      let rpc = "promotion_registry_admin_offers";
+      if (requestedAction === "registry-offers") {
+        if (typeof body.barcode !== "string" || !body.barcode.trim() || body.barcode.length > 80 || typeof body.branchCode !== "string" || !body.branchCode.trim())
+          return respond(origin,fail("Exact barcode and branch required."),400);
+        params.p_barcode=body.barcode;params.p_branch=body.branchCode;
+      } else {
+        rpc="promotion_registry_reconciliation";
+        if (!Number.isSafeInteger(body.offset??0) || Number(body.offset??0)<0 || Number(body.offset??0)>50000)
+          return respond(origin,fail("Invalid audit page."),400);
+        params.p_offset=body.offset??0;
+      }
+      const {data,error}=await admin.rpc(rpc,params);
+      if(error||!data)return respond(origin,fail("Registry review unavailable."),error?.code==="22023"?400:503);
+      return respond(origin,{ok:true,review:data});
+    }
+    if (requestedAction === "registry-ad-approval") {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin,fail("System Admin access required."),403);
+      if (!(await registryReleaseEnabled("admin_import")) || !(await registryReleaseEnabled("megapost")))
+        return respond(origin,fail("Marketing approval is disabled."),503);
+      if (typeof body.offerId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.offerId) ||
+          typeof body.branchCode !== "string" || !body.branchCode.trim() ||
+          typeof body.evidence !== "string" || !body.evidence.trim() || body.evidence.length > 1000 ||
+          !["approve","revoke"].includes(String(body.decision)) ||
+          (body.decision==="approve" && (typeof body.price!=="number" || !Number.isFinite(body.price))))
+        return respond(origin,fail("Offer, branch, documented authorization and decision required."),400);
+      const {data,error}=await admin.rpc("promotion_registry_marketing_approve",{p_actor:session.userId,p_offer:body.offerId,
+        p_branch:body.branchCode,p_price:body.decision==="approve"?body.price:null,p_evidence:body.evidence,p_action:body.decision});
+      if(error||!data)return respond(origin,fail(error?.code==="22023"?error.message:"Advertising approval outcome unavailable; verify before retrying."),error?.code==="22023"?400:503);
+      return respond(origin,{ok:true,result:data});
+    }
+    if (["registry-revert","registry-override"].includes(requestedAction)) {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
+      if (!(await registryReleaseEnabled("admin_import"))) return respond(origin, fail("Registry not enabled."), 503);
+      const uuid = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (!reason || reason.length > 1000) return respond(origin,fail("A documented reason is required."),400);
+      let rpc: string; let params: Record<string, unknown>;
+      if (requestedAction === "registry-revert") {
+        if (!(await registryReleaseEnabled("reversion"))) return respond(origin,fail("Reversion is disabled until consumer history protection is verified."),403);
+        if (!uuid(body.batchId)) return respond(origin,fail("Invalid batch identifier."),400);
+        rpc = "promotion_registry_revert_batch";
+        params = {p_actor:session.userId,p_batch:body.batchId,p_reason:reason};
+      } else {
+        if (!uuid(body.offerId) || typeof body.branchCode !== "string" || !body.branchCode.trim() || !["include","exclude","price","inherit"].includes(String(body.mode)))
+          return respond(origin,fail("Provide an offer, branch and override mode."),400);
+        if ((body.tagPrice!=null && (typeof body.tagPrice!=="number" || !Number.isFinite(body.tagPrice))) ||
+            (body.cashPrice!=null && (typeof body.cashPrice!=="number" || !Number.isFinite(body.cashPrice))))
+          return respond(origin,fail("Prices must be valid printed amounts."),400);
+        rpc = "promotion_registry_set_override";
+        params = {p_actor:session.userId,p_offer:body.offerId,p_branch:body.branchCode,p_mode:body.mode,p_tag:body.tagPrice??null,p_cash:body.cashPrice??null,p_reason:reason};
+      }
+      const {data,error} = await admin.rpc(rpc,params);
+      if (error || !data) return respond(origin,fail(error?.code==="22023"?error.message:"Registry change rejected. Verify the result before retrying."),error?.code==="22023"?400:503);
+      return respond(origin,{ok:true,result:data});
+    }
+    // Registry 3.0 is opt-in until every consumer has completed compatibility testing.
+    if (["registry-create", "registry-status", "registry-process", "registry-control"].includes(requestedAction)) {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
+      if (!(await registryReleaseEnabled("admin_import")))
+        return respond(origin, fail("Central promotion import is not enabled in this environment."), 503);
+      const batchId = typeof body.batchId === "string" ? body.batchId : "";
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId))
+        return respond(origin, fail("Provide a valid batch identifier."), 400);
+      const params: Record<string, unknown> = {p_actor: session.userId, p_batch: batchId};
+      let rpc = "promotion_registry_batch_status";
+      if (requestedAction === "registry-create") {
+        rpc = "promotion_registry_create_batch";
+        if (!Array.isArray(body.memos) || body.memos.length < 1 || body.memos.length > 250)
+          return respond(origin, fail("Provide 1–250 reviewed memos."), 400);
+        const memos: Record<string, unknown>[] = [];
+        let offerCount = 0;
+        for (const candidate of body.memos) {
+          if (!candidate || typeof candidate !== "object" || Array.isArray(candidate))
+            return respond(origin, fail("Invalid memo manifest."), 400);
+          const memo = candidate as Record<string, unknown>;
+          if (!Array.isArray(memo.offers) || !memo.offers.length || memo.offers.length > 3000)
+            return respond(origin, fail("Provide 1–3000 reviewed offers per memo."), 400);
+          offerCount += memo.offers.length;
+          if (offerCount > 10000) return respond(origin, fail("Split batches above 10,000 offers."), 400);
+          const offers: Record<string, unknown>[] = [];
+          for (const raw of memo.offers) {
+            if (!raw || typeof raw !== "object" || Array.isArray(raw))
+              return respond(origin, fail("Invalid source offer."), 400);
+            const row = raw as Record<string, unknown>;
+            if (typeof row.barcode !== "string" || !row.barcode.trim() || row.barcode.length > 80 ||
+                !Number.isInteger(row.source_page) || Number(row.source_page) < 1 ||
+                typeof row.source_excerpt !== "string" || !row.source_excerpt.trim() || row.source_excerpt.length > 4000)
+              return respond(origin, fail("Source barcode, page and excerpt are required."), 400);
+            // Identity is derived from source evidence, never supplied by the caller.
+            const identity = JSON.stringify([row.source_page, row.barcode, row.source_excerpt]);
+            const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+            const sourceKey = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
+            offers.push({source_key:sourceKey,barcode:row.barcode,description:row.description,
+              brand:row.brand,category:row.category,valid_from:row.valid_from,valid_to:row.valid_to,
+              source_page:row.source_page,source_excerpt:row.source_excerpt,memo_srp:row.memo_srp,
+              cash_price:row.cash_price,tag_price:row.tag_price,installments:row.installments,
+              restrictions:row.restrictions});
+          }
+          memos.push({file_digest:memo.file_digest,file:memo.file,memo_number:memo.memo_number,
+            campaign:memo.campaign,applicability:memo.applicability,branch_codes:memo.branch_codes,offers,
+            source_count:Number.isSafeInteger(memo.source_count)&&Number(memo.source_count)>=offers.length?memo.source_count:offers.length,
+            exceptions:Array.isArray(memo.exceptions)?memo.exceptions.slice(0,10000).map((raw:unknown)=>{
+              const item = raw && typeof raw==="object" ? raw as Record<string,unknown> : {};
+              return {barcode:clean(item.barcode,80),page:Number.isSafeInteger(item.page)?item.page:null,reason:clean(item.reason,500)};
+            }):[]});
+        }
+        params.p_memos = memos;
+      } else if (requestedAction === "registry-process") {
+        rpc = "promotion_registry_process_memo";
+        if (typeof body.fileDigest !== "string" || !/^[0-9a-f]{64}$/.test(body.fileDigest))
+          return respond(origin, fail("Provide a valid memo digest."), 400);
+        params.p_digest = body.fileDigest;
+      } else if (requestedAction === "registry-control") {
+        rpc = "promotion_registry_control_batch";
+        if (body.control !== "cancel" && body.control !== "resume")
+          return respond(origin, fail("Invalid batch action."), 400);
+        params.p_action = body.control;
+      }
+      const {data,error} = await admin.rpc(rpc,params);
+      if (error || !data) {
+        const status = error?.code === "42501" ? 403 : error?.code === "22023" || error?.code === "23505" ? 400 : 503;
+        return respond(origin, fail(status === 503 ? "Registry result unavailable. Check batch status before retrying." :
+          status === 403 ? "System Admin access required." : "Registry request rejected. Review the batch manifest."), status);
+      }
+      return respond(origin, {ok:true, batch:data});
+    }
     if (requestedAction === "price-revisions") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
       const memoNumber = clean(body.memoId, 120);

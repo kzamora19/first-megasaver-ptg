@@ -1,0 +1,24 @@
+// Promotion Registry 3.0 MegaFlyer gateway patch — staging only until coordinated release.
+// Insert the following in the existing ptg-studio-access lookup() immediately
+// before the successful return of catalog products. Keep the existing prove(),
+// role, branch, challenge rotation and catalog response unchanged.
+// Branch code is derived from the verified server-side session.
+let registry: Record<string,unknown> | undefined;
+if (Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_READ")==="true" && active.branchCode &&
+    /^[A-Za-z0-9-]{1,80}$/.test(q)) {
+  try {
+    const {data:rows,error:registryError}=await admin.rpc("promotion_registry_active_candidates",{
+      p_branch:active.branchCode,p_barcode:q
+    });
+    if(registryError||!Array.isArray(rows))throw Error("Registry unavailable");
+    registry={status:"ok",offers:rows.map((o:Record<string,unknown>)=>({
+      offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,description:o.description,
+      valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,campaign:o.campaign,
+      source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict
+    }))};
+  }catch{registry={status:"unavailable"};}
+}
+// Add this field to the existing successful catalog response:
+// ...(registry?{registry}:{})
+// Do not pass PTG cash price, source excerpt, proof credentials or actor ID.
+// No price in the existing catalog products is altered.

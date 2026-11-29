@@ -7,7 +7,7 @@ const salesInventoryUrl = "https://psoopubvdpwztzkdyifa.supabase.co/functions/v1
 const salesPublicKey = "sb_publishable_e_6K64Wul2fJEq2KiuvnTA_NmuaKqNm";
 const allowedOrigins = new Set(
   (Deno.env.get("PTG_ALLOWED_ORIGINS") ?? "https://kzamora19.github.io,http://localhost:3000,http://127.0.0.1:3000")
-    .split(",").map(value => value.trim()).filter(Boolean).concat(["https://flyer-studio-ken-s-project5.vercel.app"]),
+    .split(",").map(value => value.trim()).filter(Boolean).concat(["https://flyer-studio-ken-s-project5.vercel.app", "https://first-megasaver-ptg.vercel.app"]),
 );
 const admin = createClient(projectUrl, serviceKey, {
   auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
@@ -158,6 +158,128 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
   return respond(origin, { ok: true, products, total: data.total, campaigns: data.campaigns ?? [], page, pageSize: 5 });
 }
 
+// Read-only registry preview. This does not change effective legacy search or print eligibility.
+// Sales Tracker token is validated by its own trusted project. No shared service credentials,
+// caller-provided URL, or user metadata are accepted. RLS and can_access_branch are rechecked.
+async function salesRegistryCandidates(origin:string,request:Request,body:Record<string,unknown>) {
+  if(!(await registryReleaseEnabled("sales_read")))
+    return respond(origin,fail("Sales registry preview is disabled."),503);
+  const salesUrl=Deno.env.get("PTG_REGISTRY_SALES_URL"), salesKey=Deno.env.get("PTG_REGISTRY_SALES_PUBLISHABLE_KEY");
+  if(!salesUrl||!salesKey)return respond(origin,fail("Sales registry integration is not configured."),503);
+  const authorization=request.headers.get("authorization")??"";
+  if(!authorization.startsWith("Bearer "))return respond(origin,fail("Sign in to Sales Tracker."),401);
+  const branchId=typeof body.branchId==="string"?body.branchId:"";
+  const barcode=typeof body.barcode==="string"?body.barcode:"";
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)||!barcode.trim()||barcode.length>80)
+    return respond(origin,fail("Valid branch and exact barcode required."),400);
+  const sales=createClient(salesUrl,salesKey,{auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false},global:{headers:{Authorization:authorization}}});
+  const {data:auth,error:authError}=await sales.auth.getUser(authorization.slice(7));
+  if(authError||!auth.user)return respond(origin,fail("Sales Tracker session is invalid."),401);
+  const {data:profile,error:profileError}=await sales.from("profiles").select("id,dealer_id,branch_id,role,active").eq("id",auth.user.id).maybeSingle();
+  if(profileError||!profile?.active||!["ps","manager","district_manager","admin"].includes(profile.role)||!profile.dealer_id)
+    return respond(origin,fail("Sales Tracker promotion access required."),403);
+  const {data:allowed,error:accessError}=await sales.rpc("can_access_branch",{p_branch_id:branchId});
+  if(accessError||allowed!==true)return respond(origin,fail("Branch access denied."),403);
+  const {data:branch,error:branchError}=await sales.from("branches").select("code,dealer_id").eq("id",branchId).eq("dealer_id",profile.dealer_id).maybeSingle();
+  if(branchError||!branch?.code)return respond(origin,fail("Canonical branch mapping unavailable."),403);
+  const {data,error}=await admin.rpc("promotion_registry_sales_candidates",{p_branch:branch.code,p_barcode:barcode});
+  if(error||!Array.isArray(data))return respond(origin,fail("Registry lookup unavailable."),503);
+  // Explicit source identity and review information; no cash, raw excerpts or tokens returned.
+  const offers=data.map((o:Record<string,unknown>)=>({offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,
+    description:o.description,valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,campaign:o.campaign,
+    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,source_digest:o.source_digest,restrictions:o.restrictions}));
+  if(body.action==="sales-registry-authorize"){
+    if(!(await registryReleaseEnabled("sales_write")))
+      return respond(origin,fail("Central sale authorization is disabled."),503);
+    if(profile.role!=="ps"||profile.branch_id!==branchId)
+      return respond(origin,fail("Assigned product specialist required."),403);
+    const uuid=(value:unknown)=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    if(!uuid(body.ticketId)||!uuid(body.offerId)||typeof body.soldOn!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.soldOn))
+      return respond(origin,fail("Valid ticket identity, source offer and sale date required."),400);
+    const offer=offers.find((o:Record<string,unknown>)=>o.offer_id===body.offerId);
+    if(!offer||offer.price_conflict!==false||!(Number(offer.tag_price)>0))
+      return respond(origin,fail("Central offer is unavailable or conflicting."),409);
+    // Precheck the manager-reviewed catalog match before pinning a source.
+    const {data:match,error:matchError}=await sales.from("central_promotion_branch_matches")
+      .select("central_offer_id,source_digest").eq("central_offer_id",body.offerId)
+      .eq("branch_id",branchId).eq("source_digest",offer.source_digest).is("revoked_at",null).maybeSingle();
+    if(matchError||!match)return respond(origin,fail("Manager-reviewed branch match required."),409);
+    const secret=Deno.env.get("PTG_REGISTRY_SALES_TICKET_BRIDGE_SECRET")??"";
+    if(secret.length<32)return respond(origin,fail("Trusted ticket bridge is not configured."),503);
+    const target=new URL(salesUrl);
+    if(target.protocol!=="https:"||!/^([a-z0-9]{20})\.supabase\.co$/.test(target.hostname)||target.username||target.password||target.port||target.pathname!=="/"||target.search||target.hash)
+      return respond(origin,fail("Trusted Sales endpoint is not configured."),503);
+    const {data:receipt,error:receiptError}=await admin.rpc("promotion_registry_authorize_sale",{p_ticket:body.ticketId,p_actor:auth.user.id,
+      p_branch:branch.code,p_offer:body.offerId,p_barcode:barcode,p_sold_on:body.soldOn});
+    if(receiptError||!receipt)return respond(origin,fail("Central offer authorization unavailable."),receiptError?.code==="22023"?409:503);
+    try{
+      const response=await fetch(new URL("/functions/v1/central-promotion-ticket",target),{
+        method:"POST",headers:{"Content-Type":"application/json","apikey":salesKey,"Authorization":authorization,"x-central-promotion-bridge":secret},
+        body:JSON.stringify({branchId,authorization:receipt}),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)
+      });
+      const result=await response.json();
+      if(!response.ok||result.ok!==true||result.ticket?.ticket_id!==body.ticketId)
+        return respond(origin,fail("Ticket installation not confirmed. Retry the same ticket identifier or reconcile its receipt."),response.status===409?409:503);
+      return respond(origin,{ok:true,ticket:result.ticket});
+    }catch{return respond(origin,fail("Ticket installation outcome uncertain. Retry the same ticket identifier; do not create a new sale."),503);}
+  }
+  return respond(origin,{ok:true,offers,preview:true,branchCode:branch.code});
+}
+
+async function registryCandidates(origin: string, session: ActiveSession, body: Record<string, unknown>, marketing = false) {
+  if (session.mustChangePassword || !["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
+    return respond(origin,fail("PTG access required."),403);
+  if (!(await registryReleaseEnabled("registry_read")))
+    return respond(origin,fail("Registry consumer preview is disabled."),503);
+  const barcode = typeof body.barcode === "string" ? body.barcode : "";
+  if (!barcode.trim() || barcode.length > 80) return respond(origin,fail("Valid barcode required."),400);
+  let query = admin.from("branches").select("branch_code").eq("status","ACTIVE").eq("operational_status","ON");
+  if (session.branchId) query = query.eq("id",session.branchId);
+  else if (session.role==="SYSTEM_ADMIN" && typeof body.branchCode==="string" && body.branchCode.trim())
+    query = query.eq("branch_code",body.branchCode);
+  else return respond(origin,fail("Select an authorized branch to review offers."),403);
+  const {data:branch,error:branchError}=await query.maybeSingle();
+  if (branchError || !branch) return respond(origin,fail("Authorized branch unavailable."),403);
+  if(marketing){
+    const {data,error}=await admin.rpc("promotion_registry_marketing_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
+    if(error||!Array.isArray(data))return respond(origin,fail("Marketing approval lookup unavailable."),503);
+    return respond(origin,{ok:true,branchCode:branch.branch_code,offers:data,preview:true});
+  }
+  const {data,error}=await admin.rpc("promotion_registry_active_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
+  if(error||!Array.isArray(data)) return respond(origin,fail("Central promotion offers unavailable."),503);
+  const canSeeCash = session.role==="SYSTEM_ADMIN" || (session.role==="BRANCH_ADMIN"&&session.legacyRole.trim().toUpperCase()==="BRANCH MANAGER");
+  const offers=data.map((o:Record<string,unknown>)=>({offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,description:o.description,
+    valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,memo_srp:o.memo_srp,campaign:o.campaign,
+    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,
+    ...(!marketing&&canSeeCash?{cash_price:o.cash_price}:{}),
+    ...(!marketing&&session.role==="SYSTEM_ADMIN"?{source_excerpt:o.source_excerpt,restrictions:o.restrictions,installments:o.installments}:{})}));
+  return respond(origin,{ok:true,branchCode:branch.branch_code,offers,preview:true});
+}
+
+// Explicit queue selection/revalidation only; legacy search is not silently replaced.
+async function registryPrintProduct(origin:string,session:ActiveSession,body:Record<string,unknown>){
+  if(session.mustChangePassword||!["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
+    return respond(origin,fail("PTG access required."),403);
+  if(!(await registryReleaseEnabled("ptg_queue")))
+    return respond(origin,fail("Central price-tag queue is disabled."),503);
+  if(typeof body.offerId!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.offerId)||
+     typeof body.barcode!=="string"||!body.barcode.trim()||body.barcode.length>80)
+    return respond(origin,fail("Exact source offer and barcode required."),400);
+  let q=admin.from("branches").select("branch_code").eq("status","ACTIVE").eq("operational_status","ON");
+  if(session.branchId)q=q.eq("id",session.branchId);
+  else if(session.role==="SYSTEM_ADMIN"&&typeof body.branchCode==="string"&&body.branchCode.trim())q=q.eq("branch_code",body.branchCode);
+  else return respond(origin,fail("Authorized branch required."),403);
+  const {data:branch,error:branchError}=await q.maybeSingle();
+  if(branchError||!branch)return respond(origin,fail("Branch unavailable."),403);
+  const {data,error}=await admin.rpc("promotion_registry_ptg_product",{p_branch:branch.branch_code,p_offer:body.offerId});
+  if(error)return respond(origin,fail("Central price could not be verified."),503);
+  if(!data||data.barcode!==body.barcode)return respond(origin,fail("Offer is no longer active for this exact barcode and branch."),409);
+  if(data.eligible_for_price_tag!==true)return respond(origin,fail(data.registry_block_reason||"This central price needs review."),409);
+  const {cash_payment,...visible}=data;
+  const canSeeCash=session.role==="SYSTEM_ADMIN"||(session.role==="BRANCH_ADMIN"&&session.legacyRole.trim().toUpperCase()==="BRANCH MANAGER");
+  return respond(origin,{ok:true,branchCode:branch.branch_code,product:{...visible,has_cash_payment:Number(cash_payment??0)!==0,...(canSeeCash?{cash_payment}:{})}});
+}
+
 async function comparableOffers(origin: string, session: ActiveSession, body: Record<string, unknown>) {
   if (session.mustChangePassword || !["SYSTEM_ADMIN", "BRANCH_ADMIN", "BRANCH_USER"].includes(session.role))
     return respond(origin, fail("PTG access is not enabled for this account."), 403);
@@ -303,6 +425,11 @@ async function importProductMaster(origin: string, session: ActiveSession, body:
   return respond(origin, { ok: true, summary: { received: input.length, uniqueValid: rows.length, inserted, updated, invalidRows, duplicateRows } });
 }
 
+// Private release switches fail closed on configuration or database failure.
+async function registryReleaseEnabled(name:string):Promise<boolean>{
+  try{const {data,error}=await admin.rpc("promotion_registry_release_enabled",{p_name:name});return !error&&data===true;}catch{return false;}
+}
+
 Deno.serve(async request => {
   const origin = request.headers.get("origin") ?? "";
   if (!origin || !allowedOrigins.has(origin)) return new Response(JSON.stringify({ ok: false, message: "Request origin is not allowed." }), {
@@ -316,12 +443,21 @@ Deno.serve(async request => {
   } });
   if (request.method !== "POST") return respond(origin, fail("Method not allowed."), 405);
   try {
+    const body = await request.json() as Record<string, unknown>;
+    if (body.action === "sales-registry-candidates" || body.action === "sales-registry-authorize") return await salesRegistryCandidates(origin,request,body);
     const session = await getSession(request);
     if (!session) return respond(origin, fail("Please sign in again."), 401);
-    const body = await request.json() as Record<string, unknown>;
     switch (String(body.action ?? "")) {
       case "search": return await searchMemoProducts(origin, session, body, request);
       case "comparable-offers": return await comparableOffers(origin, session, body);
+      case "registry-candidates": return await registryCandidates(origin, session, body);
+      case "registry-print": return await registryPrintProduct(origin,session,body);
+      case "megapost-candidates":
+        if (!(await registryReleaseEnabled("megapost")))
+          return respond(origin,fail("MegaPost Studio is not enabled."),503);
+        if (!(session.role==="SYSTEM_ADMIN"||session.role==="BRANCH_ADMIN"||(session.role==="BRANCH_USER"&&session.legacyRole.trim().toUpperCase()==="TEAM LEADER")))
+          return respond(origin,fail("Team Leader or higher access required."),403);
+        return await registryCandidates(origin,session,body,true);
       case "inventory": return await productInventory(origin, session, body, request);
       case "insights": return await productInsights(origin, session, body, request);
       case "master-search": return await searchProductMaster(origin, session, body);

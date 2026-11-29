@@ -51,6 +51,9 @@ export type Product = {
   early_print_only?: boolean;
   price_memos: MemoInfo | MemoInfo[] | null;
   unit_only_offer?: Product | null;
+  registry_offer_id?: string;
+  registry_source_page?: number;
+  registry_branch_code?: string;
 };
 type FormatKey = "ONE" | "TWO" | "FOUR" | "SIX" | "AIRCON" | "SMALL_APPS" | "CARAVAN";
 type LogoKey = "header" | "promo" | "social" | "appHeader" | `aircon:${string}`;
@@ -260,6 +263,13 @@ export default function ProductSearch({
   const [printPreferences, setPrintPreferences] = useState<Record<string, { format: FormatKey; copies: number }>>({});
   const [bulkBrand, setBulkBrand] = useState("");
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [registryOffers,setRegistryOffers]=useState<{offer_id:string;campaign:string;source_file:string;source_page:number;tag_price:number|null;cash_price?:number|null;valid_from:string;valid_to:string;price_conflict:boolean}[]>([]);
+  const [registryMessage,setRegistryMessage]=useState("");
+  const registryPreview=process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ==="true" && !demo;
+  const centralQueueEnabled=process.env.NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE==="true"&&registryPreview;
+  const [registryBusy,setRegistryBusy]=useState(false);
+  const registryLock=useRef(false);
+  const queueRef=useRef(queue);queueRef.current=queue;
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [inStock, setInStock] = useState(false);
   const [memoFilter, setMemoFilter] = useState<MemoFilter>("all");
@@ -391,6 +401,18 @@ export default function ProductSearch({
   useEffect(() => { void loadProducts("", 1); }, [loadProducts]);
 
   const detailBarcode = detailProduct?.barcode;
+  useEffect(()=>{
+    setRegistryOffers([]);setRegistryMessage("");
+    if(!registryPreview||!usesEdgeData||!detailBarcode)return;
+    const controller=new AbortController();let active=true;
+    setRegistryMessage("Checking central promotion candidates…");
+    const timer=setTimeout(()=>controller.abort(),20000);
+    void invokePtgData("ptg-products",{action:"registry-candidates",barcode:detailBarcode,branchCode},controller.signal)
+      .then(data=>{if(!active)return;const offers=Array.isArray(data.offers)?data.offers:[];setRegistryOffers(offers as typeof registryOffers);setRegistryMessage(offers.length?"Central registry candidates found. Select a source explicitly; legacy prices are not automatically replaced.":"No active central offer for this exact barcode and branch.");})
+      .catch(()=>{if(active)setRegistryMessage("Central registry could not be checked. Existing PTG price is unchanged.");})
+      .finally(()=>clearTimeout(timer));
+    return ()=>{active=false;clearTimeout(timer);controller.abort();};
+  },[detailBarcode,registryPreview,branchCode]);
   useEffect(() => {
     if (!inventoryEnabled || !detailBarcode) return;
     let current = true;
@@ -494,6 +516,35 @@ export default function ProductSearch({
     void loadProducts(term, 1, inStock, filter, campaign, showSubdealer);
   }
 
+  async function centralProduct(offerId:string,barcode:string,expectedBranch:string){
+    const data=await invokePtgData("ptg-products",{action:"registry-print",offerId,barcode,branchCode:expectedBranch},AbortSignal.timeout(20000));
+    const product=data.product as Product|undefined;
+    if(!product||product.registry_offer_id!==offerId||product.barcode!==barcode||product.eligible_for_price_tag!==true||typeof data.branchCode!=="string"||(expectedBranch&&data.branchCode!==expectedBranch))
+      throw Error("Central offer could not be verified.");
+    return {...product,registry_branch_code:data.branchCode as string};
+  }
+  async function addCentralOffer(offerId:string){
+    if(!centralQueueEnabled||!detailProduct||registryLock.current)return;
+    registryLock.current=true;setRegistryBusy(true);
+    const snapshot=queueRef.current,barcode=detailProduct.barcode;
+    try{
+      const product=await centralProduct(offerId,barcode,branchCode);
+      if(queueRef.current!==snapshot)throw Error("Queue changed. Review the central offer again.");
+      if(snapshot.some(item=>item.barcode===barcode&&item.id!==product.id))throw Error("Remove the other queued price for this barcode before selecting a central offer.");
+      toggleProduct(product,true);
+      setRegistryMessage("Verified central offer added to the print queue.");
+      setDetailProduct(null);
+    }catch(error){setRegistryMessage(error instanceof Error?error.message:"Central offer could not be added.");}
+    finally{registryLock.current=false;setRegistryBusy(false);}
+  }
+  async function verifyCentralQueue(products:Product[]){
+    const unique=new Map(products.filter(p=>p.registry_offer_id).map(p=>[p.registry_offer_id!,p]));
+    for(const product of unique.values()){
+      const current=await centralProduct(product.registry_offer_id!,product.barcode,product.registry_branch_code||branchCode);
+      const fields=["id","memo_id","barcode","brand","category","description","model","sub_category","srp","tag_this","cash_payment","has_cash_payment","months_6","months_9","months_12","months_18","months_24","remarks","campaign","source_file","selling_starts_on","selling_ends_on","registry_source_page","registry_branch_code"] as const;
+      if(fields.some(field=>product[field]!==current[field]))throw Error("Central price or terms changed for "+product.barcode+". Remove it and select the offer again.");
+    }
+  }
   function toggleProduct(product: Product, checked: boolean) {
     const next = checked
       ? (queue.some(item => item.id === product.id) ? queue : [...queue, product])
@@ -540,16 +591,21 @@ export default function ProductSearch({
   const tagsPerSheet = sheetSizes[format];
   const sheets = Array.from({ length: Math.ceil(printQueue.length / tagsPerSheet) }, (_, index) => printQueue.slice(index * tagsPerSheet, (index + 1) * tagsPerSheet));
   const printReview = reviewPrintQueue(printQueue, format, { airconPages: airconPages.length });
+  const currentPrintState=useRef({queue,format,preferences:printPreferences,defaultFormat:batchDefaultFormat,planned:batchPlannerEnabled});
+  currentPrintState.current={queue,format,preferences:printPreferences,defaultFormat:batchDefaultFormat,planned:batchPlannerEnabled};
+  function printStateUnchanged(){const now=currentPrintState.current;return now.queue===queue&&now.format===format&&now.preferences===printPreferences&&now.defaultFormat===batchDefaultFormat&&now.planned===batchPlannerEnabled;}
 
   const [savingPdf, setSavingPdf] = useState(false);
 
   async function saveTagsPdf() {
-    if (!printQueue.length || !printable || savingPdf) return;
+    if (!printQueue.length || !printable || savingPdf || registryLock.current) return;
     setSavingPdf(true);
     setMessage("");
     let captureHost: HTMLDivElement | null = null;
     let captureStyles: HTMLStyleElement | null = null;
     try {
+      await verifyCentralQueue(printQueue);
+      if(!printStateUnchanged())throw Error("Print queue or format changed. Review it and save again.");
       const sourcePreview = document.querySelector<HTMLElement>(".ptg-print-preview");
       const sourceSheets = sourcePreview?.querySelectorAll<HTMLElement>(":scope > .legacy-print-sheet");
       if (!sourcePreview || !sourceSheets?.length) throw new Error("No printable price-tag sheets were found.");
@@ -661,6 +717,8 @@ export default function ProductSearch({
       const fileName = (demo ? "DEMO_" : "") + "FIRST_MEGASAVER_PRICE_TAGS_" +
         today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0") +
         "-" + String(today.getDate()).padStart(2, "0") + ".pdf";
+      await verifyCentralQueue(printQueue);
+      if(!printStateUnchanged())throw Error("Print queue or format changed. Review it and save again.");
       pdf.save(fileName);
       setMessage("PDF download requested (" + sheets.length + " sheet(s)). Check your Downloads folder.");
     } catch (error) {
@@ -673,7 +731,8 @@ export default function ProductSearch({
     }
   }
 
-  function printTags() {
+  async function printTags() {
+    if(registryLock.current||savingPdf)return;
     if (!printQueue.length) {
       setMessage(batchPlannerEnabled ? "Select a batch with queued products to print." : "Select at least one product before printing.");
       return;
@@ -681,6 +740,12 @@ export default function ProductSearch({
     if (!printable) {
       setMessage("Remove items without a supported Aircon capacity before printing.");
       return;
+    }
+    if(printQueue.some(p=>p.registry_offer_id)){
+      registryLock.current=true;setRegistryBusy(true);
+      try{await verifyCentralQueue(printQueue);if(!printStateUnchanged())throw Error("Print queue or format changed. Review it and print again.");}
+      catch(error){setMessage(error instanceof Error?error.message:"Central price verification failed.");return;}
+      finally{registryLock.current=false;setRegistryBusy(false);}
     }
     const date = new Date();
     document.title = (demo ? "DEMO_" : "") + "FIRST_MEGASAVER_PRICE_TAGS_" + date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
@@ -924,8 +989,8 @@ export default function ProductSearch({
         </section>}
         <div className="legacy-output-buttons ptg-print-hide">
           {!demo && <button type="button" className="refresh-logos" disabled={refreshingLogos} onClick={() => void refreshArtwork()}>{refreshingLogos ? "Refreshing…" : "↻ Refresh Logos"}</button>}
-          <button type="button" className="save-pdf" disabled={!queue.length || !printable || savingPdf} onClick={() => void saveTagsPdf()}>{savingPdf ? "Saving PDF…" : "▣ SAVE"}</button>
-          <button type="button" className="print-tags" disabled={!queue.length || !printable} onClick={printTags}>▣ Print</button>
+          <button type="button" className="save-pdf" disabled={!queue.length || !printable || savingPdf || registryBusy} onClick={() => void saveTagsPdf()}>{savingPdf ? "Saving PDF…" : "▣ SAVE"}</button>
+          <button type="button" className="print-tags" disabled={!queue.length || !printable || registryBusy || savingPdf} onClick={printTags}>▣ Print</button>
         </div>
       </section>
       </div>
@@ -1079,6 +1144,14 @@ export default function ProductSearch({
             comparisonPartial ? "Only the first 50 searchable offer rows were checked; results may be incomplete." :
             "Currently searchable same-barcode offers checked. Older replaced memo prices are not included."}
         </p>}
+        {registryPreview&&<section className="ptg-price-checks" aria-label="Central promotion registry preview"><strong>Central promotion registry</strong>
+          <p role="status">{registryMessage}</p>
+          {registryOffers.map(o=><div key={o.offer_id}><strong>{o.campaign||"Promotion"} · {o.tag_price===null?"Tag price not available":peso(o.tag_price)}</strong>
+            {canSeeCashPrice&&o.cash_price!=null&&<> · Cash {peso(o.cash_price)}</>}
+            <p>{new Date(o.valid_from+"T00:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"})} to {new Date(o.valid_to+"T00:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"})} · {o.source_file}, page {o.source_page}</p>
+            {o.price_conflict&&<p role="alert">Competing active offers: review required. Do not substitute a price automatically.</p>}
+            {centralQueueEnabled&&<button type="button" disabled={registryBusy||savingPdf||o.price_conflict||!(Number(o.tag_price)>0)} onClick={()=>void addCentralOffer(o.offer_id)}>Add verified central offer to queue</button>}</div>)}
+        </section>}
         <dl className="legacy-product-details">
           <dt>Brand</dt><dd>{detailProduct.brand || "—"}</dd>
           <dt>Full description</dt><dd>{detailProduct.description || detailProduct.model || "—"}</dd>
