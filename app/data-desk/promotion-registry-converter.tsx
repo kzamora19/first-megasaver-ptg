@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import PromotionRegistryAdmin from "./promotion-registry-admin";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { readPromotionPdfs, downloadPromotionWorkbook, downloadPromotionImportReport, type PromotionPdfOffer } from "@/lib/ptg/promotion-pdf-workbook";
@@ -226,5 +227,6 @@ export default function PromotionRegistryConverter({verifyPtg}:{verifyPtg:(id:st
    </table></div>
    {summary.some(s=>s.selected&&s.ready.length)&&!batchId&&<p><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> I reviewed the valid offers, excluded rows and applicability. Exceptions are not imported.</label> <button className="admin-button" disabled={busy||!confirmed||summary.some(s=>s.selected&&(!s.scopeValid||!s.nameValid))} onClick={()=>void begin()}>Import once to registry</button></p>}
   </section>
+  <PromotionRegistryAdmin verifyPtg={verifyPtg} disabled={busy||uncertain}/>
  </main>;
 }
