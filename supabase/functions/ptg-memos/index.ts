@@ -171,6 +171,49 @@ Deno.serve(async request => {
         nextOffset: rawOffset + events.length,
       });
     }
+    if (["promotion-history","promotion-rename","promotion-campaigns"].includes(requestedAction)) {
+      if (session.role !== "SYSTEM_ADMIN") return respond(origin,fail("System Admin access required."),403);
+      if (requestedAction === "promotion-campaigns") {
+        const {data,error} = await admin.from("ptg_memo_campaigns").select("campaign").order("campaign").limit(1000);
+        if (error) return respond(origin,fail("Promotion names are unavailable."),503);
+        return respond(origin,{ok:true,campaigns:[...new Set((data ?? []).map(row => row.campaign))].filter(name => name && name !== "SUBDEALER")});
+      }
+      if (requestedAction === "promotion-rename") {
+        const memoId = clean(body.memoId,120);
+        const campaign = typeof body.campaign === "string" ? body.campaign.trim().replace(/\s+/g," ").toUpperCase() : null;
+        if (!/^PDF-[0-9a-f]{64}$/.test(memoId) || campaign === null || campaign.length > 80 || campaign === "SUBDEALER")
+          return respond(origin,fail("Provide a valid PDF memo and promotion name."),400);
+        const {data,error} = await admin.rpc("ptg_rename_pdf_promotion",{p_memo_id:memoId,p_campaign:campaign,p_actor:session.userId});
+        if (error) return respond(origin,fail("Promotion name was not changed."),error.code === "42501" ? 403 : error.code === "22023" ? 400 : 503);
+        return respond(origin,{ok:true,result:data});
+      }
+      const offset = Number(body.offset ?? 0);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 50000) return respond(origin,fail("Invalid history page."),400);
+      const pageSize = 40;
+      const {data:found,error} = await admin.from("security_audit_logs")
+        .select("id,actor_user_id,action,target_identifier,metadata,created_at")
+        .eq("event_category","PRICE_MEMO").eq("outcome","SUCCESS").like("target_identifier","PDF-%")
+        .order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+pageSize);
+      if (error) return respond(origin,fail("Promotion import history is unavailable."),503);
+      const events = (found ?? []).slice(0,pageSize);
+      const ids = [...new Set(events.map(row => row.target_identifier))];
+      const actors = [...new Set(events.map(row => row.actor_user_id).filter(Boolean))];
+      const [{data:campaigns,error:campaignError},{data:users,error:userError}] = await Promise.all([
+        ids.length ? admin.from("ptg_memo_campaigns").select("memo_number,campaign").in("memo_number",ids) : Promise.resolve({data:[],error:null}),
+        actors.length ? admin.from("user_profiles").select("id,display_name").in("id",actors) : Promise.resolve({data:[],error:null})
+      ]);
+      if (campaignError || userError) return respond(origin,fail("Promotion history metadata unavailable."),503);
+      const names = new Map((users ?? []).map(row => [row.id,row.display_name]));
+      const current = new Map((campaigns ?? []).map(row => [row.memo_number,row.campaign]));
+      return respond(origin,{ok:true,events:events.map(event => {
+        const meta = event.metadata && typeof event.metadata === "object" && !Array.isArray(event.metadata) ? event.metadata as Record<string,unknown> : {};
+        const number = (value:unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+        return {id:String(event.id),memoId:event.target_identifier,printedMemoNumber:clean(meta.printed_memo_number,120),campaign:current.get(event.target_identifier) ?? "",
+          recordedCampaign:clean(meta.campaign,80),sourceFile:clean(meta.source_file,240),period:clean(meta.period,120),createdAt:event.created_at,
+          importedBy:clean(names.get(event.actor_user_id) ?? "Former / unknown user",120),action:event.action,
+          added:number(meta.added_products),skipped:number(meta.skipped_products),total:number(meta.total_products)};
+      }),hasMore:(found ?? []).length>pageSize,nextOffset:offset+events.length});
+    }
     if (requestedAction !== "import") return respond(origin, fail("Unsupported memo operation."), 400);
     const memoId = clean(body.memoId, 120);
     const sourceFile = clean(body.sourceFile, 240);
@@ -190,8 +233,9 @@ Deno.serve(async request => {
         clean(body.duplicateAction, 20).toUpperCase() !== "SKIP")) {
       return respond(origin, fail("Shared promotion PDF imports require confirmed dates and append-only import."), 400);
     }
-    const campaign = typeof body.campaign === "string" ? body.campaign.trim() : "";
-    if (isPromotionPdf && campaign) return respond(origin, fail("PDF campaign metadata is derived from the reviewed memo."), 400);
+    const campaign = typeof body.campaign === "string" ? body.campaign.trim().replace(/\s+/g," ") : "";
+    const printedMemoNumber = typeof body.printedMemoNumber === "string" ? body.printedMemoNumber.trim() : "";
+    if (isPromotionPdf && printedMemoNumber.length > 120) return respond(origin,fail("Printed memo number is too long."),400);
     // The generic importer cannot impersonate the restricted subdealer workflow.
     if (campaign.toUpperCase() === "SUBDEALER" && !isSubdealer) {
       return respond(origin, fail("Use SUBDEALER MEMO IMPORTER for restricted prices."), 403);
@@ -246,9 +290,10 @@ Deno.serve(async request => {
     }
 
     const { data, error } = isPromotionPdf
-      ? await admin.rpc("ptg_import_shared_promotion_pdf", {
+      ? await admin.rpc("ptg_import_named_promotion_pdf", {
           p_memo_id: memoId, p_period: period, p_source_file: sourceFile,
           p_imported_by: session.userId, p_products: products,
+          p_campaign: campaign, p_printed_memo_number: printedMemoNumber,
         })
       : await admin.rpc(isSubdealer ? "import_subdealer_price_memo" : "import_price_memo", {
       ...(isSubdealer ? {} : { p_branch_id: null }),
@@ -270,7 +315,8 @@ Deno.serve(async request => {
     }
     if (error) return respond(origin, fail("Price memo import failed. The existing memo was not changed."), 500);
     const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number; addedProducts?: number };
-    if (!result.skipped) {
+    // PDF imports are audited atomically with their price and campaign writes in the database.
+    if (!isPromotionPdf && !result.skipped) {
       await admin.from("security_audit_logs").insert({
         actor_user_id: session.userId,
         branch_id: null,
