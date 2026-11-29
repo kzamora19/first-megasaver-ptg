@@ -1080,10 +1080,6 @@ export default function ProductSearch({
           {detailProduct.category && <><dt>Category</dt><dd>{detailProduct.category}</dd></>}
           {detailProduct.sub_category && <><dt>Subcategory</dt><dd>{detailProduct.sub_category}</dd></>}
           <dt>Remarks</dt><dd>{detailProduct.remarks || "N/A"}</dd>
-          <dt>Offer selected for printing</dt><dd>
-            {queue.some(item => item.id === detailProduct.id) ? <strong>Queued — {format === "SMALL_APPS" || format === "CARAVAN" ? "SRP only" : detailProduct.campaign || "Regular / memo"} · {peso(format === "SMALL_APPS" || format === "CARAVAN" ? detailProduct.srp : detailProduct.tag_this)}</strong>
-              : "Not queued. Select this exact offer in the search results to print it."}
-          </dd>
           {!detailUnitOnly && <>
             <dt>SRP</dt><dd className="ptg-srp-amount">{peso(detailProduct.srp)}</dd>
             <dt>Tag This</dt><dd className="ptg-tag-this-amount">{peso(priceNow(detailProduct))}</dd>
