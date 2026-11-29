@@ -8,6 +8,7 @@ import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import BatchImport from "./batch-import";
 import PromotionPdfConverter from "./promotion-pdf-converter";
+import PromotionRegistryConverter from "./promotion-registry-converter";
 import SubdealerMemoImporter from "@/app/price-memos/subdealer/subdealer-memo-importer";
 import UnifiedInvitations from "./unified-invitations";
 import WorkspaceInvitations from "./workspace-invitations";
@@ -259,7 +260,7 @@ function DataDeskView() {
   return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
     unifiedInvites ? <WorkspaceInvitations /> :
     invitationDrafts ? <UnifiedInvitations verifyPtg={verifyPtg} verifySales={verifySales} /> :
-    promotionPdf ? <PromotionPdfConverter verifyPtg={verifyPtg} verifySales={verifySales} /> :
+    promotionPdf ? (process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY === "true" ? <PromotionRegistryConverter verifyPtg={verifyPtg} /> : <PromotionPdfConverter verifyPtg={verifyPtg} verifySales={verifySales} />) :
     subdealerPdf ? <main className="ptg-main shell admin-shell">
       <section className="hero admin-hero">
         <p className="eyebrow">PRICE MEMO MANAGEMENT</p>
