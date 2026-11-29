@@ -35,7 +35,7 @@ jobs:
       # Controlled central registry and artwork pilots; legacy importer stays available.
       NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY: "true"
       NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "true"
-      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "false"
+      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "true"
       NEXT_PUBLIC_PTG_ENABLE_REGISTRY_REVERSION: "false"
       NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
       NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_PHOTO_LIBRARY: "false"
