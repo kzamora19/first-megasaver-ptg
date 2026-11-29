@@ -15,6 +15,7 @@ const pesos = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP
 type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
 type PromotionHistoryEvent = { id: string; memoId: string; printedMemoNumber: string; campaign: string; sourceFile: string; period: string; createdAt: string; importedBy: string; action: string; added: number | null; skipped: number | null; total: number | null };
+type SalesHistoryEvent = {file_digest:string;branch_id:string;branch_name:string;memo_number:string;campaign:string;source_name:string;valid_from:string|null;valid_to:string|null;linked_by:string;importer:string;linked_at:string;offers:number;revoked_offers:number};
 type Props = { verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
 
 export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props) {
@@ -32,6 +33,13 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
   const [historyMore, setHistoryMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [renameValues, setRenameValues] = useState<Record<string,string>>({});
+  const [salesHistory,setSalesHistory] = useState<SalesHistoryEvent[]>([]);
+  const [salesHistoryBusy,setSalesHistoryBusy] = useState(false);
+  const [salesHistoryError,setSalesHistoryError] = useState("");
+  const [salesHistoryOffset,setSalesHistoryOffset] = useState(0);
+  const [salesHistoryMore,setSalesHistoryMore] = useState(false);
+  const [salesRenameValues,setSalesRenameValues] = useState<Record<string,string>>({});
+  const [existingCampaigns,setExistingCampaigns] = useState<string[]>([]);
   const competingPrices = useMemo(() => result ? competingPromotionPrices(result.offers.filter(offer => !excludedFiles.has(offer.fileDigest))) : [], [result, excludedFiles]);
   const [destinations, setDestinations] = useState({ sales: true, ptg: true, start: "", end: "", barcode: "", campaign: "", campaignOverrides: {} as Record<string,string> });
   const [review, setReview] = useState<Awaited<ReturnType<typeof planPromotionPdfImport>> & { scope?: Scope }>();
@@ -133,6 +141,50 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       setRenameValues(previous => ({...previous,[memoId]:name.toUpperCase()}));
     } catch (failure) { setHistoryError(failure instanceof Error ? failure.message : "Unable to update promotion name."); }
     finally { setHistoryBusy(false); }
+  }
+
+  async function loadExistingCampaigns() {
+    if (historyBusy) return;
+    setHistoryBusy(true);setHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      const data=await invokePtgData("ptg-memos",{action:"promotion-campaigns"});
+      if (!Array.isArray(data.campaigns)) throw new Error("Existing promotion names unavailable.");
+      setExistingCampaigns(data.campaigns.filter((item):item is string=>typeof item==="string"));
+    } catch(failure){setHistoryError(failure instanceof Error?failure.message:"Unable to load promotion names.");}
+    finally{setHistoryBusy(false);}
+  }
+
+  async function loadSalesHistory(reset=true) {
+    if(salesHistoryBusy)return;
+    setSalesHistoryBusy(true);setSalesHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      const access=await verifySales();
+      const offset=reset?0:salesHistoryOffset;
+      const {data,error}=await access.client.rpc("sales_promotion_pdf_history",{p_offset:offset,p_limit:40});
+      if(error||!Array.isArray(data?.events))throw new Error(error?.message||"Sales Tracker import history unavailable.");
+      const events=(data.events as SalesHistoryEvent[]).slice(0,40);
+      setSalesHistory(previous=>reset?events:[...previous,...events]);
+      setSalesHistoryOffset(offset+events.length);setSalesHistoryMore(data.hasMore===true);
+    }catch(failure){setSalesHistoryError(failure instanceof Error?failure.message:"Unable to load Sales Tracker history.");}
+    finally{setSalesHistoryBusy(false);}
+  }
+
+  async function renameSalesCampaign(item:SalesHistoryEvent) {
+    const key=item.branch_id+"|"+item.file_digest;
+    const campaign=(salesRenameValues[key]??item.campaign).trim();
+    if(salesHistoryBusy||campaign.length>80)return;
+    setSalesHistoryBusy(true);setSalesHistoryError("");
+    try {
+      await verifyPtg(sessionId);
+      const access=await verifySales();
+      const {data,error}=await access.client.rpc("sales_rename_pdf_promotion",{p_branch:item.branch_id,p_file_digest:item.file_digest,p_campaign:campaign});
+      if(error||!Number.isInteger(data?.changed)||typeof data?.campaign!=="string")throw new Error(error?.message||"Sales Tracker could not confirm the metadata correction.");
+      setSalesHistory(previous=>previous.map(row=>row.branch_id===item.branch_id&&row.file_digest===item.file_digest&&row.revoked_offers===0?{...row,campaign:data.campaign}:row));
+      setSalesRenameValues(previous=>({...previous,[key]:data.campaign}));
+    }catch(failure){setSalesHistoryError(failure instanceof Error?failure.message:"Unable to correct Sales Tracker promotion name.");}
+    finally{setSalesHistoryBusy(false);}
   }
 
   function changeSelection(next: Partial<typeof destinations>) {
@@ -308,7 +360,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
           <p><label>Only this barcode <input type="search" value={destinations.barcode} placeholder="Optional"
             onChange={event => changeSelection({ barcode: event.target.value })} /></label></p>
           <p><label>Promotion name for this batch (optional) <input maxLength={80} list="promotion-pdf-campaign-suggestions" value={destinations.campaign} placeholder="e.g. PAYDAY SULIT BUYS" onChange={event => changeSelection({campaign:event.target.value})} /></label></p>
-          <datalist id="promotion-pdf-campaign-suggestions">{suggestedNames.map(name => <option key={name} value={name}/>)}</datalist>
+          <datalist id="promotion-pdf-campaign-suggestions">{[...new Set([...suggestedNames,...existingCampaigns])].map(name => <option key={name} value={name}/>)}</datalist>
+          <button type="button" disabled={historyBusy} onClick={()=>void loadExistingCampaigns()}>Load existing promotion names</button>
           {suggestedNames.length === 1 && <p>Suggested from printed memo: <button type="button" onClick={() => changeSelection({campaign:suggestedNames[0]})}>{suggestedNames[0]}</button></p>}
           <p>Supply dates where the PDF leaves them blank.</p>
           <p><label>Start date <input type="date" value={destinations.start} onChange={event => changeSelection({ start: event.target.value })} /></label>{" "}
@@ -387,7 +440,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     </section>}
     <section className="admin-card">
       <h2>PTG promotion import history</h2>
-      <p>Server-confirmed PTG memo imports and metadata changes. Sales Tracker results are reported separately in the batch summary.</p>
+      <p>Server-confirmed PTG memo imports and metadata changes. Sales Tracker history is listed separately below.</p>
       <button type="button" className="admin-button" disabled={historyBusy} onClick={() => void loadHistory()}>Load / refresh history</button>
       {historyError && <p role="alert">{historyError}</p>}
       {history.length>0 && <div style={{overflowX:"auto"}}><table className="admin-table"><thead><tr><th>Memo</th><th>Source file</th><th>Period</th><th>Promotion</th><th>Result</th><th>Importer / Time</th></tr></thead><tbody>
@@ -396,6 +449,18 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         </td><td>{event.action} · {event.added ?? "—"} saved · {event.skipped ?? "—"} skipped</td><td>{event.importedBy}<br/><small>{new Date(event.createdAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})}</small></td></tr>)}
       </tbody></table></div>}
       {historyMore && <button type="button" disabled={historyBusy} onClick={() => void loadHistory(false)}>Load more</button>}
+    </section>
+    <section className="admin-card">
+      <h2>Sales Tracker promotion import history</h2>
+      <p>Confirmed offers linked to PDF memos, grouped by branch, campaign, period and importer. Older offers without PDF metadata are not included.</p>
+      <button type="button" className="admin-button" disabled={salesHistoryBusy} onClick={()=>void loadSalesHistory()}>Load / refresh Sales Tracker history</button>
+      {salesHistoryError&&<p role="alert">{salesHistoryError}</p>}
+      {salesHistory.length>0&&<div style={{overflowX:"auto"}}><table className="admin-table"><thead><tr><th>Memo / Source</th><th>Branch</th><th>Period</th><th>Promotion</th><th>Confirmed offers</th><th>Importer / Time</th></tr></thead><tbody>
+        {salesHistory.map((event,index)=>{const key=event.branch_id+"|"+event.file_digest;return <tr key={key+"|"+index}><td>{event.memo_number||"—"}<br/><small>{event.source_name}</small></td><td>{event.branch_name}</td><td>{event.valid_from||"—"} to {event.valid_to||"—"}</td>
+          <td>{event.campaign||"—"}{event.revoked_offers===0&&<details><summary>Correct branch promotion name</summary><input aria-label="Corrected Sales Tracker promotion name" maxLength={80} value={salesRenameValues[key]??event.campaign} onChange={e=>setSalesRenameValues(previous=>({...previous,[key]:e.target.value}))}/><button type="button" disabled={salesHistoryBusy} onClick={()=>void renameSalesCampaign(event)}>Save branch name</button></details>}</td>
+          <td>{event.offers-event.revoked_offers} active records{event.revoked_offers>0&&<><br/><small>{event.revoked_offers} revoked</small></>}</td><td>{event.importer}<br/><small>{new Date(event.linked_at).toLocaleString("en-PH",{timeZone:"Asia/Manila"})}</small></td></tr>})}
+      </tbody></table></div>}
+      {salesHistoryMore&&<button type="button" disabled={salesHistoryBusy} onClick={()=>void loadSalesHistory(false)}>Load more</button>}
     </section>
   </main>;
 }
