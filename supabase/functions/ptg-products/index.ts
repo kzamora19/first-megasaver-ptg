@@ -280,6 +280,10 @@ async function registryPrintProduct(origin:string,session:ActiveSession,body:Rec
   if(error)return respond(origin,fail("Central price could not be verified."),503);
   if(!data||data.barcode!==body.barcode)return respond(origin,fail("Offer is no longer active for this exact barcode and branch."),409);
   if(data.eligible_for_price_tag!==true)return respond(origin,fail(data.registry_block_reason||"This central price needs review."),409);
+  // A cached pre-profile UI labels Tag This as CASH / STRAIGHT. Do not issue
+  // a newly eligible restricted offer until that UI has upgraded.
+  if(data.registry_payment_profile&&body.printTermsVersion!==2)
+    return respond(origin,fail("Update or reload PTG to use the verified payment-term print layout."),409);
   const {cash_payment,...visible}=data;
   const canSeeCash=session.role==="SYSTEM_ADMIN"||(session.role==="BRANCH_ADMIN"&&session.legacyRole.trim().toUpperCase()==="BRANCH MANAGER");
   return respond(origin,{ok:true,branchCode:branch.branch_code,product:{...visible,has_cash_payment:Number(cash_payment??0)!==0,...(canSeeCash?{cash_payment}:{})}});
