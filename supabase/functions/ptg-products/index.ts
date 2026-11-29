@@ -159,6 +159,38 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
 }
 
 // Read-only registry preview. This does not change effective legacy search or print eligibility.
+// Sales Tracker token is validated by its own trusted project. No shared service credentials,
+// caller-provided URL, or user metadata are accepted. RLS and can_access_branch are rechecked.
+async function salesRegistryCandidates(origin:string,request:Request,body:Record<string,unknown>) {
+  if(Deno.env.get("PTG_ENABLE_PROMOTION_REGISTRY_SALES_READ")!=="true")
+    return respond(origin,fail("Sales registry preview is disabled."),503);
+  const salesUrl=Deno.env.get("PTG_REGISTRY_SALES_URL"), salesKey=Deno.env.get("PTG_REGISTRY_SALES_PUBLISHABLE_KEY");
+  if(!salesUrl||!salesKey)return respond(origin,fail("Sales registry integration is not configured."),503);
+  const authorization=request.headers.get("authorization")??"";
+  if(!authorization.startsWith("Bearer "))return respond(origin,fail("Sign in to Sales Tracker."),401);
+  const branchId=typeof body.branchId==="string"?body.branchId:"";
+  const barcode=typeof body.barcode==="string"?body.barcode:"";
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)||!barcode.trim()||barcode.length>80)
+    return respond(origin,fail("Valid branch and exact barcode required."),400);
+  const sales=createClient(salesUrl,salesKey,{auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false},global:{headers:{Authorization:authorization}}});
+  const {data:auth,error:authError}=await sales.auth.getUser(authorization.slice(7));
+  if(authError||!auth.user)return respond(origin,fail("Sales Tracker session is invalid."),401);
+  const {data:profile,error:profileError}=await sales.from("profiles").select("id,dealer_id,role,active").eq("id",auth.user.id).maybeSingle();
+  if(profileError||!profile?.active||!["ps","manager","district_manager","admin"].includes(profile.role)||!profile.dealer_id)
+    return respond(origin,fail("Sales Tracker promotion access required."),403);
+  const {data:allowed,error:accessError}=await sales.rpc("can_access_branch",{p_branch:branchId});
+  if(accessError||allowed!==true)return respond(origin,fail("Branch access denied."),403);
+  const {data:branch,error:branchError}=await sales.from("branches").select("code,dealer_id").eq("id",branchId).eq("dealer_id",profile.dealer_id).maybeSingle();
+  if(branchError||!branch?.code)return respond(origin,fail("Canonical branch mapping unavailable."),403);
+  const {data,error}=await admin.rpc("promotion_registry_active_candidates",{p_branch:branch.code,p_barcode:barcode});
+  if(error||!Array.isArray(data))return respond(origin,fail("Registry lookup unavailable."),503);
+  // The preview is not a reviewed local sale offer. No cash, raw excerpts or tokens returned.
+  const offers=data.map((o:Record<string,unknown>)=>({offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,
+    description:o.description,valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,campaign:o.campaign,
+    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict}));
+  return respond(origin,{ok:true,offers,preview:true,branchCode:branch.code});
+}
+
 async function registryCandidates(origin: string, session: ActiveSession, body: Record<string, unknown>) {
   if (session.mustChangePassword || !["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"].includes(session.role))
     return respond(origin,fail("PTG access required."),403);
@@ -342,9 +374,10 @@ Deno.serve(async request => {
   } });
   if (request.method !== "POST") return respond(origin, fail("Method not allowed."), 405);
   try {
+    const body = await request.json() as Record<string, unknown>;
+    if (body.action === "sales-registry-candidates") return await salesRegistryCandidates(origin,request,body);
     const session = await getSession(request);
     if (!session) return respond(origin, fail("Please sign in again."), 401);
-    const body = await request.json() as Record<string, unknown>;
     switch (String(body.action ?? "")) {
       case "search": return await searchMemoProducts(origin, session, body, request);
       case "comparable-offers": return await comparableOffers(origin, session, body);
