@@ -210,7 +210,7 @@ body:has(.ptg-universal-app-rail) > .bl-startup-host{display:none}
 /* Reserve the same desktop header columns on every Workspace route. */
 @media(min-width:1010px){
  html{scrollbar-gutter:stable}
- .ptg-web-r6 .ptg-universal-app-rail, .bl-startup-header{display:grid!important;grid-template-columns:clamp(44px,5vw,64px) minmax(0,22vw) minmax(0,1fr) repeat(4,clamp(44px,5vw,64px)) 44px clamp(110px,13vw,180px);align-items:center;column-gap:clamp(6px,1vw,16px);padding:8px 16px!important;box-sizing:border-box}
+ .ptg-web-r6 .ptg-universal-app-rail, .bl-startup-header{display:grid!important;grid-template-columns:clamp(44px,5vw,64px) minmax(0,22vw) minmax(0,1fr) repeat(5,clamp(40px,4.6vw,64px)) 44px clamp(110px,13vw,180px);align-items:center;column-gap:clamp(6px,1vw,16px);padding:8px 16px!important;box-sizing:border-box}
 
  .ptg-web-r6 .ptg-universal-app-rail > .ptg-official-brand-logo, .bl-startup-header > .bl-startup-icon:first-child{grid-column:1;grid-row:1;justify-self:center}
  .ptg-web-r6 .ptg-universal-app-rail > .ptg-r6-branchline-wordart, .bl-startup-header > .bl-startup-home{grid-column:2;grid-row:1;width:100%;min-width:0;margin:0!important}
@@ -226,3 +226,5 @@ body:has(.ptg-universal-app-rail) > .bl-startup-host{display:none}
 }
 
 @media(min-width:1010px){.bl-startup-header > .bl-startup-megasaver img{width:100%;height:76px;object-fit:contain}}
+
+.ptg-official-app-icon.megapost-studio,.ptg-web-r6 .ptg-official-app-icon.megapost-studio{background-image:url('/first-megasaver-ptg/icons/r6/Approved.megapost.svg');background-size:contain;background-position:center;background-repeat:no-repeat}
