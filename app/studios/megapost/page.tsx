@@ -98,18 +98,41 @@ async function render(d:Draft,draftOnly=false,scale=1){
    if(g.subtitle)label("subtitle",g.subtitle,Math.min(w*.033,h*.039),g.ink,800);
   },
   period:()=>{
-   const [px,py,pw,ph]=rect("period");ctx.fillStyle="#fff";ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph/2);ctx.fill();label("period",period(d.offer).toUpperCase(),Math.min(w*.029,h*.032),"#06378e",900);
+   const [px,py,pw,ph]=rect("period");ctx.fillStyle="#fff";ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph/2);ctx.fill();label("period",period(d.offer),Math.min(w*.029,h*.032),"#06378e",900);
   },
   photo:()=>{
-   if(photo){const [x,y,ww,hh]=rect("photo");fit(ctx,photo,x,y,ww,hh,g.layerOptions?.photo?.imageFit==="fill");}
-   else if(draftOnly){const [x,y,ww,hh]=rect("photo");ctx.strokeStyle="#c1e6ff";ctx.setLineDash([12,9]);ctx.strokeRect(x,y,ww,hh);ctx.setLineDash([]);label("photo","PRODUCT PHOTO",35);}
+   const [x,y,ww,hh]=rect("photo");
+   // A platform is a reusable part of the photo layer, not baked into the photo.
+   const cx=x+ww/2, cy=y+hh*.91, rx=ww*.48, ry=hh*.065;
+   ctx.save();
+   const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.max(ww,hh)*.55);
+   glow.addColorStop(0,"#a7e6ff66");glow.addColorStop(1,"#a7e6ff00");
+   ctx.fillStyle=glow;ctx.fillRect(x-ww*.1,y,ww*1.2,hh);
+   const base=ctx.createLinearGradient(0,cy,0,cy+ry*2);
+   base.addColorStop(0,"#2877d5");base.addColorStop(1,"#071b4b");
+   ctx.fillStyle=base;ctx.beginPath();ctx.ellipse(cx,cy+ry*.65,rx,ry*1.1,0,0,Math.PI*2);ctx.fill();
+   const top=ctx.createLinearGradient(0,cy-ry,0,cy+ry);
+   top.addColorStop(0,"#d5f2ff");top.addColorStop(1,"#438ad2");
+   ctx.fillStyle=top;ctx.beginPath();ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2);ctx.fill();
+   ctx.strokeStyle="#d3faff";ctx.lineWidth=Math.max(1,w*.002);ctx.stroke();
+   if(photo){
+    const fill=g.layerOptions?.photo?.imageFit==="fill";
+    const ph=hh*.89;
+    if(fill)fit(ctx,photo,x,y,ww,ph,true);
+    else {const f=Math.min(ww/photo.naturalWidth,ph/photo.naturalHeight),iw=photo.naturalWidth*f,ih=photo.naturalHeight*f;
+     ctx.shadowColor="#06194388";ctx.shadowBlur=Math.max(1,w*.008);ctx.shadowOffsetY=Math.max(1,w*.003);
+     ctx.drawImage(photo,cx-iw/2,cy-ih,iw,ih);}
+   }
+   ctx.restore();
+   if(!photo&&draftOnly){ctx.save();ctx.setLineDash([12,9]);ctx.strokeStyle="#c1e6ff";ctx.strokeRect(x,y,ww,hh*.82);ctx.restore();text(ctx,"PRODUCT PHOTO",x+8,y+hh*.35,ww-16,hh*.35,35,g.ink,800,g.font);}
+
   },
   details:()=>{
    const description=d.offer.product_description||d.offer.description;
    const size=Math.min(w*.04,h*.042);
    if(brandArtwork){
     const [x,y,width,height]=rect("details");
-    const logoHeight=height*.28;
+    const logoHeight=height*.42;
     fit(ctx,brandArtwork,x+8,y+3,Math.max(1,width-16),logoHeight);
     text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","left",12);
    }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"left");
@@ -129,7 +152,10 @@ async function render(d:Draft,draftOnly=false,scale=1){
   },
   footer:()=>{
    const [x,y,width,height]=rect("footer");
-   text(ctx,[d.branchName,d.contact,d.terms,d.freebie].filter(Boolean).join(" • "),x+8,y+3,width-16,height-6,Math.min(w*.028,h*.032),g.ink,700,g.font,"flat","center",12);
+   const row1=[d.terms,d.freebie].filter(Boolean).join(" • "),row2=[d.branchName,d.contact].filter(Boolean).join(" • ");
+   const rowHeight=(height-4)/2;
+   if(row1)text(ctx,row1,x+8,y+1,width-16,rowHeight,Math.min(w*.019,rowHeight*.8),g.ink,700,g.font,"flat","center",10);
+   if(row2)text(ctx,row2,x+8,y+rowHeight+3,width-16,rowHeight,Math.min(w*.023,rowHeight*.8),g.ink,800,g.font,"flat","center",10);
   },
  };
  for(const key of g.order??layerKeys){
@@ -266,9 +292,15 @@ export default function MegaPostStudio(){
  const invalidate=()=>{setSavedHint("Unsaved changes");setConfirmed(false);setPreview("");setPreviewCaption("");};
  const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!allowed(response.account)||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
  async function candidates(code:string,branchCode:string){
-  const data=await invokePtgData("ptg-products",{action:"megapost-candidates",barcode:code,branchCode},AbortSignal.timeout(20000));
-  if(!Array.isArray(data.offers)||data.preview!==true||data.branchCode!==branchCode)throw Error("Registry branch or approval could not be verified.");
-  return data.offers as ArtworkOffer[];
+  const input=code.trim();
+  const variants=/^\d+$/.test(input)?[...new Set([input,input.replace(/^0+(?=\d)/,""),input.padStart(8,"0")])]:[input];
+  const results=new Map<string,ArtworkOffer>();
+  for(const candidate of variants){
+   const data=await invokePtgData("ptg-products",{action:"megapost-candidates",barcode:candidate,branchCode},AbortSignal.timeout(20000));
+   if(!Array.isArray(data.offers)||data.preview!==true||data.branchCode!==branchCode)throw Error("Registry branch or approval could not be verified.");
+   for(const row of data.offers as ArtworkOffer[])results.set(row.offer_id,row);
+  }
+  return [...results.values()];
  }
  async function task(fn:()=>Promise<void>){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage("");
