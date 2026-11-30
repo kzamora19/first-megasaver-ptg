@@ -57,6 +57,13 @@ try{
   assert.ok(header.height<=64,"Compact primary header");
   assert.equal(await page.locator(".mobile-workspace").evaluate(e=>getComputedStyle(e).position),"fixed");
   assert.equal(await page.locator(".mobile-workspace-header").evaluate(e=>Math.round(e.getBoundingClientRect().top)),0);
+  // A previously authenticated session must not expose its cached frames
+  // after logout or identity replacement.
+  await page.evaluate(()=>localStorage.setItem("ptg_app_session_id","test-session"));
+  await page.waitForTimeout(1200);
+  await page.evaluate(()=>localStorage.removeItem("ptg_app_session_id"));
+  await page.locator(".mobile-workspace-home").waitFor({state:"visible"});
+  assert.equal(await page.locator(".mobile-workspace-content iframe").count(),0);
   console.log("PASS actual exported mobile workspace",viewport.width,"five app choices, single switcher, no shortcuts, frame draft retained");
   await ctx.close();
  }
