@@ -191,7 +191,7 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
   // Explicit source identity and review information; no cash, raw excerpts or tokens returned.
   const offers=data.map((o:Record<string,unknown>)=>({offer_id:o.offer_id,memo_id:o.memo_id,barcode:o.barcode,
     description:o.description,valid_from:o.valid_from,valid_to:o.valid_to,tag_price:o.tag_price,campaign:o.campaign,
-    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,source_digest:o.source_digest,restrictions:o.restrictions}));
+    source_file:o.source_file,source_page:o.source_page,price_conflict:o.price_conflict,source_digest:o.source_digest,restrictions:o.restrictions,payment_profile:o.payment_profile}));
   if(body.action==="sales-registry-authorize"){
     if(!(await registryReleaseEnabled("sales_write")))
       return respond(origin,fail("Central sale authorization is disabled."),503);
@@ -201,7 +201,7 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
     if(!uuid(body.ticketId)||!uuid(body.offerId)||typeof body.soldOn!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.soldOn))
       return respond(origin,fail("Valid ticket identity, source offer and sale date required."),400);
     const offer=offers.find((o:Record<string,unknown>)=>o.offer_id===body.offerId);
-    if(!offer||offer.price_conflict!==false||!(Number(offer.tag_price)>0))
+    if(!offer||offer.price_conflict!==false||!(Number(offer.tag_price)>0)||offer.payment_profile!=="card_straight_tag_this_v1"||body.paymentProfile!=="card_straight_tag_this_v1"||String(body.paymentMode).trim().toLowerCase()!=="credit card")
       return respond(origin,fail("Central offer is unavailable or conflicting."),409);
     // Precheck the manager-reviewed catalog match before pinning a source.
     const {data:match,error:matchError}=await sales.from("central_promotion_branch_matches")
@@ -211,11 +211,11 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
     // The Sales project pulls a receipt directly from this pinned HTTPS
     // endpoint using the same verified Sales user JWT. It never accepts a
     // receipt supplied by a browser, so a shared cross-project secret is unnecessary.
-    const {data:receipt,error:receiptError}=await admin.rpc("promotion_registry_authorize_sale",{p_ticket:body.ticketId,p_actor:auth.user.id,
-      p_branch:branch.code,p_offer:body.offerId,p_barcode:barcode,p_sold_on:body.soldOn});
+    const {data:receipt,error:receiptError}=await admin.rpc("promotion_registry_authorize_sale_v2",{p_ticket:body.ticketId,p_actor:auth.user.id,
+      p_branch:branch.code,p_offer:body.offerId,p_barcode:barcode,p_sold_on:body.soldOn,p_payment_mode:body.paymentMode,p_payment_profile:body.paymentProfile});
     if(receiptError||!receipt)return respond(origin,fail("Central offer authorization unavailable."),receiptError?.code==="22023"?409:503);
     const c=receipt.candidate;
-    if(!c||receipt.ticket_id!==body.ticketId||receipt.actor_id!==auth.user.id||receipt.branch_code!==branch.code||c.offer_id!==body.offerId||c.barcode!==barcode)
+    if(!c||receipt.ticket_id!==body.ticketId||receipt.actor_id!==auth.user.id||receipt.branch_code!==branch.code||c.offer_id!==body.offerId||c.barcode!==barcode||c.payment_mode!=="Credit Card"||c.payment_profile!==body.paymentProfile)
       return respond(origin,fail("Central authorization receipt failed identity validation."),503);
     // Restrict the receipt to the sale snapshot contract. No raw PDF excerpt,
     // cash, private installments or service credentials are returned.
@@ -224,7 +224,7 @@ async function salesRegistryCandidates(origin:string,request:Request,body:Record
       issued_at:receipt.issued_at,expires_at:receipt.expires_at,source_digest:receipt.source_digest,
       candidate:{offer_id:c.offer_id,memo_id:c.memo_id,barcode:c.barcode,description:c.description,
         valid_from:c.valid_from,valid_to:c.valid_to,tag_price:c.tag_price,memo_srp:c.memo_srp,campaign:c.campaign,
-        source_file:c.source_file,source_page:c.source_page,
+        source_file:c.source_file,source_page:c.source_page,payment_mode:c.payment_mode,payment_profile:c.payment_profile,
         source_excerpt:"Central source SHA-256 "+receipt.source_digest+", page "+c.source_page,price_conflict:c.price_conflict}
     }});
   }
