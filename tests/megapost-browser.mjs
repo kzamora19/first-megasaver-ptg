@@ -38,7 +38,7 @@ try{
  const tool=name=>studio.getByRole("button",{name,exact:true}).click();
  const apps=page.getByRole("navigation",{name:"Branchline applications",exact:true});
  assert.equal(await apps.getByRole("link",{name:"Open MegaPost Studio"}).getAttribute("aria-current"),"page");
- assert.equal(await apps.getByRole("link").count(),6);
+ assert.equal(await apps.getByRole("link").count(),5);
  assert.ok(await apps.evaluate(nav=>!!nav.closest("header")));
  const megasaverLogo=page.locator("header.mp-header").getByAltText("1st Megasaver",{exact:true});
  assert.equal(await megasaverLogo.evaluate(logo=>logo.getBoundingClientRect().height),76);
@@ -245,7 +245,7 @@ try{
   }
   assert.equal(await apps.count(),1);
   assert.ok(await apps.evaluate(nav=>!!nav.closest("header")));
-  assert.ok(await apps.getByRole("link",{name:"Open Data Desk"}).isVisible());
+  assert.equal(await apps.getByRole("link",{name:"Open Data Desk"}).count(),0);
   await page.screenshot({path:"megapost-test-artifacts/workspace-"+name+".png",fullPage:true});
   if(width<850){
    await tool("Product Lookup");
