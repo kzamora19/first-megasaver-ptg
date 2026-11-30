@@ -3,5 +3,7 @@ export const templates: Readonly<Record<"payday"|"holiday"|"standard"|"weekend"|
 export const layouts: Readonly<Record<"square"|"portrait"|"story"|"instagramStory"|"landscape"|"highResolutionSquare",readonly [number,number]>>;
 export function validApproval(offer:ArtworkOffer|null|undefined,today:string):boolean;
 export function sameApproval(saved:ArtworkOffer|null|undefined,latest:ArtworkOffer|null|undefined,today:string):boolean;
+export function selectedPromoPrice(offer:ArtworkOffer|null|undefined,today:string):number|null;
+export function sameSelectedPromo(saved:ArtworkOffer|null|undefined,latest:ArtworkOffer|null|undefined,today:string):boolean;
 export function safeFileName(barcode:string):string;
 export function storeZip(entries:{name:string;bytes:Uint8Array<ArrayBuffer>}[]):Blob;
