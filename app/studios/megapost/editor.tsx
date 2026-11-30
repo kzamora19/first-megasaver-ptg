@@ -9,7 +9,9 @@ type CopySource=(typeof copyableLayers)[number];
 type LayerCopy={id:string;source:CopySource;rect:LayerRect};
 const copyLimit=8;
 export type PriceStyle={srpBackground:string;promoBackground:string;srpText:string;promoText:string;srpMode:BackgroundMode;promoMode:BackgroundMode;srpGradient:string;promoGradient:string;borderColor:string;borderWidth:number;radius:number;srpSize:number;promoSize:number;autoContrast:boolean};
-export type Design={priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+export type PhotoBackdrop="cutout"|"blend"|"matched"|"spotlight";
+export type LogoTreatment="auto"|"original"|"light"|"dark";
+export type Design={photoBackdrop?:PhotoBackdrop;logoTreatment?:LogoTreatment;priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export function priceStyleOf(d:Design):PriceStyle{
  return d.priceStyle??{srpBackground:"#ffffff",promoBackground:d.accent,srpText:"#111111",promoText:"#ffffff",srpMode:"solid",promoMode:"solid",srpGradient:"#eeeeee",promoGradient:d.accent,borderColor:"#ffffff",borderWidth:0,radius:100,srpSize:100,promoSize:100,autoContrast:false};
@@ -43,6 +45,8 @@ export function validDesign(d:unknown):d is Design{
    }
   }
  }
+ if(v?.photoBackdrop!==undefined&&!["cutout","blend","matched","spotlight"].includes(v.photoBackdrop))return false;
+ if(v?.logoTreatment!==undefined&&!["auto","original","light","dark"].includes(v.logoTreatment))return false;
  if(v?.priceStyle!==undefined&&!validPriceStyle(v.priceStyle))return false;
  if(v?.backgroundMode!==undefined&&!['gradient','solid','transparent'].includes(v.backgroundMode))return false;
  if(v?.order!==undefined&&(!Array.isArray(v.order)||v.order.length!==layerKeys.length||!layerKeys.every(key=>v.order?.includes(key))))return false;
@@ -233,6 +237,8 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  <label>Align to canvas <select value="" disabled={option(key).locked} onChange={e=>align(e.target.value)}><option value="" disabled>Choose alignment</option><option value="left">Left</option><option value="center">Center horizontally</option><option value="right">Right</option><option value="top">Top</option><option value="middle">Center vertically</option><option value="bottom">Bottom</option></select></label>
  <label><input type="checkbox" checked={option(key).aspectLocked??false} disabled={option(key).locked} onChange={e=>editOption(key,{aspectLocked:e.target.checked})}/> Lock aspect ratio</label>
  {key==="photo"&&<label>Photo framing <select disabled={option(key).locked} value={option(key).imageFit??"fit"} onChange={e=>editOption(key,{imageFit:e.target.value as "fit"|"fill"})}><option value="fit">Fit entire photo</option><option value="fill">Fill and crop</option></select></label>}
+ {key==="photo"&&<label>Product background mode <select disabled={option(key).locked} value={design.photoBackdrop??"blend"} onChange={e=>patch({photoBackdrop:e.target.value as PhotoBackdrop})}><option value="cutout">Transparent cutout</option><option value="blend">Blend with template</option><option value="matched">Template-matched fill</option><option value="spotlight">Soft spotlight / stage</option></select></label>}
+ {key==="details"&&<label>Brand logo treatment <select disabled={option(key).locked} value={design.logoTreatment??"auto"} onChange={e=>patch({logoTreatment:e.target.value as LogoTreatment})}><option value="auto">Automatic contrast</option><option value="original">Original logo</option><option value="light">Light logo panel</option><option value="dark">Dark logo panel</option></select></label>}
  {key==="price"&&<fieldset className="mp-controls" disabled={option(key).locked}>
   <legend>Price Appearance</legend>
   {(["srp","promo"] as const).map(part=>{
