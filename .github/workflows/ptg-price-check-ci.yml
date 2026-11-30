@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
-      - run: node --test lib/ptg/price-validation.test.mjs lib/ptg/price-conflicts.test.mjs lib/ptg/revision-diff.test.mjs lib/ptg/revision-security.test.mjs lib/ptg/offer-coverage.test.mjs lib/ptg/print-queue-checks.test.mjs lib/ptg/queue-selection.test.mjs lib/ptg/offer-comparison.test.mjs lib/ptg/print-preflight.test.mjs lib/ptg/memo-audit-and-preflight.test.mjs lib/ptg/sales-insights-contract.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-artwork.test.mjs
+      - run: node --test lib/ptg/price-validation.test.mjs lib/ptg/price-conflicts.test.mjs lib/ptg/revision-diff.test.mjs lib/ptg/revision-security.test.mjs lib/ptg/offer-coverage.test.mjs lib/ptg/print-queue-checks.test.mjs lib/ptg/queue-selection.test.mjs lib/ptg/offer-comparison.test.mjs lib/ptg/print-preflight.test.mjs lib/ptg/memo-audit-and-preflight.test.mjs lib/ptg/sales-insights-contract.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-artwork.test.mjs lib/ptg/megapost-editor.test.mjs
       - run: npx tsc --noEmit
       - uses: denoland/setup-deno@v2
         with:
@@ -46,6 +46,7 @@ jobs:
           NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
           NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "true"
           NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "true"
+          NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
       - name: Install real browser and PDF inspection tools
         run: |
           npm install --no-save --no-audit --no-fund --ignore-scripts playwright@1.56.1
@@ -61,6 +62,15 @@ jobs:
             sleep 1
           done
           node lib/ptg/browser-print-smoke.mjs
+      - name: Test actual MegaPost editor and export
+        run: node tests/megapost-browser.mjs
+      - name: Upload MegaPost test previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: megapost-browser-artwork
+          path: megapost-test-artifacts/
+          retention-days: 14
       - name: Upload actual browser print previews and PDFs
         if: always()
         uses: actions/upload-artifact@v4

@@ -1,6 +1,6 @@
-export type ArtworkOffer={offer_id:string;memo_id:string;barcode:string;description:string;campaign:string;valid_from:string;valid_to:string;source_file:string;source_page:number;price_conflict:boolean;approval_id:string|null;advertised_price:number|null};
+export type ArtworkOffer={offer_id:string;memo_id:string;barcode:string;description:string;campaign:string;valid_from:string;valid_to:string;source_file:string;source_page:number;price_conflict:boolean;approval_id:string|null;advertised_price:number|null;memo_srp?:number|null;brand?:string;product_description?:string;category?:string;display_srp?:number|null;srp_source?:string|null};
 export const templates: Readonly<Record<"payday"|"holiday"|"standard",{label:string;headline:string;background:string;accent:string;ink:string}>>;
-export const layouts: Readonly<Record<"square"|"portrait"|"story",readonly [number,number]>>;
+export const layouts: Readonly<Record<"square"|"portrait"|"story"|"landscape",readonly [number,number]>>;
 export function validApproval(offer:ArtworkOffer|null|undefined,today:string):boolean;
 export function sameApproval(saved:ArtworkOffer|null|undefined,latest:ArtworkOffer|null|undefined,today:string):boolean;
 export function safeFileName(barcode:string):string;
