@@ -249,6 +249,13 @@ export default function MegaPostStudio(){
   void invokePtgAuth("session").then(r=>{if(active&&allowed(r.account)){setAccount(r.account);const code=r.account?.branchCode??"";const footer=branchFooter(code,r.account?.branchName??"");setBranch(code);setBranchName(footer.name);setContact(footer.contact);}else if(active)setMessage("Studio access requires an active Team Leader or higher account.");}).catch(()=>{if(active)setMessage("Sign in to PTG to open MegaPost.");}).finally(()=>{if(active)setChecking(false);});
   return()=>{active=false;};
  },[]);
+ useEffect(()=>{
+  if(!account)return;
+  const check=()=>{if(session.current!==getPtgAppSessionId()){setAccount(undefined);setMessage("Your sign-in changed. Sign in again to continue.");}};
+  window.addEventListener("storage",check);window.addEventListener("focus",check);
+  const timer=window.setInterval(check,1000);
+  return()=>{window.removeEventListener("storage",check);window.removeEventListener("focus",check);window.clearInterval(timer);};
+ },[account]);
  const [lookupMode,setLookupMode]=useState<"barcode"|"catalog"|"advanced">("barcode");
  const [catalogField,setCatalogField]=useState<"brand"|"description"|"category"|"sub_category">("category");
  const [memoFilter,setMemoFilter]=useState("");
@@ -339,7 +346,8 @@ export default function MegaPostStudio(){
    const v=p??await projectAccess(draftScope);
    if(!v)throw Error("No saved project for this branch and account.");
    validateProject(v);
-   const rows=await candidates(v.barcode,v.branch);
+   const rows=await candidates(v.barcode,v.branch).catch(error=>{if(!restoreLocalUi)throw error;return [] as ArtworkOffer[];});
+   if(session.current!==getPtgAppSessionId())throw Error("Session changed during project recovery.");
    const active=rows.some(o=>o.offer_id===v.offerId);
    if(v.photo)await image(v.photo);
    setHistorical(active?undefined:{
@@ -385,6 +393,14 @@ export default function MegaPostStudio(){
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[autoRecoverScope]);
 
+ async function persistBeforeLeaving(){
+  if(!draftScope||!offer||!validDesign(design))return true;
+  try{
+   if(session.current!==getPtgAppSessionId())return true;
+   await projectAccess(draftScope,localSnapshot());
+   return true;
+  }catch{return window.confirm("Your current project could not be saved. Leave MegaPost anyway?");}
+ }
  async function saveBeforeNavigation(event:MouseEvent<HTMLAnchorElement>){
   if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
   const destination=event.currentTarget.href;
@@ -393,12 +409,7 @@ export default function MegaPostStudio(){
   event.preventDefault();
   if(leaving.current)return;
   leaving.current=true;
-  try{
-   if(session.current!==getPtgAppSessionId())throw Error("Session changed.");
-   await projectAccess(draftScope,localSnapshot());
-  }catch{
-   if(!window.confirm("Your current project could not be saved. Leave MegaPost anyway?")){leaving.current=false;return;}
-  }
+  if(!await persistBeforeLeaving()){leaving.current=false;return;}
   window.location.assign(destination);
  }
  async function loadBackup(file:File|undefined){if(!file)return;try{if(file.size>50*1024*1024)throw Error("Backup exceeds safe size.");await retrieveProject(JSON.parse(await file.text()));}catch(e){setMessage(e instanceof Error?e.message:"Invalid project backup.");}}
@@ -552,7 +563,7 @@ export default function MegaPostStudio(){
    <nav className="mp-header-apps" aria-label="Branchline applications">
     {applications.map(app=><a onClick={saveBeforeNavigation} key={app.name} href={app.href} title={app.name} aria-label={"Open "+app.name} aria-current={app.name==="MegaPost Studio"?"page":undefined}><img src={withBasePath("/icons/"+app.icon)} alt=""/></a>)}
    </nav>
-   <details className="mp-account"><summary><strong>{account.displayName||account.username}</strong><small>{account.legacyRole||account.role}</small></summary><LogoutButton/></details>
+   <details className="mp-account"><summary><strong>{account.displayName||account.username}</strong><small>{account.legacyRole||account.role}</small></summary><LogoutButton beforeLogout={persistBeforeLeaving}/></details>
   </header>
   <nav className={"mp-sidebar "+(sidebar?"expanded":"")} aria-label="MegaPost tools">
    <button type="button" onClick={()=>setSidebar(!sidebar)} aria-label="Toggle sidebar" aria-expanded={sidebar}><span>☰</span>{sidebar&&"Studio tools"}</button>
