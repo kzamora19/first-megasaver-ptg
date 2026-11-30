@@ -17,7 +17,7 @@ try{
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
    const body=route.request().postDataJSON()||{};let payload={ok:true};
    if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:"BRANCH_ADMIN",legacyRole:"BRANCH MANAGER",branchCode:"STG",branchName:"TEST BRANCH",mustChangePassword:false};
-   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;payload.offers=historical?[]:[{...offer,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
+   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;const row=body.barcode==="00000529"?{...offer,offer_id:"00000000-0000-0000-0000-000000000005",barcode:"00000529",description:"DEMO-65"}:offer;payload.offers=historical?[]:[{...row,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
    else if(body.action==="master-search"){if(body.field){assert.equal(body.field,"category");assert.equal(body.q,"TV");}else assert.equal(body.q,"DEMO-55");payload.products=[{barcode:offer.barcode,description:"DEMO-55",brand:"DEMO",category:"TV",sub_category:"Smart TV"}];}
    else if(body.action==="megapost-project"){
     if(body.operation==="save"){saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
@@ -177,7 +177,7 @@ try{
  await inspector.getByRole("button",{name:"Campaign title",exact:true}).click();
  assert.equal(await page.locator(".mp-layer.selected").innerText(),"Campaign title");
  await inspector.getByRole("button",{name:"Hide Campaign title"}).click();
- assert.equal(await page.locator(".mp-layer").filter({hasText:"Campaign title"}).count(),0);
+ assert.equal(await page.locator(".mp-layer").filter({hasText:/^Campaign title$/}).count(),0);
  await inspector.getByRole("button",{name:"Show Campaign title"}).click();
  await inspector.getByRole("button",{name:"Bring to front",exact:true}).click();
  assert.match(await inspector.locator(".mp-layer-row").first().innerText(),/Campaign title/);
@@ -185,7 +185,7 @@ try{
  assert.match(await inspector.locator(".mp-layer-row").last().innerText(),/Campaign title/);
  await inspector.getByRole("button",{name:"Drag Campaign title to reorder"}).dragTo(inspector.locator(".mp-layer-row").first());
  assert.match(await inspector.locator(".mp-layer-row").first().innerText(),/Campaign title/);
- const headlineLayer=page.locator(".mp-layer").filter({hasText:"Campaign title"});
+ const headlineLayer=page.locator(".mp-layer").filter({hasText:/^Campaign title$/});
  await headlineLayer.press("ArrowRight");
  await inspector.getByRole("button",{name:"Properties",exact:true}).click();
  assert.equal(await page.getByLabel("Left (%)",{exact:true}).inputValue(),"16");
@@ -210,6 +210,15 @@ try{
  assert.equal(await subtitleLayer.evaluate(node=>Math.round(parseFloat(node.style.left))),18);
  await inspector.getByRole("button",{name:"Ungroup",exact:true}).click();
  assert.equal(await page.locator(".mp-layer.selected").count(),1);
+ await inspector.getByRole("button",{name:"Duplicate layer",exact:true}).click();
+ const headlineCopy=page.locator(".mp-layer").filter({hasText:"Campaign title copy"});
+ await headlineCopy.waitFor();
+ await page.getByLabel("Left (%)",{exact:true}).fill("25");
+ assert.equal(await headlineCopy.evaluate(node=>Math.round(parseFloat(node.style.left))),25);
+ assert.equal(await headlineLayer.evaluate(node=>Math.round(parseFloat(node.style.left))),15);
+ await page.getByRole("button",{name:"Delete copy",exact:true}).click();
+ assert.equal(await headlineCopy.count(),0);
+ await inspector.getByRole("button",{name:"Layers",exact:true}).click();
  await inspector.getByRole("button",{name:"Lock Campaign title"}).click();
  await inspector.getByRole("button",{name:"Properties",exact:true}).click();
  assert.equal(await page.getByLabel("Rotation (°)").isEnabled(),false);
@@ -274,6 +283,27 @@ try{
  await page.getByLabel("Search term").fill("TV");
  await page.getByRole("button",{name:"Search product catalog"}).click();
  await page.getByRole("button",{name:"DEMO · DEMO-55 · 00000528"}).waitFor();
+ await page.getByRole("button",{name:"Barcode",exact:true}).click();
+ await page.getByLabel("Exact product barcode").fill("00000529");
+ await page.getByRole("button",{name:"Find active offers"}).click();
+ await page.locator("input[name=offer]").check();
+ await page.getByLabel("Canvas size").selectOption("square");
+ await tool("Product Photos");
+ await page.locator("input[type=file][accept=\"image/png,image/jpeg,image/webp\"]").setInputFiles({name:"second-product.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByAltText("Selected product cutout").waitFor();
+ await tool("Export Artwork");
+ await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
+ await page.getByRole("button",{name:"Add to batch"}).click();
+ await page.getByLabel("Include 00000528 in product grid").check();
+ await page.getByLabel("Include 00000529 in product grid").check();
+ await page.getByRole("button",{name:"Preview product grid"}).click();
+ await page.getByAltText("Product grid preview").waitFor();
+ const grid=await downloadArtwork("Download product grid","product-grid.png");
+ assert.equal(grid.readUInt32BE(16),2160);
+ assert.equal(grid.readUInt32BE(20),1080);
+ approved=false;
+ await page.getByRole("button",{name:"Download product grid"}).click();
+ await page.getByText("Approval or price changed for 00000528.",{exact:false}).waitFor();
  assert.deepEqual(errors,[]);
  console.log("PASS actual MegaPost browser editor: source lookup, approval blocking, transparent cutout, WordArt, layer edits, verified PNG/JPEG/PDF export, cloud project UI and four viewport layouts");
  await ctx.close();

@@ -72,7 +72,8 @@ async function render(d:Draft,draftOnly=false,scale=1){
  ctx.scale(scale,scale);
  const g=d.design;if(!validDesign(g))throw Error("Invalid design settings.");
  const logo=await image(withBasePath("/icons/r6/FirstMegasaverHeader.png"));const photo=d.photo?await image(d.photo):null;
- const rect=(k:keyof Design["layers"])=>{const a=g.layers[k];return [a.x*w,a.y*h,a.w*w,a.h*h] as const;};
+ let activeRect:Design["layers"][keyof Design["layers"]]|undefined;
+ const rect=(k:keyof Design["layers"])=>{const a=activeRect??g.layers[k];return [a.x*w,a.y*h,a.w*w,a.h*h] as const;};
  const label=(k:keyof Design["layers"],v:string,size:number,color=g.ink,weight=800,align:"left"|"center"="center",effect="flat")=>{const [x,y,ww,hh]=rect(k);text(ctx,v,x+8,y+3,ww-16,hh-6,size,color,weight,g.font,effect,align);};
  if(g.backgroundMode==="solid"){
   ctx.fillStyle=g.background;ctx.fillRect(0,0,w,h);
@@ -126,6 +127,11 @@ async function render(d:Draft,draftOnly=false,scale=1){
   layers[key]();
   ctx.restore();
  }
+ for(const copy of g.copies??[]){
+  activeRect=copy.rect;
+  ctx.save();layers[copy.source]();ctx.restore();
+ }
+ activeRect=undefined;
  if(draftOnly){ctx.save();ctx.translate(w/2,h/2);ctx.rotate(-Math.PI/7);ctx.globalAlpha=.8;ctx.fillStyle="#fff";ctx.font="900 "+Math.round(w*.078)+"px Arial";ctx.textAlign="center";ctx.strokeStyle="#a90000";ctx.lineWidth=6;ctx.strokeText("DRAFT — NOT FOR POSTING",0,0);ctx.fillText("DRAFT — NOT FOR POSTING",0,0);ctx.restore();}
  return c;
 }
@@ -159,6 +165,7 @@ export default function MegaPostStudio(){
  const [customSize,setCustomSize]=useState<CanvasSize>(defaultCustomSize);
  const [exportName,setExportName]=useState("");
  const [confirmed,setConfirmed]=useState(false),[queue,setQueue]=useState<Draft[]>([]),[preview,setPreview]=useState(""),[previewCaption,setPreviewCaption]=useState(""),[format,setFormat]=useState<ExportFormat>("png");
+ const [gridIds,setGridIds]=useState<string[]>([]),[gridPreview,setGridPreview]=useState<{key:string;src:string}>();
  const [exportScale,setExportScale]=useState(1),[jpegQuality,setJpegQuality]=useState(94);
  const [contextOpen,setContextOpen]=useState(true),[focus,setFocus]=useState(false),[trayOpen,setTrayOpen]=useState(true),[tray,setTray]=useState("Templates");
  const [zoom,setZoom]=useState(100),[templateSearch,setTemplateSearch]=useState("");
@@ -310,6 +317,36 @@ export default function MegaPostStudio(){
    download(storeZip(files),"MegaPost-Advertisements.zip");setMessage("ZIP exported with approved advertisements and captions.");
   });
  }
+ const gridItems=queue.filter(item=>gridIds.includes(item.id));
+ const gridKey=gridItems.map(item=>item.id).join("|")+"@"+exportScale;
+ async function renderProductGrid(exportFile:boolean){
+  await task(async()=>{
+   if(gridItems.length<2||gridItems.length>4)throw Error("Select two to four ads for the product grid.");
+   if(new Set(gridItems.map(item=>item.offer.barcode)).size!==gridItems.length)throw Error("Choose different products for the grid.");
+   if(gridItems.some(item=>item.branch!==gridItems[0].branch))throw Error("All grid ads must belong to the same branch.");
+   const [width,height]=canvasSize(gridItems[0].layout,gridItems[0].customSize);
+   if(gridItems.some(item=>{const [w,h]=canvasSize(item.layout,item.customSize);return w!==width||h!==height;}))throw Error("All grid ads must use the same canvas dimensions.");
+   if(exportFile&&format==="jpg"&&gridItems.some(item=>item.design.backgroundMode==="transparent"))throw Error("Choose PNG or PDF for ads with transparent backgrounds.");
+   const columns=gridItems.length===3?3:2,rows=Math.ceil(gridItems.length/columns);
+   const tileWidth=width*exportScale,tileHeight=height*exportScale;
+   if(columns*tileWidth>6480||rows*tileHeight>6480||columns*tileWidth*rows*tileHeight>20000000)throw Error("The grid is too large. Use original resolution or smaller canvases.");
+   const canvas=document.createElement("canvas");
+   canvas.width=columns*tileWidth;canvas.height=rows*tileHeight;
+   const context=canvas.getContext("2d");
+   if(!context)throw Error("Canvas is unavailable.");
+   for(const [index,item] of gridItems.entries()){
+    await verify(item);
+    const tile=await render(item,false,exportScale);
+    context.drawImage(tile,index%columns*tileWidth,Math.floor(index/columns)*tileHeight);
+    tile.width=0;tile.height=0;
+   }
+   if(!exportFile){setGridPreview({key:gridKey,src:canvas.toDataURL("image/png")});return;}
+   const file=await encode(canvas,format,jpegQuality/100,exportScale);
+   for(const item of gridItems)await verify(item);
+   download(file,safeFileName(exportName.trim()||"MegaPost-product-grid")+"."+format);
+   setMessage("Product grid exported. Every offer was verified.");
+  });
+ }
  if(!enabled)return <main className="shell"><section className="panel"><h1>MegaPost Studio</h1><p>This development module is not enabled.</p><Link href="/studios/">Back to Creative Studios</Link></section></main>;
  if(checking)return <main className="shell"><p role="status">Checking Studio authorization…</p></main>;
  if(!account)return <main className="shell"><section className="panel"><p role="alert">{message}</p><Link href="/login/">Return to PTG login</Link></section></main>;
@@ -431,7 +468,13 @@ export default function MegaPostStudio(){
    <label>Export resolution <select disabled={busy} value={exportScale} onChange={e=>setExportScale(Number(e.target.value))}><option value={1}>Original (1×)</option><option value={2}>High resolution (2×)</option></select></label>
    {format==="jpg"&&<label>JPEG quality ({jpegQuality}%) <input type="range" min={50} max={100} value={jpegQuality} disabled={busy} onChange={e=>setJpegQuality(Number(e.target.value))}/></label>}
    {format==="pdf"&&<p>Resolution controls image detail. PDF page size stays the same.</p>}
-   {queue.map(d=><div key={d.id}><strong>{d.offer.description}</strong> · {money.format(d.offer.advertised_price!)} · {canvasSize(d.layout,d.customSize).map(size=>size*exportScale).join(" × ")} · {d.offer.source_file}, p. {d.offer.source_page}<button disabled={busy||(format==="jpg"&&d.design.backgroundMode==="transparent")} onClick={()=>void exportItems([d],false)}>{format==="pdf"?"Export PDF":"Export image"}</button><button disabled={busy} onClick={()=>setQueue(q=>q.filter(x=>x.id!==d.id))}>Remove</button></div>)}
+   {queue.map(d=><div key={d.id}>{queue.length>=2&&<label><input type="checkbox" aria-label={"Include "+d.offer.barcode+" in product grid"} checked={gridIds.includes(d.id)} disabled={busy||gridIds.length>=4&&!gridIds.includes(d.id)} onChange={e=>setGridIds(ids=>e.target.checked?[...ids,d.id]:ids.filter(id=>id!==d.id))}/> Include in product grid</label>}<strong>{d.offer.description}</strong> · {money.format(d.offer.advertised_price!)} · {canvasSize(d.layout,d.customSize).map(size=>size*exportScale).join(" × ")} · {d.offer.source_file}, p. {d.offer.source_page}<button disabled={busy||(format==="jpg"&&d.design.backgroundMode==="transparent")} onClick={()=>void exportItems([d],false)}>{format==="pdf"?"Export PDF":"Export image"}</button><button disabled={busy} onClick={()=>{setGridIds(ids=>ids.filter(id=>id!==d.id));setQueue(q=>q.filter(x=>x.id!==d.id));}}>Remove</button></div>)}
+   {queue.length>=2&&<div className="mp-product-record">
+    <h3>Multi-product grid</h3>
+    <p>Choose two to four ads with different products, matching canvas dimensions, and the same branch.</p>
+    <div className="mp-row"><button disabled={busy||gridItems.length<2} onClick={()=>void renderProductGrid(false)}>Preview product grid</button><button disabled={busy||gridItems.length<2} onClick={()=>void renderProductGrid(true)}>Download product grid</button></div>
+    {gridPreview?.key===gridKey&&<img src={gridPreview.src} alt="Product grid preview" style={{width:"100%",height:"auto"}}/>}
+   </div>}
    <button className="admin-button" disabled={busy||!queue.length||(format==="jpg"&&queue.some(item=>item.design.backgroundMode==="transparent"))} onClick={()=>void exportItems(queue,true)}>Export batch ZIP</button>
   </section>
     </aside>
