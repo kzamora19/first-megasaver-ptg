@@ -127,9 +127,9 @@ async function render(d:Draft,draftOnly=false,scale=1){
  if(g.backgroundMode==="solid"){
   ctx.fillStyle=g.background;ctx.fillRect(0,0,w,h);
  }else if(g.backgroundMode!=="transparent"){
-  const grad=ctx.createLinearGradient(0,0,w,h);grad.addColorStop(0,"#061943");grad.addColorStop(.47,g.background);grad.addColorStop(1,"#0876e6");ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
-  ctx.fillStyle="#1975ec44";ctx.beginPath();ctx.moveTo(0,h*.54);ctx.lineTo(w,0);ctx.lineTo(w,h*.075);ctx.lineTo(0,h*.64);ctx.fill();
-  ctx.fillStyle="#062b9a88";ctx.beginPath();ctx.ellipse(w*.55,h*.94,w*.75,h*.14,0,0,Math.PI*2);ctx.fill();
+  const grad=ctx.createLinearGradient(0,0,w,h);grad.addColorStop(0,mixColor(g.background,[0,0,0],.58));grad.addColorStop(.47,g.background);grad.addColorStop(1,mixColor(g.background,[255,255,255],.19));ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
+  ctx.fillStyle=mixColor(g.background,[255,255,255],.24);ctx.globalAlpha=.24;ctx.beginPath();ctx.moveTo(0,h*.54);ctx.lineTo(w,0);ctx.lineTo(w,h*.075);ctx.lineTo(0,h*.64);ctx.fill();ctx.globalAlpha=1;
+  ctx.fillStyle=mixColor(g.background,[0,0,0],.4);ctx.globalAlpha=.4;ctx.beginPath();ctx.ellipse(w*.55,h*.94,w*.75,h*.14,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
  }
  const layers:Record<keyof Design["layers"],()=>void>={
   logo:()=>{
