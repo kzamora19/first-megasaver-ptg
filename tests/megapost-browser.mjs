@@ -107,6 +107,18 @@ try{
  await page.getByRole("button",{name:"Properties",exact:true}).click();
  await page.getByLabel("Left (%)",{exact:true}).fill("20");
  await page.getByLabel("Photo framing").selectOption("fill");
+ const backdrop=page.getByLabel("Product background mode",{exact:true});
+ for(const mode of ["cutout","matched","spotlight","blend"]){
+  await backdrop.selectOption(mode);assert.equal(await backdrop.inputValue(),mode);
+ }
+ await backdrop.selectOption("matched");
+ await page.getByRole("button",{name:"Layers",exact:true}).click();
+ await page.getByRole("complementary",{name:"Layer inspector"}).getByRole("button",{name:"Product details",exact:true}).click();
+ await page.getByRole("button",{name:"Properties",exact:true}).click();
+ await page.getByLabel("Brand logo treatment",{exact:true}).selectOption("light");
+ await page.getByRole("button",{name:"Layers",exact:true}).click();
+ await page.getByRole("complementary",{name:"Layer inspector"}).getByRole("button",{name:"Product photo",exact:true}).click();
+ await page.getByRole("button",{name:"Properties",exact:true}).click();
  await page.getByLabel("Lock aspect ratio").check();
  await page.getByLabel("Width (%)",{exact:true}).fill("32");
  assert.equal(await page.getByLabel("Height (%)",{exact:true}).inputValue(),"19");
@@ -210,6 +222,8 @@ try{
  assert.equal(saved.document.design.priceStyle.promoBackground,"#168849");
  assert.equal(saved.document.design.priceStyle.autoContrast,true);
  assert.equal(saved.document.design.priceStyle.radius,50);
+ assert.equal(saved.document.design.photoBackdrop,"matched");
+ assert.equal(saved.document.design.logoTreatment,"light");
  assert.ok(!("offer" in saved.document),"Project saves source identity, not cached private price");
  await page.getByRole("button",{name:"Retrieve cloud project"}).click();
  await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
