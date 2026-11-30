@@ -4,7 +4,7 @@
 .mp-shell button{cursor:pointer}
 .mp-shell button:disabled{cursor:default;opacity:.55}
 .mp-shell :focus-visible{outline:2px solid #0877de;outline-offset:2px}
-.mp-header{position:sticky;top:0;z-index:10;grid-column:1/-1;background:var(--mp-bg);color:white;display:grid;grid-template-columns:clamp(44px,5vw,64px) minmax(0,22vw) minmax(0,1fr) auto clamp(110px,13vw,180px);gap:clamp(6px,1vw,16px);align-items:center;padding:8px 16px;min-height:var(--mp-header-height);box-sizing:border-box}
+.mp-header{position:sticky;top:0;z-index:10;grid-column:1/-1;background:var(--mp-bg);color:white;display:grid;grid-template-columns:clamp(44px,5vw,64px) minmax(0,19vw) minmax(0,1fr) auto clamp(164px,19vw,300px);gap:clamp(6px,1vw,16px);align-items:center;padding:8px 16px;min-height:var(--mp-header-height);box-sizing:border-box}
 .mp-brand-home img{width:100%;height:auto;display:block;object-fit:contain}
 .mp-header .mp-wordmark img,.mp-header .mp-megasaver{width:100%;height:76px;object-fit:contain;display:block}
 .mp-header .mp-wordmark img{height:72px}
@@ -115,3 +115,9 @@ body:has(.mp-shell)>.bl-startup-host{display:none}
 .mp-board.mp-alpha{background:repeating-conic-gradient(#dce4ef 0 25%,#fff 0 50%) 0 0/20px 20px}
 .mp-artwork-thumb{display:block;width:100%;height:64px;object-fit:contain;background:#e8eef8;border-radius:3px}
 .mp-brand-art{max-width:100%;width:120px;height:44px;object-fit:contain;object-position:left center}
+
+.mp-account{min-width:0;max-width:100%;text-align:right}
+.mp-account summary strong,.mp-account summary small{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.25}
+.mp-account summary strong{font-size:clamp(12px,1.05vw,16px);font-weight:700}
+.mp-account summary small{font-size:clamp(11px,.8vw,12px);margin-top:3px}
+@media(max-width:760px){.mp-account summary strong{font-size:12px}.mp-account summary small{font-size:11px}}
