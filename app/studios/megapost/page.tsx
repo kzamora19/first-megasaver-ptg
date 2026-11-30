@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
-import {layerKeys,removeEdgeWhite,removeConnectedGap,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
+import {layerKeys,removeEdgeWhite,removeConnectedGap,preserveWhiteCutout,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
@@ -72,7 +72,15 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
  const baseline=y+(height-(bottom-top))/2-top;
  result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
 }
-async function cleanPhoto(src:string,tolerance:number){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(smoothCutout(removeEdgeWhite(px.data,c.width,c.height,tolerance),c.width,c.height));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
+async function cleanPhoto(src:string,tolerance:number,protect=true){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(smoothCutout(protect?preserveWhiteCutout(px.data,c.width,c.height,tolerance):removeEdgeWhite(px.data,c.width,c.height,tolerance),c.width,c.height));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
+type OutlinePoint={x:number;y:number};
+async function outlinePhoto(src:string,points:OutlinePoint[]){
+ if(points.length<3||points.length>100)throw Error("Mark at least three outline points.");
+ const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;
+ const ctx=c.getContext("2d");if(!ctx)throw Error("Photo editing unavailable.");
+ ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.beginPath();points.forEach((p,i)=>{if(i)ctx.lineTo(p.x*width,p.y*height);else ctx.moveTo(p.x*width,p.y*height);});ctx.closePath();ctx.clip();ctx.drawImage(img,0,0,width,height);
+ return c.toDataURL("image/png");
+}
 async function cleanGap(src:string,x:number,y:number,tolerance:number){
  const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;
  const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");
@@ -85,18 +93,18 @@ function hexRGB(hex:string){return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16))
 function mixColor(hex:string,target:number[],amount:number){return "rgb("+hexRGB(hex).map((v,i)=>Math.round(v*(1-amount)+target[i]*amount)).join(",")+")";}
 function prepareBrand(img:HTMLImageElement){
  const c=document.createElement("canvas"),f=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*f));c.height=Math.max(1,Math.round(img.naturalHeight*f));
- const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return {source:img,ink:.5,opaque:true};
+ const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return {source:img,ink:.5,opaque:true,hasDarkDetail:true};
  ctx.drawImage(img,0,0,c.width,c.height);
  try{
   const px=ctx.getImageData(0,0,c.width,c.height),data=px.data;
   // Keep official logo artwork untouched except for its edge-connected matte.
   const cleaned=removeEdgeWhite(data,c.width,c.height,6);
-  let count=0,total=0,opaque=0;
-  for(let i=0;i<cleaned.length;i+=4){if(cleaned[i+3]>220){opaque++;total+=luminance([cleaned[i],cleaned[i+1],cleaned[i+2]]);count++;}}
-  if(!count)return {source:img,ink:.5,opaque:true};
+  let count=0,total=0,opaque=0,dark=0;
+  for(let i=0;i<cleaned.length;i+=4){if(cleaned[i+3]>220){opaque++;const value=luminance([cleaned[i],cleaned[i+1],cleaned[i+2]]);total+=value;if(value<.22)dark++;count++;}}
+  if(!count)return {source:img,ink:.5,opaque:true,hasDarkDetail:true};
   px.data.set(cleaned);ctx.putImageData(px,0,0);
-  return {source:c,ink:total/count,opaque:opaque/(c.width*c.height)>.93};
- }catch{return {source:img,ink:.5,opaque:true};}
+  return {source:c,ink:total/count,opaque:opaque/(c.width*c.height)>.93,hasDarkDetail:dark>Math.max(3,count*.002)};
+ }catch{return {source:img,ink:.5,opaque:true,hasDarkDetail:true};}
 }
 function visiblePhotoBounds(photo:HTMLImageElement){
  const w=photo.naturalWidth,h=photo.naturalHeight,full={x:0,y:0,w,h};
@@ -192,7 +200,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
     else{
      const source=preparedBrand.source,sw=source instanceof HTMLImageElement?source.naturalWidth:source.width,sh=source instanceof HTMLImageElement?source.naturalHeight:source.height;
      const f=Math.min(Math.max(1,width-28)/sw,Math.max(1,logoHeight-12)/sh),iw=sw*f,ih=sh*f,lx=x+(width-iw)/2,ly=y+3+(logoHeight-ih)/2;
-     const tone=treatment==="auto"?(preparedBrand.opaque?"light":adaptiveLogoPanel(preparedBrand.ink,luminance(hexRGB(g.background)))):treatment;
+     const tone=treatment==="auto"?(preparedBrand.opaque||preparedBrand.hasDarkDetail&&luminance(hexRGB(g.background))<.35?"light":adaptiveLogoPanel(preparedBrand.ink,luminance(hexRGB(g.background)))):treatment;
      if(tone!=="none"){ctx.fillStyle=tone==="light"?"#f7f9fc":"#182333";ctx.beginPath();ctx.roundRect(lx-6,ly-5,iw+12,ih+10,Math.min(12,ih*.18));ctx.fill();}
      ctx.drawImage(source,lx,ly,iw,ih);
     }
@@ -297,7 +305,7 @@ export default function MegaPostStudio(){
  useEffect(()=>{if(window.matchMedia("(max-width: 850px)").matches)setContextOpen(false);},[]);
  const openPanel=(name:StudioMenu)=>{setPanel(name);setContextOpen(true);setFocus(false);};
  const lock=useRef(false),session=useRef("");
- const [gapMode,setGapMode]=useState(false),[gapUndo,setGapUndo]=useState<string[]>([]);
+ const [gapMode,setGapMode]=useState(false),[gapUndo,setGapUndo]=useState<string[]>([]),[outlineMode,setOutlineMode]=useState(false),[outlinePoints,setOutlinePoints]=useState<OutlinePoint[]>([]),[protectWhite,setProtectWhite]=useState(true);
  const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(8),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
  const [library,setLibrary]=useState<SharedPhotoResult>(),[librarySelection,setLibrarySelection]=useState("");
  const [libraryConfirmed,setLibraryConfirmed]=useState(false);
@@ -316,7 +324,7 @@ export default function MegaPostStudio(){
  const [brandLogos,setBrandLogos]=useState<Record<string,{url:string}>>({});
  const [templatePreviews,setTemplatePreviews]=useState<Partial<Record<Template,string>>>({});
  const [historical,setHistorical]=useState<ArtworkOffer>();
- useEffect(()=>{setGapUndo([]);setGapMode(false);},[original]);
+ useEffect(()=>{setGapUndo([]);setGapMode(false);setOutlineMode(false);setOutlinePoints([]);},[original]);
  const offer=offers.find(o=>o.offer_id===selected)??historical;
  const normalizedBrand=offer?.brand?.toUpperCase().replace(/[^A-Z0-9]/g,"")||offer?.description?.toUpperCase().match(/^[A-Z0-9]+/)?.[0]||"";
  const logoKey=["TMAMA","TOUGHMAM"].includes(normalizedBrand)?"TOUGHMAMA":normalizedBrand;
@@ -419,10 +427,10 @@ export default function MegaPostStudio(){
  async function deleteCloud(){if(!cloudCurrent?.can_edit||!window.confirm("Delete this saved branch project? The local draft will remain."))return;await task(async()=>{await resources("megapost-project","delete",{id:cloudCurrent.id,revision:cloudCurrent.revision});setCloudCurrent(undefined);setCloudSelection("");const list=await resources("megapost-project","list");if(Array.isArray(list))setCloudProjects(list as CloudProject[]);setMessage("Saved cloud project removed.");});}
  async function openCloud(id=cloudSelection){if(!id)return;try{await checkAccount();const p=await resources("megapost-project","get",{id}) as CloudProject&{document:SavedProject};if(!p.document)throw Error("Project unavailable.");if(await retrieveProject(p.document)){setCloudCurrent(p);setProjectTitle(p.title);}}catch(e){setMessage(e instanceof Error?e.message:"Project unavailable.");}}
  async function listShared(){if(!offer)return;await task(async()=>{const v=await resources("megapost-shared-photo","list",{barcode:offer.barcode});if(!Array.isArray(v))throw Error("Shared photo list unavailable.");setSharedPhotos(v as CloudPhoto[]);setSharedSelection("");setSharedConfirmed(false);setMessage(v.length?"Select a verified shared photo.":"No shared photo yet. Add an exact product photo.");});}
- async function useShared(){if(!offer||!sharedConfirmed||!sharedSelection)return;await task(async()=>{const v=await resources("megapost-shared-photo","get",{barcode:offer.barcode,id:sharedSelection}) as {original:string;cutout:string;source:string};await Promise.all([image(v.original),image(v.cutout)]);setOriginal(v.original);setPhoto(autoRemove?await cleanPhoto(v.original,tolerance):v.original);setImageSource(v.source||"");invalidate();});}
+ async function useShared(){if(!offer||!sharedConfirmed||!sharedSelection)return;await task(async()=>{const v=await resources("megapost-shared-photo","get",{barcode:offer.barcode,id:sharedSelection}) as {original:string;cutout:string;source:string};await Promise.all([image(v.original),image(v.cutout)]);setOriginal(v.original);setPhoto(autoRemove?await cleanPhoto(v.original,tolerance,protectWhite):v.original);setImageSource(v.source||"");invalidate();});}
  async function sharePhoto(){if(!offer||!photo||!original||!sharedConfirmed)return;await task(async()=>{await resources("megapost-shared-photo","save",{barcode:offer.barcode,description:offer.description,original:await compressed(original),cutout:await compressed(photo),source:imageSource});setMessage("Verified product photo saved to the company-wide MegaPost library.");setSharedConfirmed(false);});}
  async function officialSearch(){if(!offer)return;await task(async()=>{setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);const data=await invokePtgData("ptg-products",{action:"megapost-official-search",barcode:offer.barcode,model:photoModel.trim()},AbortSignal.timeout(30000));if(!Array.isArray(data.photos))throw Error("Official catalog response unavailable.");const rows=data.photos as OfficialPhoto[];setSitePhotos(rows);setMessage(rows.length?"Choose the exact product photo and confirm the model.":"No official photo match. Try the model number or upload manually.");});}
- async function importURL(raw=photoURL){await task(async()=>{const data=await invokePtgData("ptg-products",{action:"megapost-official-image",url:raw},AbortSignal.timeout(30000));if(!["image/png","image/jpeg","image/webp"].includes(String(data.mime))||typeof data.base64!=="string"||data.base64.length>7000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data.base64))throw Error("Invalid image receipt.");const src="data:"+data.mime+";base64,"+data.base64;const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Image exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance):src);setImageSource(raw);invalidate();setMessage("Official image loaded. Confirm the exact product before export.");});}
+ async function importURL(raw=photoURL){await task(async()=>{const data=await invokePtgData("ptg-products",{action:"megapost-official-image",url:raw},AbortSignal.timeout(30000));if(!["image/png","image/jpeg","image/webp"].includes(String(data.mime))||typeof data.base64!=="string"||data.base64.length>7000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data.base64))throw Error("Invalid image receipt.");const src="data:"+data.mime+";base64,"+data.base64;const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Image exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance,protectWhite):src);setImageSource(raw);invalidate();setMessage("Official image loaded. Confirm the exact product before export.");});}
  async function lookup(code=barcode.trim()){
   if(!code||!branch.trim())return;
   await task(async()=>{
@@ -473,7 +481,7 @@ export default function MegaPostStudio(){
  async function upload(file:File|undefined){
   if(!file||!offer)return;
   if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>10*1024*1024){setMessage("Choose PNG, JPEG or WebP up to 10 MB.");return;}
-  await task(async()=>{const src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error("Photo could not be read."));reader.readAsDataURL(file);});const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");const nextPhoto=autoRemove?await cleanPhoto(src,tolerance):src;setOriginal(src);setPhoto(nextPhoto);setImageSource("");setSharedConfirmed(false);invalidate();});
+  await task(async()=>{const src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error("Photo could not be read."));reader.readAsDataURL(file);});const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");const nextPhoto=autoRemove?await cleanPhoto(src,tolerance,protectWhite):src;setOriginal(src);setPhoto(nextPhoto);setImageSource("");setSharedConfirmed(false);invalidate();});
  }
  async function searchLibrary(){
   if(!offer||!megaPostPhotoLibraryEnabled)return;
@@ -481,7 +489,7 @@ export default function MegaPostStudio(){
  }
  async function chooseLibraryPhoto(){
   if(!offer||!libraryConfirmed||!library?.photos.some(p=>p.id===librarySelection))return;
-  await task(async()=>{invalidate();const src=await getMegaPostPhoto(librarySelection);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance):src);setMessage("Shared product photo selected. Confirm the artwork and source terms before export.");});
+  await task(async()=>{invalidate();const src=await getMegaPostPhoto(librarySelection);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance,protectWhite):src);setMessage("Shared product photo selected. Confirm the artwork and source terms before export.");});
  }
  function applyTemplate(key:Template){
   if(key===template)return;
@@ -634,9 +642,20 @@ export default function MegaPostStudio(){
     <label>Photo background integration <select value={design.photoBackdrop??"blend"} onChange={e=>{setDesign(d=>({...d,photoBackdrop:e.target.value as Design["photoBackdrop"]}));invalidate();}}><option value="cutout">Transparent cutout</option><option value="blend">Blend with template</option><option value="matched">Template-matched fill</option><option value="spotlight">Soft spotlight / stage</option></select></label>
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Remove white background on import (optional)</label>
     <small>Safe cutout is enabled by default; the original is always retained. Compare the result or restore the original if any product detail is affected.</small>
-    <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
+    <label><input type="checkbox" checked={protectWhite} onChange={e=>setProtectWhite(e.target.checked)}/> Protect white appliance casing (recommended)</label>
+    <small>For white-on-white photos, protection favors preserving the product. Turn it off only if you need stronger background removal.</small>
+    <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
     {photo&&<>
-     <div className="mp-row"><button type="button" aria-pressed={gapMode} disabled={busy} onClick={()=>setGapMode(v=>!v)}>{gapMode?"Finish gap cleanup":"Remove enclosed background"}</button><button type="button" disabled={busy||!gapUndo.length} onClick={()=>{setPhoto(gapUndo[gapUndo.length-1]);setGapUndo(v=>v.slice(0,-1));invalidate();}}>Undo gap cleanup</button></div>
+     <div className="mp-row"><button type="button" disabled={!original||busy} aria-pressed={outlineMode} onClick={()=>{setOutlineMode(v=>!v);setOutlinePoints([]);setGapMode(false);}}>{outlineMode?"Cancel outline":"Precise product outline"}</button></div>
+     {outlineMode&&original&&<div className="mp-controls">
+      <small>Mark points along the product’s true outer edge on the original photo. Follow curves with extra points. Apply to keep everything inside; nothing is reconstructed or recolored.</small>
+      <button type="button" aria-label="Mark product outline" style={{position:"relative",display:"block",padding:0,border:0,width:"100%",cursor:"crosshair",lineHeight:0}} onClick={e=>{if(busy||outlinePoints.length>=100)return;const b=e.currentTarget.getBoundingClientRect();setOutlinePoints(p=>[...p,{x:Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),y:Math.max(0,Math.min(1,(e.clientY-b.top)/b.height))}]);}}>
+       <img src={original} alt="Original photo for precise outline" style={{display:"block",width:"100%",height:"auto"}}/>
+       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" style={{position:"absolute",inset:0,width:"100%",height:"100%",pointerEvents:"none"}}><polygon points={outlinePoints.map(p=>p.x*1000+","+p.y*1000).join(" ")} fill="#00b8ff22" stroke="#00b8ff" strokeWidth="2" vectorEffect="non-scaling-stroke"/>{outlinePoints.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*1000} r="6" fill="#fff" stroke="#0066bb" strokeWidth="2"/>)}</svg>
+      </button>
+      <div className="mp-row"><button type="button" disabled={!outlinePoints.length} onClick={()=>setOutlinePoints(p=>p.slice(0,-1))}>Undo outline point</button><button type="button" disabled={!outlinePoints.length} onClick={()=>setOutlinePoints([])}>Clear outline</button><button type="button" disabled={busy||outlinePoints.length<3} onClick={()=>void task(async()=>{const next=await outlinePhoto(original,outlinePoints);setGapUndo(v=>[...v.slice(-4),photo]);setPhoto(next);setOutlineMode(false);setOutlinePoints([]);invalidate();setMessage("Product outline applied from the original photo.");})}>Apply product outline</button></div>
+     </div>}
+     <div className="mp-row"><button type="button" aria-pressed={gapMode} disabled={busy} onClick={()=>{setGapMode(v=>!v);setOutlineMode(false);}}>{gapMode?"Finish gap cleanup":"Remove enclosed background"}</button><button type="button" disabled={busy||!gapUndo.length} onClick={()=>{setPhoto(gapUndo[gapUndo.length-1]);setGapUndo(v=>v.slice(0,-1));invalidate();}}>Undo gap cleanup</button></div>
      {gapMode&&<small>Click the unwanted light area inside the handle or other gap. Start with low sensitivity. The connected matching region becomes transparent; undo if product details are affected.</small>}
      <img className="mp-photo" src={photo} alt="Selected product photo" style={gapMode?{cursor:"crosshair",display:"block",width:"auto",height:"auto",maxHeight:"none",maxWidth:"100%"}:undefined} onClick={e=>{if(!gapMode||busy)return;const rect=e.currentTarget.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height;void task(async()=>{const next=await cleanGap(photo,x,y,tolerance);setGapUndo(v=>[...v.slice(-4),photo]);setPhoto(next);invalidate();setMessage("Selected background gap removed. Inspect the cutout or undo if necessary.");});}}/>
     </>}
