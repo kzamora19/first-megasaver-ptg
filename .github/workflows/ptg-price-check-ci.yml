@@ -1,5 +1,7 @@
 name: PTG price preflight validation
 on:
+  push:
+    branches: [feature/megapost-release-readiness]
   pull_request:
     branches: [migration/github-pages]
     paths:
