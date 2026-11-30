@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,type Design} from "./editor";
 import {layerKeys,removeEdgeWhite} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
@@ -264,19 +264,22 @@ export default function MegaPostStudio(){
  const brandLogo=brandLogos["aircon:"+logoKey]?.url;
  const [photoURL,setPhotoURL]=useState(""),[savedHint,setSavedHint]=useState(""),[photoModel,setPhotoModel]=useState(""),[sitePhotos,setSitePhotos]=useState<OfficialPhoto[]>([]),[siteSelected,setSiteSelected]=useState(""),[siteConfirmed,setSiteConfirmed]=useState(false);
  const draftScope=account&&branch?account.username+"::"+branch.trim():"";
+ const [recoveredScope,setRecoveredScope]=useState("");
+ const autoRecoverScope=account?.branchCode&&account.branchCode===branch?draftScope:"";
+ const leaving=useRef(false);
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
  function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang};}
  function validateProject(p:SavedProject){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||!p.barcode||p.barcode.length>80||!p.offerId||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
  useEffect(()=>{
-  if(!draftScope||!offer||!validDesign(design))return;
+  if(!draftScope||!offer||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
   let current=true;
   const timer=window.setTimeout(()=>{
    if(session.current!==getPtgAppSessionId())return;
    setSavedHint("Saving on this device…");
    void projectAccess(draftScope,snapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
-  },1000);
+  },300);
   return()=>{current=false;window.clearTimeout(timer);};
- },[draftScope,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang]);
+ },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang]);
  useEffect(()=>{
   if(!account)return;
   let current=true;
@@ -343,14 +346,50 @@ export default function MegaPostStudio(){
     campaign:"",valid_from:"",valid_to:"",source_file:"Original offer unavailable",
     source_page:0,price_conflict:false,approval_id:null,advertised_price:null,
    });
-   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);const footer=branchFooter(v.branch,account?.branchName||v.branchName);setBranchName(footer.name);
-   setContact(v.contact||footer.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
+   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setBranchName(v.branchName);
+   setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
    setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
    invalidate();resetLibrary();
    setMessage(active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
    restored=true;
   });
   return restored;
+ }
+ // Restore the local draft only after the signed-in account and its assigned
+ // branch are known. Existing retrieval revalidates prices and clears approval.
+ useEffect(()=>{
+  if(!autoRecoverScope)return;
+  let active=true;
+  void (async()=>{
+   try{
+    const saved=await projectAccess(autoRecoverScope);
+    if(!active||session.current!==getPtgAppSessionId())return;
+    if(saved){
+     if(await retrieveProject(saved)){if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
+    }
+   }catch{if(active)setSavedHint("Local recovery unavailable. Use Projects to retrieve a backup.");}
+   finally{if(active)setRecoveredScope(autoRecoverScope);}
+  })();
+  return()=>{active=false;};
+  // Recovery intentionally runs on scope change, not on every editor render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[autoRecoverScope]);
+
+ async function saveBeforeNavigation(event:MouseEvent<HTMLAnchorElement>){
+  if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+  const destination=event.currentTarget.href;
+  if(destination===window.location.href){event.preventDefault();return;}
+  if(!draftScope||!offer||!validDesign(design))return;
+  event.preventDefault();
+  if(leaving.current)return;
+  leaving.current=true;
+  try{
+   if(session.current!==getPtgAppSessionId())throw Error("Session changed.");
+   await projectAccess(draftScope,snapshot());
+  }catch{
+   if(!window.confirm("Your current project could not be saved. Leave MegaPost anyway?")){leaving.current=false;return;}
+  }
+  window.location.assign(destination);
  }
  async function loadBackup(file:File|undefined){if(!file)return;try{if(file.size>50*1024*1024)throw Error("Backup exceeds safe size.");await retrieveProject(JSON.parse(await file.text()));}catch(e){setMessage(e instanceof Error?e.message:"Invalid project backup.");}}
  async function resources(action:string,operation:string,fields:Record<string,unknown>={}){const data=await invokePtgData("ptg-products",{action,operation,branchCode:branch.trim(),...fields},AbortSignal.timeout(30000));return data.result;}
@@ -487,6 +526,7 @@ export default function MegaPostStudio(){
  }
  if(!enabled)return <main className="shell"><section className="panel"><h1>MegaPost Studio</h1><p>This development module is not enabled.</p><Link href="/studios/">Back to Creative Studios</Link></section></main>;
  if(checking)return <main className="shell"><p role="status">Checking Studio authorization…</p></main>;
+ if(autoRecoverScope&&recoveredScope!==autoRecoverScope)return <main className="shell"><p role="status">Recovering your MegaPost project…</p></main>;
  if(!account)return <main className="shell"><section className="panel"><p role="alert">{message}</p><Link href="/login/">Return to PTG login</Link></section></main>;
  const applications=[{name:"Price Tag Generator",href:withBasePath("/"),icon:"r6/Approved.ptg.png"},{name:"Sales Tracker",href:"/branchline/",icon:"r6/Approved.sales.png"},{name:"MegaFrame Studio",href:withBasePath("/studios/?studio=megaframe"),icon:"r6/Approved.megaframe.png"},{name:"MegaFlyer Studio",href:withBasePath("/studios/?studio=flyer"),icon:"r6/Approved.megaflyer.png"},{name:"MegaPost Studio",href:withBasePath("/studios/megapost/"),icon:"r6/Approved.megapost.svg"}];
  const [canvasWidth,canvasHeight]=canvasSize(layout,customSize);
@@ -496,11 +536,11 @@ export default function MegaPostStudio(){
  const savings=eligible&&srp&&offer?.advertised_price&&srp>offer.advertised_price?srp-offer.advertised_price:0;
  return <main className={"mp-shell"+(focus?" mp-focus":"")}>
   <header className="mp-header">
-   <a className="mp-brand-home" href="/branchline/apps/" aria-label="Branchline Workspace Home"><img src={withBasePath("/icons/r6/Approved.branchline.png")} alt=""/></a>
-   <a className="mp-wordmark" href="/branchline/apps/"><img src={withBasePath("/icons/r6/BranchlineWordartFull.png")} alt="Branchline Workspace"/></a>
+   <a onClick={saveBeforeNavigation} className="mp-brand-home" href="/branchline/apps/" aria-label="Branchline Workspace Home"><img src={withBasePath("/icons/r6/Approved.branchline.png")} alt=""/></a>
+   <a onClick={saveBeforeNavigation} className="mp-wordmark" href="/branchline/apps/"><img src={withBasePath("/icons/r6/BranchlineWordartFull.png")} alt="Branchline Workspace"/></a>
    <img className="mp-megasaver" src={withBasePath("/icons/r6/FirstMegasaverHeader.png")} alt="1st Megasaver"/>
    <nav className="mp-header-apps" aria-label="Branchline applications">
-    {applications.map(app=><a key={app.name} href={app.href} title={app.name} aria-label={"Open "+app.name} aria-current={app.name==="MegaPost Studio"?"page":undefined}><img src={withBasePath("/icons/"+app.icon)} alt=""/></a>)}
+    {applications.map(app=><a onClick={saveBeforeNavigation} key={app.name} href={app.href} title={app.name} aria-label={"Open "+app.name} aria-current={app.name==="MegaPost Studio"?"page":undefined}><img src={withBasePath("/icons/"+app.icon)} alt=""/></a>)}
    </nav>
    <details className="mp-account"><summary><strong>{account.displayName||account.username}</strong><small>{account.legacyRole||account.role}</small></summary><LogoutButton/></details>
   </header>
