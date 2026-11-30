@@ -434,6 +434,40 @@ async function importProductMaster(origin: string, session: ActiveSession, body:
   return respond(origin, { ok: true, summary: { received: input.length, uniqueValid: rows.length, inserted, updated, invalidRows, duplicateRows } });
 }
 
+// Authenticated MegaPost photo catalog, independently hosted in PTG.
+// Fixed official origin, bounded response sizes, no credentials forwarded.
+const megaPostStore="https://www.1stmegasaver.com.ph";
+function megaPostStoreURL(raw:unknown,prefix:string):URL|null{
+ if(typeof raw!=="string"||raw.length>1800)return null;
+ try{const u=new URL(raw);return u.origin===megaPostStore&&!u.username&&!u.password&&!u.hash&&u.pathname.startsWith(prefix)?u:null;}catch{return null;}
+}
+async function megaPostFetch(u:URL,maxBytes:number){
+ const response=await fetch(u,{redirect:"error",signal:AbortSignal.timeout(12000),headers:{Accept:"application/json,image/jpeg,image/png,image/webp"}});
+ if(!response.ok||!response.body)throw Error("Official catalog unavailable.");
+ if(Number(response.headers.get("content-length")||0)>maxBytes){await response.body.cancel();throw Error("Official file too large.");}
+ const reader=response.body.getReader();const chunks:Uint8Array[]=[];let n=0;
+ while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>maxBytes){await reader.cancel();throw Error("Official file too large.");}chunks.push(value);}
+ const bytes=new Uint8Array(n);let pos=0;for(const c of chunks){bytes.set(c,pos);pos+=c.length;}return {bytes,type:(response.headers.get("content-type")||"").split(";")[0].trim().toLowerCase()};
+}
+function megaPostModelMatch(name:string,model:string){const parts=model.match(/[a-z0-9]+/gi);return !!parts&&new RegExp("(?:^|[^a-z0-9])"+parts.join("[^a-z0-9]*")+"(?![a-z0-9])","i").test(name);}
+async function megaPostPhoto(origin:string,body:Record<string,unknown>){
+ if(body.action==="megapost-official-search"){
+  const code=typeof body.barcode==="string"?body.barcode.trim():"",model=typeof body.model==="string"?body.model.trim():"";
+  if(!code||code.length>80||model.length>100)return respond(origin,fail("Enter a valid barcode or model."),400);
+  const find=async(field:string,value:string)=>{const u=new URL("/wp-json/wc/store/v1/products",megaPostStore);u.search=new URLSearchParams({[field]:value,per_page:"20"}).toString();const data=JSON.parse(new TextDecoder().decode((await megaPostFetch(u,2*1024*1024)).bytes));if(!Array.isArray(data))throw Error("Invalid official catalog response.");return data as Record<string,unknown>[];};
+  let items=(await find("sku",code)).filter(p=>p.sku===code),match="barcode";
+  if(!items.length&&model){items=(await find("search",model)).filter(p=>megaPostModelMatch(String(p.name||""),model));match="model";}
+  const photos=items.flatMap(p=>{const page=megaPostStoreURL(p.permalink,"/product/");if(!page||!Array.isArray(p.images))return [];return p.images.flatMap((im:Record<string,unknown>)=>{const original=megaPostStoreURL(im.src,"/wp-content/uploads/"),preview=megaPostStoreURL(im.thumbnail,"/wp-content/uploads/")||original;return original?[{title:String(p.name||"").slice(0,300),barcode:String(p.sku||"").slice(0,80),match,source:page.href,original:original.href,preview:preview?.href||original.href}]:[];});}).slice(0,12);
+  return respond(origin,{ok:true,photos,match});
+ }
+ const u=megaPostStoreURL(body.url,"/wp-content/uploads/");if(!u)return respond(origin,fail("Choose an image from the official catalog."),400);
+ const result=await megaPostFetch(u,5*1024*1024);
+ if(!["image/png","image/jpeg","image/webp"].includes(result.type))return respond(origin,fail("Unsupported image format."),415);
+ let binary="";for(let i=0;i<result.bytes.length;i+=16384)binary+=String.fromCharCode(...result.bytes.subarray(i,i+16384));
+ return respond(origin,{ok:true,mime:result.type,base64:btoa(binary)});
+}
+function megaPostAllowed(session:ActiveSession){return !session.mustChangePassword&&(session.role==="SYSTEM_ADMIN"||session.role==="BRANCH_ADMIN"||(session.role==="BRANCH_USER"&&session.legacyRole.trim().toUpperCase()==="TEAM LEADER"));}
+
 // Private release switches fail closed on configuration or database failure.
 async function registryReleaseEnabled(name:string):Promise<boolean>{
   try{const {data,error}=await admin.rpc("promotion_registry_release_enabled",{p_name:name});return !error&&data===true;}catch{return false;}
@@ -461,6 +495,10 @@ Deno.serve(async request => {
       case "comparable-offers": return await comparableOffers(origin, session, body);
       case "registry-candidates": return await registryCandidates(origin, session, body);
       case "registry-print": return await registryPrintProduct(origin,session,body);
+      case "megapost-official-search":
+      case "megapost-official-image":
+        if(!megaPostAllowed(session)||!(await registryReleaseEnabled("megapost")))return respond(origin,fail("Studio access required."),403);
+        return await megaPostPhoto(origin,body);
       case "megapost-candidates":
         if (!(await registryReleaseEnabled("megapost")))
           return respond(origin,fail("MegaPost Studio is not enabled."),503);
