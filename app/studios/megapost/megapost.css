@@ -114,3 +114,4 @@ body:has(.mp-shell)>.bl-startup-host{display:none}
 .mp-work .mp-custom-size input[type=number]{width:74px}
 .mp-board.mp-alpha{background:repeating-conic-gradient(#dce4ef 0 25%,#fff 0 50%) 0 0/20px 20px}
 .mp-artwork-thumb{display:block;width:100%;height:64px;object-fit:contain;background:#e8eef8;border-radius:3px}
+.mp-brand-art{max-width:100%;width:120px;height:44px;object-fit:contain;object-position:left center}
