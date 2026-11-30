@@ -31,8 +31,9 @@ function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number
 function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number,height:number,size:number,color:string,weight=700,font="Arial",effect="flat",align:"left"|"center"="center"){
  let result:string[]=[];let fs=size;
  for(;fs>=18;fs-=2){
-  ctx.font=weight+" "+fs+"px "+JSON.stringify(font)+", Arial, sans-serif";const words=value.trim().split(/\s+/),lines:string[]=[];let line="";
+  ctx.font=weight+" "+fs+"px "+JSON.stringify(font)+", Arial, sans-serif";const words=value.trim().replace(/\n/g," \u0001 ").split(/\s+/),lines:string[]=[];let line="";
   for(const word of words){
+   if(word==="\u0001"){if(line)lines.push(line);line="";continue;}
    if(ctx.measureText(word).width>width){if(line){lines.push(line);line="";}let piece="";for(const ch of word){if(piece&&ctx.measureText(piece+ch).width>width){lines.push(piece);piece=ch;}else piece+=ch;}line=piece;continue;}
    const candidate=line?line+" "+word:word;
    if(line&&ctx.measureText(candidate).width>width){lines.push(line);line=word;}else line=candidate;
@@ -151,7 +152,7 @@ export default function MegaPostStudio(){
    <label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);setOffers([]);setSelected("");setPhoto("");invalidate();}}/></label>
    <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setOffers([]);setSelected("");setPhoto("");invalidate();}}/></label>
    <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>Find active offers</button>
-   {offers.map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhoto("");resetLibrary();invalidate();}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
+   {offers.map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhoto("");setOriginal("");resetLibrary();invalidate();setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
   </section>
   {offer&&<section id="mp-design" className="panel install-panel"><h2>2. Artwork and caption</h2><p>{eligible?<>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong></>:<>Draft only — an independently approved advertising price is required before export.</>}. Tag This and cash are not used as fallbacks.</p>
    <fieldset disabled={busy}>
