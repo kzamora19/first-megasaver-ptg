@@ -6,12 +6,12 @@ const host="https://kzamora19.github.io", base="/first-megasaver-ptg/";
 const dir=path.resolve("out");
 const browser=await chromium.launch({headless:true});
 try{
- for(const viewport of [{width:390,height:844},{width:844,height:390}]){
+ for(const viewport of [{width:390,height:844},{width:844,height:390},{width:1440,height:920}]){
   const ctx=await browser.newContext({viewport,serviceWorkers:"block"});
   await ctx.route("**/*",async route=>{
    const u=new URL(route.request().url());
    if(u.origin!==host)return route.abort();
-   if(u.pathname===base+"login/"||u.pathname===base+"studios/"||u.pathname===base+"studios/megapost/"||u.pathname==="/branchline/"){
+   if(u.pathname===base+"data-desk/"||u.pathname===base+"login/"||u.pathname===base+"studios/"||u.pathname===base+"studios/megapost/"||u.pathname==="/branchline/"){
     return route.fulfill({contentType:"text/html",body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><input aria-label="Draft"><button class="ptg-menu-toggle">Internal menu</button><header class="mp-header"><a href="/first-megasaver-ptg/studios/megapost/">MegaPost app</a><a href="/first-megasaver-ptg/">PTG app</a></header>'});
    }
    if(!u.pathname.startsWith(base))return route.fulfill({status:404,body:""});
@@ -26,17 +26,22 @@ try{
   await page.goto(host+base+"workspace/mobile/");
   const brand=page.locator(".mobile-workspace-brand");
   await brand.waitFor();
-  assert.ok(await page.locator(".mobile-workspace-home .mobile-workspace-choice").count()===5);
-  // Open PTG; no permanent shortcut grid; only one parent app switcher.
+  assert.ok(await page.locator(".mobile-workspace-home .mobile-workspace-choice").count()===6);
+  await page.locator(".mobile-workspace-header").evaluate(el=>el.setAttribute("data-persistent-probe","original"));
+  const originalHeader=await page.locator(".mobile-workspace-header").boundingBox();
+  // Open PTG; the original shell remains mounted.
   await page.locator(".mobile-workspace-home").getByRole("button",{name:/Price Tag Generator/}).click();
   await page.frameLocator('iframe[title="Price Tag Generator"]').getByRole("textbox",{name:"Draft"}).fill("unsaved");
   assert.equal(await page.locator("header nav").count(),0);
   assert.equal(await page.locator(".mobile-workspace-brand").count(),1);
   assert.equal(await page.frameLocator('iframe[title="Price Tag Generator"]').locator("html.bl-mobile-embedded").count(),1);
-  for(const name of ["Sales Tracker","MegaFrame Studio","MegaFlyer Studio","MegaPost Studio","Price Tag Generator"]){
+  for(const name of ["Sales Tracker","MegaFrame Studio","MegaFlyer Studio","MegaPost Studio","Data Desk","Price Tag Generator"]){
    await brand.click();
    await page.locator("#mobile-app-list").getByRole("button",{name:new RegExp(name)}).click();
    await page.locator('iframe[title="'+name+'"]').waitFor({state:"visible"});
+   assert.equal(await page.locator(".mobile-workspace-header").getAttribute("data-persistent-probe"),"original");
+   assert.equal((await page.locator(".mobile-workspace-header").boundingBox()).height,originalHeader.height);
+   if(name!=="Price Tag Generator")await page.frameLocator('iframe[title="'+name+'"]').getByRole("textbox",{name:"Draft"}).fill(name+" draft");
    assert.equal(await page.locator("#mobile-app-list").count(),0);
    assert.equal(await page.locator("header nav").count(),0);
   }
@@ -53,8 +58,13 @@ try{
   await ptg.getByRole("link",{name:"MegaPost app"}).click();
   assert.equal(await post.getByRole("textbox",{name:"Draft"}).inputValue(),"unfinished MegaPost design");
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  for(const name of ["Sales Tracker","MegaFrame Studio","MegaFlyer Studio","Data Desk"]){
+   if(viewport.width>=1000)await page.getByRole("button",{name:"Switch to "+name,exact:true}).click();
+   else{await brand.click();await page.locator("#mobile-app-list").getByRole("button",{name:new RegExp(name)}).click();}
+   assert.equal(await page.frameLocator('iframe[title="'+name+'"]').getByRole("textbox",{name:"Draft"}).inputValue(),name+" draft");
+  }
   const header=await page.locator(".mobile-workspace-header").boundingBox();
-  assert.ok(header.height<=64,"Compact primary header");
+  assert.ok(header.height<=(viewport.width>=1000?100:64),"Compact primary header");
   assert.equal(await page.locator(".mobile-workspace").evaluate(e=>getComputedStyle(e).position),"fixed");
   assert.equal(await page.locator(".mobile-workspace-header").evaluate(e=>Math.round(e.getBoundingClientRect().top)),0);
   // A previously authenticated session must not expose its cached frames
@@ -64,7 +74,7 @@ try{
   await page.evaluate(()=>localStorage.removeItem("ptg_app_session_id"));
   await page.locator(".mobile-workspace-home").waitFor({state:"visible"});
   assert.equal(await page.locator(".mobile-workspace-content iframe").count(),0);
-  console.log("PASS actual exported mobile workspace",viewport.width,"five app choices, single switcher, no shortcuts, frame draft retained");
+  console.log("PASS actual exported mobile workspace",viewport.width,"six app choices, fixed header, retained drafts");
   await ctx.close();
  }
  // Exercise the actual PTG CSS against the sidebar/header DOM contract. These
