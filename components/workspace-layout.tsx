@@ -49,6 +49,16 @@ function WorkspaceFrame({ session, path, children }: { session: PtgClientSession
     query.addEventListener?.("change", update);
     return () => query.removeEventListener?.("change", update);
   }, []);
+  useEffect(() => {
+    if (!browserShell || !desktopMode) return;
+    const host=document.querySelector<HTMLElement>(".ptg-web-r6");
+    const rail=host?.querySelector<HTMLElement>(".ptg-universal-app-rail");
+    if(!host||!rail)return;
+    const measure=()=>{const h=Math.ceil(rail.getBoundingClientRect().height);if(h>0)host.style.setProperty("--ptg-web-header",h+"px");};
+    measure();const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(measure):null;
+    observer?.observe(rail);
+    return ()=>{observer?.disconnect();host.style.removeProperty("--ptg-web-header");};
+  },[browserShell,desktopMode]);
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{if(event.key!=="Escape")return;if(appMenuOpen){event.preventDefault();setAppMenuOpen(false);}else if(openOnPath===path){event.preventDefault();setOpenOnPath(null);}};
     document.addEventListener("keydown",key);

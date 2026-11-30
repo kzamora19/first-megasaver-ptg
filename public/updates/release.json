@@ -2,6 +2,6 @@
   "schema": 1,
   "channel": "production",
   "app": "ptg",
-  "sequence": 2026113005,
-  "label": "Web release 2026.11.30.5"
+  "sequence": 2026113006,
+  "label": "Web release 2026.11.30.6"
 }
