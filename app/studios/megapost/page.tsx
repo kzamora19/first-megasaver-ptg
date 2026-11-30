@@ -173,12 +173,12 @@ async function render(d:Draft,draftOnly=false,scale=1){
    const srpWidth=showSrp?ww*.34:0;
    const fmt=(n:number)=>new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP",minimumFractionDigits:Number.isInteger(n)?0:2}).format(n);
    const p=priceStyleOf(g),radius=Math.min(ww/2,hh/2*p.radius/100);
-   function fillPart(px:number,pw:number,mode:string,start:string,end:string){
+   const fillPart=(px:number,pw:number,mode:string,start:string,end:string)=>{
     if(mode==="transparent")return;
     if(mode==="gradient"){const gradient=ctx.createLinearGradient(0,y,0,y+hh);gradient.addColorStop(0,start);gradient.addColorStop(1,end);ctx.fillStyle=gradient;}
     else ctx.fillStyle=start;
     ctx.fillRect(px,y,pw,hh);
-   }
+   };
    function contrast(mode:string,start:string,end:string,manual:string){
     if(!p.autoContrast)return manual;
     const colors=mode==="transparent"?[g.background]:mode==="gradient"?[start,end]:[start];
