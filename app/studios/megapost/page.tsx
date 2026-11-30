@@ -147,7 +147,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
    if(showSrp){ctx.fillStyle="#fff";ctx.fillRect(x,y,srpWidth,hh);}
    ctx.fillStyle=g.accent;ctx.fillRect(x+srpWidth,y,ww-srpWidth,hh);ctx.restore();
    if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.17,srpWidth-18,hh*.78,Math.min(w*.037,hh*.34),"#111111",900,g.font);
-   const price=d.offer.advertised_price?"NOW: "+fmt(d.offer.advertised_price):d.offer.valid_from?"PRICE AWAITING APPROVAL":"NO PROMOTION PRICE";
+   const price=validApproval(d.offer,philippineToday())?"NOW: "+fmt(d.offer.advertised_price!):draftOnly&&typeof d.offer.tag_price==="number"&&d.offer.tag_price>0?"PTG TAG: "+fmt(d.offer.tag_price)+"\nFOR REVIEW ONLY":d.offer.valid_from?"PRICE AWAITING APPROVAL":"NO PROMOTION PRICE";
    text(ctx,price,x+srpWidth+10,y+hh*.12,ww-srpWidth-20,hh*.83,Math.min(w*.065,hh*.63),"#ffffff",900,g.font);
   },
   footer:()=>{
@@ -299,6 +299,7 @@ export default function MegaPostStudio(){
    const data=await invokePtgData("ptg-products",{action:"megapost-candidates",barcode:candidate,branchCode},AbortSignal.timeout(20000));
    if(!Array.isArray(data.offers)||data.preview!==true||data.branchCode!==branchCode)throw Error("Registry branch or approval could not be verified.");
    for(const row of data.offers as ArtworkOffer[])results.set(row.offer_id,row);
+   if(results.size)break;
   }
   return [...results.values()];
  }
@@ -352,7 +353,7 @@ export default function MegaPostStudio(){
    const rows=await candidates(code,branch.trim());
    setOffers(rows);
    if(historical&&rows.some(row=>row.offer_id===historical.offer_id))setHistorical(undefined);
-   if(rows.length){setMessage("Choose an active source with current advertising authorization.");return;}
+   if(rows.length){setMessage("Choose a PTG promotion. Conflicting or unapproved prices are for review only and cannot be exported.");return;}
    const catalog=await invokePtgData("ptg-products",{action:"master-search",q:code,field:"barcode",exact:true},AbortSignal.timeout(20000));
    const product=Array.isArray(catalog.products)?(catalog.products as CatalogProduct[]).find(item=>item.barcode===code):undefined;
    if(!product){setMessage("No catalog record or active promotion matches this barcode.");return;}
@@ -513,14 +514,14 @@ export default function MegaPostStudio(){
     {catalogProducts.map(product=><button type="button" disabled={busy||!branch.trim()} key={product.barcode} onClick={()=>void lookup(product.barcode)}>{[product.brand,product.description,product.barcode].filter(Boolean).join(" · ")}</button>)}
    </>}
    {lookupMode==="advanced"&&offers.length>1&&<label>Filter matching memos <input value={memoFilter} onChange={e=>setMemoFilter(e.target.value)}/></label>}
-   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();if(historical){setHistorical(undefined);return;}setPhoto("");setOriginal("");setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
+   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();if(historical){setHistorical(undefined);return;}setPhoto("");setOriginal("");setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{validApproval(o,philippineToday())?"Approved "+money.format(o.advertised_price!):o.price_conflict?"Price conflict — review required":"Advertising authorization required"}</small></label>)}
    {offer&&<div className="mp-product-record">
     {brandLogo&&<img className="mp-brand-art" src={brandLogo} alt={(offer.brand||logoKey)+" PTG brand logo"}/>}
     <strong>{offer.brand||offer.description}</strong>
     <p>{offer.product_description||offer.description}</p>
     <p>{historical?.offer_id==="catalog-only"?"Catalog draft":historical?"Historical draft":offer.price_conflict?"Price conflict":eligible?"Active promotion":"Requires verification"}</p>
-    <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
-    <p>{eligible?<>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong></>:historical?.offer_id==="catalog-only"?"No active promotion price for this branch.": "Draft only. Advertising authorization is required."}</p>
+    <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{typeof offer.tag_price==="number"&&offer.tag_price>0&&<><dt>PTG tagged price (reference)</dt><dd>{money.format(offer.tag_price)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
+    <p>{eligible?<>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong></>:historical?.offer_id==="catalog-only"?"No active promotion price for this branch.": offer.price_conflict?"Draft only. Resolve conflicting source prices before advertising approval.":"Draft only. Advertising authorization is required."}</p>
     {account.role==="SYSTEM_ADMIN"&&!eligible&&!historical&&!offer.price_conflict&&<details key={offer.offer_id}>
      <summary>Approve advertising price</summary>
      <form className="mp-controls" onSubmit={event=>{event.preventDefault();void authorizeAdvertising(new FormData(event.currentTarget));}}>
