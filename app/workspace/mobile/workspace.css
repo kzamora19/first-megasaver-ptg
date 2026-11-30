@@ -55,3 +55,14 @@ html:has(.mobile-workspace),body:has(.mobile-workspace){margin:0;overflow:hidden
 
 /* The mobile workspace supplies its own application menu and header. */
 body:has(.mobile-workspace) .bl-startup-host { display: none !important; }
+
+/* One fixed shell across desktop and mobile; child documents never remount on switch. */
+.workspace-desktop-apps{display:none}
+@media(min-width:1000px){
+ .mobile-workspace-header{gap:12px;min-height:76px}
+ .mobile-workspace-brand{flex:0 0 auto}
+ .workspace-desktop-apps{display:flex;flex:1;min-width:0;align-items:center;justify-content:center;gap:6px}
+ .workspace-desktop-apps button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:66px;max-width:130px;border:1px solid transparent;border-radius:8px;background:transparent;padding:4px 8px;font-size:11px;line-height:1.1}
+ .workspace-desktop-apps button[aria-current="page"]{border-color:#09cceb}
+ .workspace-desktop-apps button .ptg-official-app-icon{width:34px;height:34px}
+}
