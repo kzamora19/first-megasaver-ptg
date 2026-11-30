@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
-import {layerKeys,removeEdgeWhite} from "@/lib/ptg/megapost-editor.mjs";
+import {layerKeys,removeEdgeWhite,removeConnectedGap} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
@@ -73,6 +73,13 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
  result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
 }
 async function cleanPhoto(src:string,tolerance:number){const img=await image(src),c=document.createElement("canvas");const factor=Math.min(1,2200/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*factor));c.height=Math.max(1,Math.round(img.naturalHeight*factor));const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(removeEdgeWhite(px.data,c.width,c.height,tolerance));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
+async function cleanGap(src:string,x:number,y:number,tolerance:number){
+ const img=await image(src),c=document.createElement("canvas");const factor=Math.min(1,2200/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*factor));c.height=Math.max(1,Math.round(img.naturalHeight*factor));
+ const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");
+ ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);
+ px.data.set(removeConnectedGap(px.data,c.width,c.height,Math.min(c.width-1,Math.max(0,Math.floor(x*c.width))),Math.min(c.height-1,Math.max(0,Math.floor(y*c.height))),tolerance));
+ ctx.putImageData(px,0,0);return c.toDataURL("image/png");
+}
 function visiblePhotoBounds(photo:HTMLImageElement){
  const w=photo.naturalWidth,h=photo.naturalHeight,full={x:0,y:0,w,h};
  // Sample at bounded resolution to keep repeated preview generation responsive.
@@ -257,6 +264,7 @@ export default function MegaPostStudio(){
  useEffect(()=>{if(window.matchMedia("(max-width: 850px)").matches)setContextOpen(false);},[]);
  const openPanel=(name:StudioMenu)=>{setPanel(name);setContextOpen(true);setFocus(false);};
  const lock=useRef(false),session=useRef("");
+ const [gapMode,setGapMode]=useState(false),[gapUndo,setGapUndo]=useState<string[]>([]);
  const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(8),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
  const [library,setLibrary]=useState<SharedPhotoResult>(),[librarySelection,setLibrarySelection]=useState("");
  const [libraryConfirmed,setLibraryConfirmed]=useState(false);
@@ -275,6 +283,7 @@ export default function MegaPostStudio(){
  const [brandLogos,setBrandLogos]=useState<Record<string,{url:string}>>({});
  const [templatePreviews,setTemplatePreviews]=useState<Partial<Record<Template,string>>>({});
  const [historical,setHistorical]=useState<ArtworkOffer>();
+ useEffect(()=>{setGapUndo([]);setGapMode(false);},[original]);
  const offer=offers.find(o=>o.offer_id===selected)??historical;
  const normalizedBrand=offer?.brand?.toUpperCase().replace(/[^A-Z0-9]/g,"")||offer?.description?.toUpperCase().match(/^[A-Z0-9]+/)?.[0]||"";
  const logoKey=["TMAMA","TOUGHMAM"].includes(normalizedBrand)?"TOUGHMAMA":normalizedBrand;
@@ -591,8 +600,12 @@ export default function MegaPostStudio(){
     <label>Official image URL <input type="url" value={photoURL} onChange={e=>setPhotoURL(e.target.value)} placeholder="https://www.1stmegasaver.com.ph/..."/></label><button type="button" disabled={!photoURL.trim()} onClick={()=>void importURL()}>Import official image URL</button><small>If the official catalog or image service is unavailable, upload the exact product photo manually.</small>
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Remove white background on import (optional)</label>
     <small>Safe cutout is enabled by default; the original is always retained. Compare the result or restore the original if any product detail is affected.</small>
-    <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance));invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);invalidate();}}>Restore original</button></div>
-    {photo&&<img className="mp-photo" src={photo} alt="Selected product photo"/>}
+    <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
+    {photo&&<>
+     <div className="mp-row"><button type="button" aria-pressed={gapMode} disabled={busy} onClick={()=>setGapMode(v=>!v)}>{gapMode?"Finish gap cleanup":"Remove enclosed background"}</button><button type="button" disabled={busy||!gapUndo.length} onClick={()=>{setPhoto(gapUndo[gapUndo.length-1]);setGapUndo(v=>v.slice(0,-1));invalidate();}}>Undo gap cleanup</button></div>
+     {gapMode&&<small>Click the unwanted light area inside the handle or other gap. Start with low sensitivity. The connected matching region becomes transparent; undo if product details are affected.</small>}
+     <img className="mp-photo" src={photo} alt="Selected product photo" style={gapMode?{cursor:"crosshair",width:"100%",maxWidth:600}:undefined} onClick={e=>{if(!gapMode||busy)return;const rect=e.currentTarget.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height;void task(async()=>{const next=await cleanGap(photo,x,y,tolerance);setGapUndo(v=>[...v.slice(-4),photo]);setPhoto(next);invalidate();setMessage("Selected background gap removed. Inspect the cutout or undo if necessary.");});}}/>
+    </>}
     {original&&photo!==original&&<details><summary>Compare with original photo</summary><img className="mp-photo" src={original} alt="Original product photo"/></details>}
     <div className="mp-photo-drop" tabIndex={0} aria-label="Drop or paste a product photo"
      onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault();}}
