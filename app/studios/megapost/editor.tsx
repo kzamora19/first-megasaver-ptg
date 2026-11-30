@@ -4,13 +4,24 @@ import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from "re
 import {clampLayer,resizeLayer,layerKeys,layerDefaults,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
 type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number;aspectLocked?:boolean;imageFit?:"fit"|"fill"};
 export type BackgroundMode="gradient"|"solid"|"transparent";
-export type Design={backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+export type Design={groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export const fonts=["Arial Black","Arial","Impact","Georgia","Trebuchet MS","Verdana","Tahoma","Times New Roman","Courier New","Segoe UI","sans-serif","serif","cursive"];
 export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGER & BRIGHTER HOLIDAYS","CHRISTMAS SPECIALS","NEW ARRIVAL","PRICE DROP","GRAB IT NOW","LAST DAY SALE"];
 const names:Record<LayerKey,string>={logo:"Logo",headline:"Campaign title",subtitle:"Subtitle",period:"Promo period",photo:"Product photo",details:"Product details",price:"Price box",footer:"Footer / terms"};
 export function validDesign(d:unknown):d is Design{
  const v=d as Design;
+ if(v?.groups!==undefined){
+  if(!Array.isArray(v.groups)||v.groups.length>layerKeys.length/2)return false;
+  const members=new Set<LayerKey>();
+  for(const group of v.groups){
+   if(!Array.isArray(group)||group.length<2||group.length>layerKeys.length)return false;
+   for(const layer of group){
+    if(!layerKeys.includes(layer)||members.has(layer))return false;
+    members.add(layer);
+   }
+  }
+ }
  if(v?.backgroundMode!==undefined&&!['gradient','solid','transparent'].includes(v.backgroundMode))return false;
  if(v?.order!==undefined&&(!Array.isArray(v.order)||v.order.length!==layerKeys.length||!layerKeys.every(key=>v.order?.includes(key))))return false;
  if(v?.layerOptions!==undefined){
@@ -37,10 +48,23 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
   if(window.matchMedia("(max-width: 850px)").matches)setInspector(false);
  },[]);
  const [key,setKey]=useState<LayerKey>("photo"),[undo,setUndo]=useState<Design[]>([]),[redo,setRedo]=useState<Design[]>([]);
- const board=useRef<HTMLDivElement>(null),drag=useRef<{key:LayerKey;x:number;y:number;rect:LayerRect;before:Design;resize:boolean}|null>(null);
+ const [multiSelect,setMultiSelect]=useState(false),[selection,setSelection]=useState<LayerKey[]>([]);
+ const board=useRef<HTMLDivElement>(null),drag=useRef<{key:LayerKey;x:number;y:number;rect:LayerRect;before:Design;resize:boolean;members:LayerKey[]}|null>(null);
  const update=(next:Design)=>{setUndo(h=>[...h.slice(-29),structuredClone(design)]);setRedo([]);change(next);};
  const patch=(p:Partial<Design>)=>update({...design,...p});
  const order=design.order??layerKeys;
+ const groups=design.groups??[];
+ const membersOf=(layer:LayerKey)=>groups.find(group=>group.includes(layer))??[layer];
+ const selectedMembers=multiSelect?selection:membersOf(key);
+ const translate=(layers:Design["layers"],members:LayerKey[],dx:number,dy:number)=>{
+  const bounds=members.map(layer=>layers[layer]);
+  const x=Math.max(-Math.min(...bounds.map(r=>r.x)),Math.min(1-Math.max(...bounds.map(r=>r.x+r.w)),dx));
+  const y=Math.max(-Math.min(...bounds.map(r=>r.y)),Math.min(1-Math.max(...bounds.map(r=>r.y+r.h)),dy));
+  if(!x&&!y)return layers;
+  const next={...layers};
+  for(const layer of members){const rect=layers[layer];next[layer]={...rect,x:rect.x+x,y:rect.y+y};}
+  return next;
+ };
  const option=(layer:LayerKey)=>design.layerOptions?.[layer]??{};
  const editOption=(layer:LayerKey,values:LayerOptions)=>patch({layerOptions:{...design.layerOptions,[layer]:{...option(layer),...values}}});
  const arrange=(layer:LayerKey,to:number)=>{
@@ -54,17 +78,19 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  const move=(e:PointerEvent<HTMLButtonElement>,k:LayerKey,resize=false)=>{
   e.preventDefault();
   setKey(k);
-  if(option(k).locked)return;
+  const members=resize?[k]:membersOf(k);
+  if(members.some(layer=>option(layer).locked))return;
   e.currentTarget.setPointerCapture(e.pointerId);
-  drag.current={key:k,x:e.clientX,y:e.clientY,rect:{...design.layers[k]},before:structuredClone(design),resize};
+  drag.current={key:k,x:e.clientX,y:e.clientY,rect:{...design.layers[k]},before:structuredClone(design),resize,members};
  };
  const onMove=(e:PointerEvent<HTMLButtonElement>)=>{
   const d=drag.current,b=board.current?.getBoundingClientRect();
   if(!d||!b)return;
   const dx=(e.clientX-d.x)/b.width,dy=(e.clientY-d.y)/b.height;
+  if(!d.resize){change({...design,layers:translate(d.before.layers,d.members,dx,dy)});return;}
   const axis=Math.abs(dx/d.rect.w)>=Math.abs(dy/d.rect.h)?"width":"height";
-  const next=d.resize?resizeLayer(d.rect,d.rect.w+dx,d.rect.h+dy,option(d.key).aspectLocked,axis):{...d.rect,x:d.rect.x+dx,y:d.rect.y+dy};
-  change({...design,layers:{...design.layers,[d.key]:d.resize?next:clampLayer(next)}});
+  const next=resizeLayer(d.rect,d.rect.w+dx,d.rect.h+dy,option(d.key).aspectLocked,axis);
+  change({...design,layers:{...design.layers,[d.key]:next}});
  };
  const changeGeometry=(axis:keyof LayerRect,value:number)=>{
   const rect=design.layers[key];
@@ -74,7 +100,16 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  const end=()=>{if(drag.current){const b=drag.current.before;setUndo(h=>[...h.slice(-29),b]);setRedo([]);drag.current=null;}};
  const undoEdit=()=>{setRedo(h=>[...h,structuredClone(design)]);change(undo[undo.length-1]);setUndo(h=>h.slice(0,-1));};
  const redoEdit=()=>{setUndo(h=>[...h,structuredClone(design)]);change(redo[redo.length-1]);setRedo(h=>h.slice(0,-1));};
- const select=(layer:LayerKey)=>setKey(layer);
+ const select=(layer:LayerKey)=>{
+  setKey(layer);
+  if(multiSelect)setSelection(current=>current.includes(layer)?current.filter(item=>item!==layer):[...current,layer]);
+ };
+ const groupSelection=()=>{
+  const merged=[...new Set(selection.flatMap(membersOf))];
+  if(merged.length<2)return;
+  patch({groups:[...groups.filter(group=>!group.some(layer=>merged.includes(layer))),merged]});
+  setKey(merged[0]);setMultiSelect(false);setSelection([]);
+ };
  const selectedIndex=order.indexOf(key);
  const align=(alignment:string)=>{
   const rect=design.layers[key];
@@ -99,13 +134,14 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
   }
   const directions={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]} as const;
   const direction=directions[event.key as keyof typeof directions];
-  if(!direction||option(layer).locked||option(layer).hidden||event.altKey)return;
+  const members=membersOf(layer);
+  if(!direction||members.some(member=>option(member).locked)||option(layer).hidden||event.altKey)return;
   event.preventDefault();
-  const rect=design.layers[layer],step=event.shiftKey?.05:.01;
-  const next=clampLayer({...rect,x:rect.x+direction[0]*step,y:rect.y+direction[1]*step});
-  if(next.x===rect.x&&next.y===rect.y)return;
+  const step=event.shiftKey?.05:.01;
+  const next=translate(design.layers,members,direction[0]*step,direction[1]*step);
+  if(next===design.layers)return;
   setKey(layer);
-  update({...design,layers:{...design.layers,[layer]:next}});
+  update({...design,layers:next});
  };
  return <section className={"mp-editor"+(inspector&&!focus?"":" mp-inspector-closed")} aria-label="Canvas editor">
  <div className="mp-canvas-toolbar" role="toolbar" aria-label="Canvas tools">
@@ -124,17 +160,22 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  <div className="mp-stage" ref={stage}><div className="mp-board-slot">
  <div ref={board} className={"mp-board"+(design.backgroundMode==="transparent"?" mp-alpha":"")} style={{aspectRatio:ratio,backgroundColor:design.backgroundMode==="transparent"?undefined:design.background,width:"min("+zoom+"%, "+(zoom*7.2)+"px, max(220px, calc((100dvh - 255px) * "+(ratio*zoom/100)+")))"}}>
  {preview&&<img src={preview} alt="Last generated artwork" draggable={false}/>}
- {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(key===k?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>setKey(k)} onKeyDown={e=>editWithKeyboard(e,k)} title={names[k]+": arrow keys move, Shift moves farther"}>{names[k]}</button>;})}
+ {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(selectedMembers.includes(k)?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>setKey(k)} onKeyDown={e=>editWithKeyboard(e,k)} title={names[k]+": arrow keys move, Shift moves farther"}>{names[k]}</button>;})}
  {!option(key).locked&&!option(key).hidden&&<button type="button" className="mp-resize" aria-label="Resize selected layer" style={{left:(design.layers[key].x+design.layers[key].w)*100+"%",top:(design.layers[key].y+design.layers[key].h)*100+"%"}} onPointerDown={e=>move(e,key,true)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}/>}
  </div></div></div>
  {inspector&&!focus&&<aside className="mp-inspector" aria-label="Layer inspector">
   <div className="mp-inspector-tabs"><button type="button" aria-pressed={tab==="layers"} onClick={()=>setTab("layers")}>Layers</button><button type="button" aria-pressed={tab==="properties"} onClick={()=>setTab("properties")}>Properties</button></div>
   {tab==="layers"?<div className="mp-layer-list">{[...order].reverse().map(k=><div className="mp-layer-row" key={k} onDragOver={e=>{if(draggedLayer.current)e.preventDefault();}} onDrop={e=>{e.preventDefault();const source=draggedLayer.current;draggedLayer.current=null;if(source)arrange(source,order.indexOf(k));}}>
-   <button type="button" aria-pressed={key===k} onClick={()=>select(k)} onKeyDown={e=>editWithKeyboard(e,k)}><span aria-hidden="true">{k==="photo"||k==="logo"?"▣":"T"}</span>{names[k]}</button>
+   <button type="button" aria-pressed={selectedMembers.includes(k)} onClick={()=>select(k)} onKeyDown={e=>editWithKeyboard(e,k)}><span aria-hidden="true">{k==="photo"||k==="logo"?"▣":"T"}</span>{names[k]}</button>
    <button type="button" aria-label={(option(k).hidden?"Show ":"Hide ")+names[k]} onClick={()=>editOption(k,{hidden:!option(k).hidden})}>{option(k).hidden?"○":"◉"}</button>
    <button type="button" aria-label={(option(k).locked?"Unlock ":"Lock ")+names[k]} onClick={()=>editOption(k,{locked:!option(k).locked})}>{option(k).locked?"▣":"□"}</button>
    <button type="button" draggable aria-label={"Drag "+names[k]+" to reorder"} onDragStart={e=>{draggedLayer.current=k;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",k);}} onDragEnd={()=>{draggedLayer.current=null;}}>⋮</button>
   </div>)}
+  <div className="mp-row">
+   <button type="button" aria-pressed={multiSelect} onClick={()=>{setMultiSelect(!multiSelect);setSelection(multiSelect?[]:[key]);}}>Multi-select</button>
+   {multiSelect&&<button type="button" disabled={selection.length<2} onClick={groupSelection}>Group selected</button>}
+   {!multiSelect&&membersOf(key).length>1&&<button type="button" onClick={()=>patch({groups:groups.filter(group=>!group.includes(key))})}>Ungroup</button>}
+  </div>
   <div className="mp-row">
    <button type="button" disabled={selectedIndex===order.length-1} onClick={()=>arrange(key,selectedIndex+1)}>Forward</button>
    <button type="button" disabled={selectedIndex===0} onClick={()=>arrange(key,selectedIndex-1)}>Backward</button>

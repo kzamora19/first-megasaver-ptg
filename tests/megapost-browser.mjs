@@ -18,7 +18,7 @@ try{
    const body=route.request().postDataJSON()||{};let payload={ok:true};
    if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:"BRANCH_ADMIN",legacyRole:"BRANCH MANAGER",branchCode:"STG",branchName:"TEST BRANCH",mustChangePassword:false};
    else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;payload.offers=historical?[]:[{...offer,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
-   else if(body.action==="master-search"){assert.equal(body.q,"DEMO-55");payload.products=[{barcode:offer.barcode,description:"DEMO-55",brand:"DEMO",category:"TV",sub_category:"Smart TV"}];}
+   else if(body.action==="master-search"){if(body.field){assert.equal(body.field,"category");assert.equal(body.q,"TV");}else assert.equal(body.q,"DEMO-55");payload.products=[{barcode:offer.barcode,description:"DEMO-55",brand:"DEMO",category:"TV",sub_category:"Smart TV"}];}
    else if(body.action==="megapost-project"){
     if(body.operation==="save"){saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
     else if(body.operation==="list")payload.result=saved?[saved]:[];
@@ -198,6 +198,18 @@ try{
  await page.getByLabel("Align to canvas").selectOption("center");
  assert.equal(await page.getByLabel("Left (%)",{exact:true}).inputValue(),"15");
  await inspector.getByRole("button",{name:"Layers",exact:true}).click();
+ await inspector.getByRole("button",{name:"Multi-select",exact:true}).click();
+ await inspector.getByRole("button",{name:"Subtitle",exact:true}).click();
+ await inspector.getByRole("button",{name:"Group selected",exact:true}).click();
+ const subtitleLayer=page.locator(".mp-layer").filter({hasText:"Subtitle"});
+ assert.equal(await page.locator(".mp-layer.selected").count(),2);
+ await headlineLayer.press("ArrowRight");
+ assert.equal(await headlineLayer.evaluate(node=>Math.round(parseFloat(node.style.left))),16);
+ assert.equal(await subtitleLayer.evaluate(node=>Math.round(parseFloat(node.style.left))),19);
+ await headlineLayer.press("Control+z");
+ assert.equal(await subtitleLayer.evaluate(node=>Math.round(parseFloat(node.style.left))),18);
+ await inspector.getByRole("button",{name:"Ungroup",exact:true}).click();
+ assert.equal(await page.locator(".mp-layer.selected").count(),1);
  await inspector.getByRole("button",{name:"Lock Campaign title"}).click();
  await inspector.getByRole("button",{name:"Properties",exact:true}).click();
  assert.equal(await page.getByLabel("Rotation (°)").isEnabled(),false);
@@ -256,6 +268,12 @@ try{
  assert.equal(await page.getByLabel("Canvas size").inputValue(),"instagramStory");
  await page.getByRole("button",{name:"Weekend Sale",exact:true}).click();
  assert.equal(await page.getByRole("button",{name:"Weekend Sale",exact:true}).getAttribute("aria-pressed"),"true");
+ await tool("Product Lookup");
+ await page.getByRole("button",{name:"Advanced",exact:true}).click();
+ await page.getByLabel("Catalog field").selectOption("category");
+ await page.getByLabel("Search term").fill("TV");
+ await page.getByRole("button",{name:"Search product catalog"}).click();
+ await page.getByRole("button",{name:"DEMO · DEMO-55 · 00000528"}).waitFor();
  assert.deepEqual(errors,[]);
  console.log("PASS actual MegaPost browser editor: source lookup, approval blocking, transparent cutout, WordArt, layer edits, verified PNG/JPEG/PDF export, cloud project UI and four viewport layouts");
  await ctx.close();

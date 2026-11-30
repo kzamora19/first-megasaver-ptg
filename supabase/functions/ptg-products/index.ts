@@ -369,7 +369,10 @@ async function searchProductMaster(origin: string, session: ActiveSession, body:
   const q = clean(body.q, 200);
   if (q.length < 2) return respond(origin, { ok: true, products: [] });
   const pattern = "%" + q.replace(/[\\%_]/g, "\\$&") + "%";
-  const fields = ["barcode", "description", "brand"] as const;
+  const searchable = ["barcode", "description", "brand", "category", "sub_category"] as const;
+  const field = searchable.find(value => value === body.field);
+  if (body.field !== undefined && !field) return respond(origin, fail("Unsupported product search field."), 400);
+  const fields = field ? [field] : searchable.slice(0, 3);
   const results = await Promise.all(fields.map(field => admin.from("product_master")
     .select("barcode,description,brand,category,sub_category").ilike(field, pattern).limit(50)));
   if (results.some(result => result.error)) return respond(origin, fail("Product search failed."), 500);

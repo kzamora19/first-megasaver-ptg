@@ -175,7 +175,9 @@ export default function MegaPostStudio(){
   void invokePtgAuth("session").then(r=>{if(active&&allowed(r.account)){setAccount(r.account);setBranch(r.account?.branchCode??"");setBranchName(r.account?.branchName??"");}else if(active)setMessage("Studio access requires an active Team Leader or higher account.");}).catch(()=>{if(active)setMessage("Sign in to PTG to open MegaPost.");}).finally(()=>{if(active)setChecking(false);});
   return()=>{active=false;};
  },[]);
- const [lookupMode,setLookupMode]=useState<"barcode"|"catalog">("barcode");
+ const [lookupMode,setLookupMode]=useState<"barcode"|"catalog"|"advanced">("barcode");
+ const [catalogField,setCatalogField]=useState<"brand"|"description"|"category"|"sub_category">("category");
+ const [memoFilter,setMemoFilter]=useState("");
  const [catalogQuery,setCatalogQuery]=useState(""),[catalogProducts,setCatalogProducts]=useState<CatalogProduct[]>([]);
  const [historical,setHistorical]=useState<ArtworkOffer>();
  const offer=offers.find(o=>o.offer_id===selected)??historical;
@@ -248,7 +250,7 @@ export default function MegaPostStudio(){
     setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");
     setCloudCurrent(undefined);setCloudSelection("");resetLibrary();
    }
-   setBarcode(code);invalidate();
+   setBarcode(code);setMemoFilter("");invalidate();
    const rows=await candidates(code,branch.trim());
    setOffers(rows);
    if(historical&&rows.some(row=>row.offer_id===historical.offer_id))setHistorical(undefined);
@@ -260,7 +262,7 @@ export default function MegaPostStudio(){
   if(q.length<2)return;
   await task(async()=>{
    setCatalogProducts([]);
-   const result=await invokePtgData("ptg-products",{action:"master-search",q},AbortSignal.timeout(20000));
+   const result=await invokePtgData("ptg-products",{action:"master-search",q,...(lookupMode==="advanced"?{field:catalogField}:{})},AbortSignal.timeout(20000));
    if(!Array.isArray(result.products))throw Error("The product catalog returned an invalid response.");
    setCatalogProducts(result.products as CatalogProduct[]);
    if(!result.products.length)setMessage("No catalog products match this search.");
@@ -352,15 +354,17 @@ export default function MegaPostStudio(){
      <div className="mp-context-heading"><h2>{panel}</h2><button type="button" aria-label="Collapse editing panel" onClick={()=>setContextOpen(false)}>‹</button></div>
   <section className="mp-controls" id="mp-product" hidden={panel!=="Product Lookup"}>
    <label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
-   <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button></div>
+   <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button><button type="button" aria-pressed={lookupMode==="advanced"} onClick={()=>{setLookupMode("advanced");setCatalogProducts([]);}}>Advanced</button></div>
    {lookupMode==="barcode"?<>
    <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
    <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>Find active offers</button></>:<>
-    <label>Brand, model or description <input value={catalogQuery} maxLength={200} disabled={busy} onChange={e=>{setCatalogQuery(e.target.value);setCatalogProducts([]);}}/></label>
+    {lookupMode==="advanced"&&<label>Catalog field <select value={catalogField} disabled={busy} onChange={e=>{setCatalogField(e.target.value as typeof catalogField);setCatalogProducts([]);}}><option value="category">Category</option><option value="sub_category">Subcategory</option><option value="brand">Brand</option><option value="description">Model or description</option></select></label>}
+    <label>{lookupMode==="advanced"?"Search term":"Brand, model or description"} <input value={catalogQuery} maxLength={200} disabled={busy} onChange={e=>{setCatalogQuery(e.target.value);setCatalogProducts([]);}}/></label>
     <button type="button" disabled={busy||catalogQuery.trim().length<2} onClick={()=>void searchCatalog()}>Search product catalog</button>
     {catalogProducts.map(product=><button type="button" disabled={busy||!branch.trim()} key={product.barcode} onClick={()=>void lookup(product.barcode)}>{[product.brand,product.description,product.barcode].filter(Boolean).join(" · ")}</button>)}
    </>}
-   {offers.map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();if(historical){setHistorical(undefined);return;}setPhoto("");setOriginal("");setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
+   {lookupMode==="advanced"&&offers.length>1&&<label>Filter matching memos <input value={memoFilter} onChange={e=>setMemoFilter(e.target.value)}/></label>}
+   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();if(historical){setHistorical(undefined);return;}setPhoto("");setOriginal("");setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
    {offer&&<div className="mp-product-record">
     <strong>{offer.brand||offer.description}</strong>
     <p>{offer.product_description||offer.description}</p>
