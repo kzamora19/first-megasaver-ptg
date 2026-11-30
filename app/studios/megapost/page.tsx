@@ -20,6 +20,7 @@ type SavedProject={version:1;branch:string;barcode:string;offerId:string;branchN
 function projectDb(){return new Promise<IDBDatabase>((resolve,reject)=>{const req=indexedDB.open("megapost-projects-v1",1);req.onupgradeneeded=()=>{req.result.createObjectStore("drafts");};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(Error("Local project storage unavailable."));});}
 async function projectAccess(key:string,value?:SavedProject){const db=await projectDb();try{return await new Promise<SavedProject|undefined>((resolve,reject)=>{const tx=db.transaction("drafts",value?"readwrite":"readonly"),store=tx.objectStore("drafts"),req=value?store.put(value,key):store.get(key);let result:SavedProject|undefined;req.onsuccess=()=>{if(!value)result=req.result;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(Error("Project storage failed."));tx.onabort=()=>reject(Error("Project storage aborted."));});}finally{db.close();}}
 type CloudProject={id:string;title:string;revision:number;updated_at:string;can_edit:boolean};
+type CatalogProduct={barcode:string;description:string;brand:string|null;category:string|null;sub_category:string|null};
 type CloudPhoto={id:string;barcode:string;description:string;source:string;created_at:string};
 type OfficialPhoto={title:string;barcode:string;match:string;source:string;original:string;preview:string};
 type Draft={id:string;offer:ArtworkOffer;branch:string;branchName:string;contact:string;photo:string;template:Template;layout:Layout;caption:string;terms:string;freebie:string;design:Design};
@@ -80,7 +81,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
    if(g.subtitle)label("subtitle",g.subtitle,Math.min(w*.033,h*.039),g.ink,800);
   },
   period:()=>{
-   const [px,py,pw,ph]=rect("period");ctx.fillStyle="#fff";ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph/2);ctx.fill();label("period",period(d.offer).toUpperCase(),Math.min(w*.029,h*.032),"#06378e",900);
+   const [px,py,pw,ph]=rect("period");ctx.fillStyle="#fff";ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph/2);ctx.fill();label("period",(d.offer.valid_from?period(d.offer).toUpperCase():"VERIFY PROMOTION PERIOD"),Math.min(w*.029,h*.032),"#06378e",900);
   },
   photo:()=>{
    if(photo){const [x,y,ww,hh]=rect("photo");fit(ctx,photo,x,y,ww,hh);}
@@ -159,7 +160,10 @@ export default function MegaPostStudio(){
   void invokePtgAuth("session").then(r=>{if(active&&allowed(r.account)){setAccount(r.account);setBranch(r.account?.branchCode??"");setBranchName(r.account?.branchName??"");}else if(active)setMessage("Studio access requires an active Team Leader or higher account.");}).catch(()=>{if(active)setMessage("Sign in to PTG to open MegaPost.");}).finally(()=>{if(active)setChecking(false);});
   return()=>{active=false;};
  },[]);
- const offer=offers.find(o=>o.offer_id===selected);
+ const [lookupMode,setLookupMode]=useState<"barcode"|"catalog">("barcode");
+ const [catalogQuery,setCatalogQuery]=useState(""),[catalogProducts,setCatalogProducts]=useState<CatalogProduct[]>([]);
+ const [historical,setHistorical]=useState<ArtworkOffer>();
+ const offer=offers.find(o=>o.offer_id===selected)??historical;
  const [photoURL,setPhotoURL]=useState(""),[savedHint,setSavedHint]=useState(""),[photoModel,setPhotoModel]=useState(""),[sitePhotos,setSitePhotos]=useState<OfficialPhoto[]>([]),[siteSelected,setSiteSelected]=useState(""),[siteConfirmed,setSiteConfirmed]=useState(false);
  const draftScope=account&&branch?account.username+"::"+branch.trim():"";
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
@@ -187,7 +191,29 @@ export default function MegaPostStudio(){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage("");
   try{await checkAccount();await fn();}catch(e){setMessage(e instanceof Error?e.message:"MegaPost operation failed.");}finally{lock.current=false;setBusy(false);}
  }
- async function retrieveProject(p?:SavedProject){let restored=false;await task(async()=>{const v=p??await projectAccess(draftScope);if(!v)throw Error("No saved project for this branch and account.");validateProject(v);const rows=await candidates(v.barcode,v.branch);if(!rows.some(o=>o.offer_id===v.offerId))throw Error("Saved offer is no longer active. Select a current memo.");if(v.photo)await image(v.photo);setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setBranchName(account?.branchName||v.branchName);setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);invalidate();resetLibrary();setMessage("Project restored. Review the current offer and reconfirm before export.");restored=true;});return restored;}
+ async function retrieveProject(p?:SavedProject){
+  let restored=false;
+  await task(async()=>{
+   const v=p??await projectAccess(draftScope);
+   if(!v)throw Error("No saved project for this branch and account.");
+   validateProject(v);
+   const rows=await candidates(v.barcode,v.branch);
+   const active=rows.some(o=>o.offer_id===v.offerId);
+   if(v.photo)await image(v.photo);
+   setHistorical(active?undefined:{
+    offer_id:v.offerId,memo_id:"",barcode:v.barcode,description:"Saved product "+v.barcode,
+    campaign:"",valid_from:"",valid_to:"",source_file:"Original offer unavailable",
+    source_page:0,price_conflict:false,approval_id:null,advertised_price:null,
+   });
+   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setBranchName(account?.branchName||v.branchName);
+   setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);
+   setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
+   invalidate();resetLibrary();
+   setMessage(active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
+   restored=true;
+  });
+  return restored;
+ }
  async function loadBackup(file:File|undefined){if(!file)return;try{if(file.size>50*1024*1024)throw Error("Backup exceeds safe size.");await retrieveProject(JSON.parse(await file.text()));}catch(e){setMessage(e instanceof Error?e.message:"Invalid project backup.");}}
  async function resources(action:string,operation:string,fields:Record<string,unknown>={}){const data=await invokePtgData("ptg-products",{action,operation,branchCode:branch.trim(),...fields},AbortSignal.timeout(30000));return data.result;}
  async function compressed(src:string,max=1400){if(!src)return "";const im=await image(src),c=document.createElement("canvas"),factor=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight));c.width=Math.max(1,Math.round(im.naturalWidth*factor));c.height=Math.max(1,Math.round(im.naturalHeight*factor));const ctx=c.getContext("2d");if(!ctx)throw Error("Canvas unavailable.");ctx.drawImage(im,0,0,c.width,c.height);return c.toDataURL("image/webp",.9);}
@@ -200,7 +226,31 @@ export default function MegaPostStudio(){
  async function sharePhoto(){if(!offer||!photo||!original||!sharedConfirmed)return;await task(async()=>{await resources("megapost-shared-photo","save",{barcode:offer.barcode,description:offer.description,original:await compressed(original),cutout:await compressed(photo),source:imageSource});setMessage("Verified product photo saved to the company-wide MegaPost library.");setSharedConfirmed(false);});}
  async function officialSearch(){if(!offer)return;await task(async()=>{setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);const data=await invokePtgData("ptg-products",{action:"megapost-official-search",barcode:offer.barcode,model:photoModel.trim()},AbortSignal.timeout(30000));if(!Array.isArray(data.photos))throw Error("Official catalog response unavailable.");const rows=data.photos as OfficialPhoto[];setSitePhotos(rows);setMessage(rows.length?"Choose the exact product photo and confirm the model.":"No official photo match. Try the model number or upload manually.");});}
  async function importURL(raw=photoURL){await task(async()=>{const data=await invokePtgData("ptg-products",{action:"megapost-official-image",url:raw},AbortSignal.timeout(30000));if(!["image/png","image/jpeg","image/webp"].includes(String(data.mime))||typeof data.base64!=="string"||data.base64.length>7000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data.base64))throw Error("Invalid image receipt.");const src="data:"+data.mime+";base64,"+data.base64;const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Image exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance):src);setImageSource(raw);invalidate();setMessage("Official image loaded. Confirm the exact product before export.");});}
- async function lookup(){if(!barcode.trim()||!branch.trim())return;await task(async()=>{setOffers([]);setSelected("");setPhoto("");setOriginal("");setCloudCurrent(undefined);setCloudSelection("");resetLibrary();invalidate();const rows=await candidates(barcode.trim(),branch.trim());setOffers(rows);setMessage(rows.length?"Choose an active source with current advertising authorization.":"No active offer matches this exact barcode and branch.");});}
+ async function lookup(code=barcode.trim()){
+  if(!code||!branch.trim())return;
+  await task(async()=>{
+   if(!historical||code!==historical.barcode){
+    setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");
+    setCloudCurrent(undefined);setCloudSelection("");resetLibrary();
+   }
+   setBarcode(code);invalidate();
+   const rows=await candidates(code,branch.trim());
+   setOffers(rows);
+   if(historical&&rows.some(row=>row.offer_id===historical.offer_id))setHistorical(undefined);
+   setMessage(rows.length?"Choose an active source with current advertising authorization.":"No active offer matches this exact barcode and branch.");
+  });
+ }
+ async function searchCatalog(){
+  const q=catalogQuery.trim();
+  if(q.length<2)return;
+  await task(async()=>{
+   setCatalogProducts([]);
+   const result=await invokePtgData("ptg-products",{action:"master-search",q},AbortSignal.timeout(20000));
+   if(!Array.isArray(result.products))throw Error("The product catalog returned an invalid response.");
+   setCatalogProducts(result.products as CatalogProduct[]);
+   if(!result.products.length)setMessage("No catalog products match this search.");
+  });
+ }
  async function upload(file:File|undefined){
   invalidate();setPhoto("");setOriginal("");setImageSource("");setSharedConfirmed(false);if(!file)return;
   if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>10*1024*1024){setMessage("Choose PNG, JPEG or WebP up to 10 MB.");return;}
@@ -217,7 +267,7 @@ export default function MegaPostStudio(){
  function applyTemplate(key:Template){
   if(key===template)return;
   setTemplate(key);
-  setDesign(d=>({...d,background:templates[key].background,accent:templates[key].accent}));
+  setDesign(d=>({...d,background:templates[key].background,accent:templates[key].accent,headline:d.headline||templates[key].headline}));
   invalidate();
  }
  function buildDraft():Draft{
@@ -271,14 +321,20 @@ export default function MegaPostStudio(){
     <aside className="mp-context" aria-label="Editing panel" hidden={!contextOpen}>
      <div className="mp-context-heading"><h2>{panel}</h2><button type="button" aria-label="Collapse editing panel" onClick={()=>setContextOpen(false)}>‹</button></div>
   <section className="mp-controls" id="mp-product" hidden={panel!=="Product Lookup"}>
-   <label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
-   <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
-   <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>Find active offers</button>
-   {offers.map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);setPhoto("");setOriginal("");resetLibrary();invalidate();setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
+   <label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
+   <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button></div>
+   {lookupMode==="barcode"?<>
+   <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
+   <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>Find active offers</button></>:<>
+    <label>Brand, model or description <input value={catalogQuery} maxLength={200} disabled={busy} onChange={e=>{setCatalogQuery(e.target.value);setCatalogProducts([]);}}/></label>
+    <button type="button" disabled={busy||catalogQuery.trim().length<2} onClick={()=>void searchCatalog()}>Search product catalog</button>
+    {catalogProducts.map(product=><button type="button" disabled={busy||!branch.trim()} key={product.barcode} onClick={()=>void lookup(product.barcode)}>{[product.brand,product.description,product.barcode].filter(Boolean).join(" · ")}</button>)}
+   </>}
+   {offers.map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();if(historical){setHistorical(undefined);return;}setPhoto("");setOriginal("");setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {validApproval(o,philippineToday())?money.format(o.advertised_price!):"Advertising authorization required"}</small></label>)}
    {offer&&<div className="mp-product-record">
     <strong>{offer.brand||offer.description}</strong>
     <p>{offer.product_description||offer.description}</p>
-    <p>{offer.price_conflict?"Price conflict":eligible?"Active promotion":"Requires verification"}</p>
+    <p>{historical?"Historical draft":offer.price_conflict?"Price conflict":eligible?"Active promotion":"Requires verification"}</p>
     <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
     <p>{eligible?<>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong></>:"Draft only. Advertising authorization is required."}</p>
     <button type="button" onClick={()=>openPanel("Product Photos")}>Find product photo</button>
@@ -343,6 +399,6 @@ export default function MegaPostStudio(){
     <div className="mp-tray-bar">{["Templates","Recent Projects","Saved Projects"].map(name=><button key={name} aria-pressed={tray===name&&trayOpen} onClick={()=>{setTray(name);setTrayOpen(true);if(name!=="Templates"&&draftScope)void refreshProjects();}}>{name}</button>)}<button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
     {trayOpen&&(tray==="Templates"?<div className="mp-tray-body"><button aria-label="Previous templates" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>applyTemplate(key as Template)}><span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>{t.label}</button>)}</div><button aria-label="Next templates" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>:<div className="mp-template-strip">{(tray==="Recent Projects"?cloudProjects.slice(0,5):cloudProjects).map(p=><button key={p.id} disabled={busy} onClick={()=>void openCloud(p.id)}>{p.title}<small>{branch} · {p.updated_at?.slice(0,10)}</small></button>)}{!cloudProjects.length&&<p>No branch projects loaded.</p>}</div>)}
    </section>}
-   <div className="mp-status-bar"><label>Canvas size <select value={layout} onChange={e=>{setLayout(e.target.value as Layout);invalidate();}}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{key} · {dim.join(" × ")}</option>)}</select></label><label>Zoom <input type="range" min={40} max={160} value={zoom} onChange={e=>setZoom(+e.target.value)}/></label><output>{zoom}%</output><button onClick={()=>setZoom(100)}>Fit to screen</button></div>
+   <div className="mp-status-bar"><label>Canvas size <select value={layout} onChange={e=>{setLayout(e.target.value as Layout);invalidate();}}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{({square:"Square",portrait:"Portrait",story:"Facebook Story",instagramStory:"Instagram Story",landscape:"Landscape",highResolutionSquare:"High-resolution square"} as const)[key as Layout]} · {dim.join(" × ")}</option>)}</select></label><label>Zoom <input type="range" min={40} max={160} value={zoom} onChange={e=>setZoom(+e.target.value)}/></label><output>{zoom}%</output><button onClick={()=>setZoom(100)}>Fit to screen</button></div>
  </div></main>;
 }

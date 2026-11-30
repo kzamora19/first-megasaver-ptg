@@ -8,7 +8,7 @@ try{
  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block",acceptDownloads:true});
  await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-test-session"));
  const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
- let approved=false;let saved=null;
+ let approved=false;let saved=null;let historical=false;
  const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"DEMO-55",brand:"DEMO",product_description:'55 inch UHD Smart TV',campaign:"PAYDAY SALE",category:"TV",memo_srp:32999,display_srp:32999,srp_source:"memo",valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false};
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"POST,OPTIONS","content-type":"application/json"};
  await ctx.route("**/*",async route=>{
@@ -17,7 +17,8 @@ try{
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
    const body=route.request().postDataJSON()||{};let payload={ok:true};
    if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:"BRANCH_ADMIN",legacyRole:"BRANCH MANAGER",branchCode:"STG",branchName:"TEST BRANCH",mustChangePassword:false};
-   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;payload.offers=[{...offer,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
+   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;payload.offers=historical?[]:[{...offer,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
+   else if(body.action==="master-search"){assert.equal(body.q,"DEMO-55");payload.products=[{barcode:offer.barcode,description:"DEMO-55",brand:"DEMO",category:"TV",sub_category:"Smart TV"}];}
    else if(body.action==="megapost-project"){
     if(body.operation==="save"){saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
     else if(body.operation==="list")payload.result=saved?[saved]:[];
@@ -143,6 +144,29 @@ try{
    await page.getByRole("button",{name:"Show inspector"}).click();
   }
  }
+ await page.setViewportSize({width:1440,height:1000});
+ await tool("Projects");
+ historical=true;
+ await page.getByRole("button",{name:"Retrieve cloud project"}).click();
+ await page.getByText("Historical project restored as a draft. Choose a current offer for this barcode before exporting.",{exact:true}).waitFor();
+ await tool("Export Artwork");
+ assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false);
+ await tool("Product Photos");
+ await page.getByAltText("Selected product cutout").waitFor();
+ await tool("Product Lookup");
+ await page.getByRole("button",{name:"Brand or model",exact:true}).click();
+ await page.getByLabel("Brand, model or description").fill("DEMO-55");
+ await page.getByRole("button",{name:"Search product catalog"}).click();
+ historical=false;
+ await page.getByRole("button",{name:"DEMO · DEMO-55 · 00000528"}).click();
+ await page.locator("input[name=offer]").check();
+ await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
+ await tool("Product Photos");
+ await page.getByAltText("Selected product cutout").waitFor();
+ await page.getByLabel("Canvas size").selectOption("instagramStory");
+ assert.equal(await page.getByLabel("Canvas size").inputValue(),"instagramStory");
+ await page.getByRole("button",{name:"Weekend Sale",exact:true}).click();
+ assert.equal(await page.getByRole("button",{name:"Weekend Sale",exact:true}).getAttribute("aria-pressed"),"true");
  assert.deepEqual(errors,[]);
  console.log("PASS actual MegaPost browser editor: source lookup, approval blocking, transparent cutout, WordArt, layer edits, verified PNG/JPEG/PDF export, cloud project UI and four viewport layouts");
  await ctx.close();
