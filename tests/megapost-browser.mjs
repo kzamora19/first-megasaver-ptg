@@ -67,6 +67,24 @@ try{
  const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"Export image",exact:true}).click()]);
  await download.saveAs("megapost-test-artifacts/approved-square.png");
  const png=await readFile("megapost-test-artifacts/approved-square.png");assert.equal(png.readUInt32BE(16),1080);assert.equal(png.readUInt32BE(20),1080);
+ await page.getByLabel("Export resolution").selectOption("2");
+ const downloadArtwork = async (button, file) => {
+  const [result] = await Promise.all([page.waitForEvent("download"), page.getByRole("button",{name:button,exact:true}).click()]);
+  await result.saveAs("megapost-test-artifacts/" + file);
+  return readFile("megapost-test-artifacts/" + file);
+ };
+ const highResolution = await downloadArtwork("Export image", "approved-square-2x.png");
+ assert.equal(highResolution.readUInt32BE(16),2160);
+ assert.equal(highResolution.readUInt32BE(20),2160);
+ await page.getByLabel("File format").selectOption("jpg");
+ const jpeg = await downloadArtwork("Export image", "approved-square-2x.jpg");
+ assert.equal(jpeg.readUInt16BE(0),0xffd8);
+ await page.getByLabel("File format").selectOption("pdf");
+ const pdf = (await downloadArtwork("Export PDF", "approved-square-2x.pdf")).toString("latin1");
+ assert.ok(pdf.startsWith("%PDF-"));
+ assert.ok(pdf.includes("/MediaBox [0 0 810. 810.]"));
+ assert.ok(pdf.split(/\r?\n/).includes("/Width 2160"));
+ assert.ok(pdf.split(/\r?\n/).includes("/Height 2160"));
  await page.getByLabel("Project name").fill("Synthetic project");
  await page.getByRole("button",{name:"Save to branch cloud"}).click();
  await page.getByText("Saved in your branch cloud workspace.",{exact:true}).waitFor();
