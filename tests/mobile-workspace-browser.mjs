@@ -12,7 +12,7 @@ try{
    const u=new URL(route.request().url());
    if(u.origin!==host)return route.abort();
    if(u.pathname===base+"login/"||u.pathname===base+"studios/"||u.pathname===base+"studios/megapost/"||u.pathname==="/branchline/"){
-    return route.fulfill({contentType:"text/html",body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><input aria-label="Draft"><button class="ptg-menu-toggle">Internal menu</button>'});
+    return route.fulfill({contentType:"text/html",body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><input aria-label="Draft"><button class="ptg-menu-toggle">Internal menu</button><header class="mp-header"><a href="/first-megasaver-ptg/studios/megapost/">MegaPost app</a><a href="/first-megasaver-ptg/">PTG app</a></header>'});
    }
    if(!u.pathname.startsWith(base))return route.fulfill({status:404,body:""});
    let name=path.resolve(dir,u.pathname.slice(base.length));
@@ -41,6 +41,17 @@ try{
    assert.equal(await page.locator("header nav").count(),0);
   }
   assert.equal(await page.frameLocator('iframe[title="Price Tag Generator"]').getByRole("textbox",{name:"Draft"}).inputValue(),"unsaved");
+  // Switching via a child app header must preserve both original documents.
+  const ptg=page.frameLocator('iframe[title="Price Tag Generator"]');
+  const post=page.frameLocator('iframe[title="MegaPost Studio"]');
+  await ptg.getByRole("link",{name:"MegaPost app"}).click();
+  await page.locator('iframe[title="MegaPost Studio"]').waitFor({state:"visible"});
+  await post.getByRole("textbox",{name:"Draft"}).fill("unfinished MegaPost design");
+  await post.getByRole("link",{name:"PTG app"}).click();
+  await page.locator('iframe[title="Price Tag Generator"]').waitFor({state:"visible"});
+  assert.equal(await ptg.getByRole("textbox",{name:"Draft"}).inputValue(),"unsaved");
+  await ptg.getByRole("link",{name:"MegaPost app"}).click();
+  assert.equal(await post.getByRole("textbox",{name:"Draft"}).inputValue(),"unfinished MegaPost design");
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   const header=await page.locator(".mobile-workspace-header").boundingBox();
   assert.ok(header.height<=64,"Compact primary header");
