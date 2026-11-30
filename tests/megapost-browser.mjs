@@ -182,7 +182,7 @@ try{
  },custom.toString("base64"));
  assert.deepEqual(pricePixels,[[255,223,50,255],[22,136,73,255]],"Exported PNG reflects independent SRP and promo backgrounds");
  await tool("Background & Decorations");
- await page.getByLabel("Background type",{exact:true}).selectOption("transparent");
+ await page.locator("#mp-background-controls select").selectOption("transparent");
  await tool("Export Artwork");
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
  await page.getByLabel("File format").selectOption("jpg");
@@ -196,7 +196,7 @@ try{
  },alphaPng.toString("base64"));
  assert.equal(cornerAlpha,0,"Transparent background is preserved in the exported PNG");
  await tool("Background & Decorations");
- await page.getByLabel("Background type",{exact:true}).selectOption("gradient");
+ await page.locator("#mp-background-controls select").selectOption("gradient");
  await page.getByLabel("Project name").fill("Synthetic project");
  await tool("Projects");
  await page.getByRole("button",{name:"Save to branch cloud"}).click();
