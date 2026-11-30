@@ -35,10 +35,13 @@ function canShowRequiredLayers(design:Design){
 function image(src:string):Promise<HTMLImageElement>{
  return new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error("Artwork image could not be loaded."));i.src=src;});
 }
-function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number,w:number,h:number){
+function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number,w:number,h:number,fill=false){
  if(!img.naturalWidth||!img.naturalHeight)throw Error("Invalid image dimensions.");
- const factor=Math.min(w/img.naturalWidth,h/img.naturalHeight),iw=img.naturalWidth*factor,ih=img.naturalHeight*factor;
+ const factor=(fill?Math.max:Math.min)(w/img.naturalWidth,h/img.naturalHeight),iw=img.naturalWidth*factor,ih=img.naturalHeight*factor;
+ ctx.save();
+ ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
  ctx.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih);
+ ctx.restore();
 }
 // Measure actual glyph widths; reject overflowing content instead of clipping public terms.
 function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number,height:number,size:number,color:string,weight=700,font="Arial",effect="flat",align:"left"|"center"="center"){
@@ -84,7 +87,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
    const [px,py,pw,ph]=rect("period");ctx.fillStyle="#fff";ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph/2);ctx.fill();label("period",(d.offer.valid_from?period(d.offer).toUpperCase():"VERIFY PROMOTION PERIOD"),Math.min(w*.029,h*.032),"#06378e",900);
   },
   photo:()=>{
-   if(photo){const [x,y,ww,hh]=rect("photo");fit(ctx,photo,x,y,ww,hh);}
+   if(photo){const [x,y,ww,hh]=rect("photo");fit(ctx,photo,x,y,ww,hh,g.layerOptions?.photo?.imageFit==="fill");}
    else if(draftOnly){const [x,y,ww,hh]=rect("photo");ctx.strokeStyle="#c1e6ff";ctx.setLineDash([12,9]);ctx.strokeRect(x,y,ww,hh);ctx.setLineDash([]);label("photo","PRODUCT PHOTO",35);}
   },
   details:()=>{
@@ -252,9 +255,9 @@ export default function MegaPostStudio(){
   });
  }
  async function upload(file:File|undefined){
-  invalidate();setPhoto("");setOriginal("");setImageSource("");setSharedConfirmed(false);if(!file)return;
+  if(!file||!offer)return;
   if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>10*1024*1024){setMessage("Choose PNG, JPEG or WebP up to 10 MB.");return;}
-  await task(async()=>{const src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error("Photo could not be read."));reader.readAsDataURL(file);});const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance):src);});
+  await task(async()=>{const src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error("Photo could not be read."));reader.readAsDataURL(file);});const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");const nextPhoto=autoRemove?await cleanPhoto(src,tolerance):src;setOriginal(src);setPhoto(nextPhoto);setImageSource("");setSharedConfirmed(false);invalidate();});
  }
  async function searchLibrary(){
   if(!offer||!megaPostPhotoLibraryEnabled)return;
@@ -357,6 +360,12 @@ export default function MegaPostStudio(){
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Automatically remove edge-connected white background</label>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance));invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);invalidate();}}>Restore original</button></div>
     {photo&&<img className="mp-photo" src={photo} alt="Selected product cutout"/>}
+    <div className="mp-photo-drop" tabIndex={0} aria-label="Drop or paste a product photo"
+     onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault();}}
+     onDrop={event=>{event.preventDefault();if(!busy)void upload(event.dataTransfer.files[0]);}}
+     onPaste={event=>{const file=Array.from(event.clipboardData.files).find(item=>item.type.startsWith("image/"));if(file&&!busy){event.preventDefault();void upload(file);}}}>
+     Drop a photo here, or focus this area and paste an image.
+    </div>
     <label>Product photo (manual upload) <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value="";void upload(file);}}/></label>
    </fieldset></section>}
    {panel==="Product Photos"&&!offer&&<p className="mp-empty">Select a product to search for or import a photo.</p>}

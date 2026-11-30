@@ -106,3 +106,4 @@
 @media(max-width:560px){.mp-focus .mp-sidebar.expanded{display:none}}
 body:has(.mp-shell)>.bl-startup-host{display:none}
 .mp-work button.mp-layer,.mp-work button.mp-layer:hover,.mp-work button.mp-layer.selected{color:transparent;text-shadow:none}
+.mp-photo-drop{padding:12px 8px;border:1px dashed #718fae;border-radius:6px;background:#f4f8fe;text-align:center}

@@ -48,6 +48,27 @@ try{
  const photo=page.getByAltText("Selected product cutout");await photo.waitFor();
  const alpha=await photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [x.getImageData(0,0,1,1).data[3],x.getImageData(110,80,1,1).data[3]];});
  assert.deepEqual(alpha,[0,255],"Outer white becomes transparent, enclosed white product detail stays");
+ const dropZone=page.getByLabel("Drop or paste a product photo");
+ await dropZone.evaluate((target)=>{
+  const transfer=new DataTransfer();
+  transfer.items.add(new File(["invalid"],"invalid.txt",{type:"text/plain"}));
+  target.dispatchEvent(new DragEvent("drop",{dataTransfer:transfer,bubbles:true,cancelable:true}));
+ });
+ await page.getByText("Choose PNG, JPEG or WebP up to 10 MB.",{exact:true}).waitFor();
+ assert.ok(await photo.isVisible(),"Rejected replacement leaves the existing photo intact");
+ for(const event of ["drop","paste"]){
+  const previous=await photo.getAttribute("src");
+  await dropZone.evaluate(async (target,{data,event})=>{
+   const transfer=new DataTransfer();
+   const source=new Image();source.src="data:image/png;base64,"+data;await source.decode();
+   const canvas=document.createElement("canvas");canvas.width=source.width;canvas.height=source.height;
+   const context=canvas.getContext("2d");context.drawImage(source,0,0);context.fillStyle=event==="drop"?"#ff0000":"#0000ff";context.fillRect(35,35,10,10);
+   const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+   transfer.items.add(new File([blob],"fixture.png",{type:"image/png"}));
+   target.dispatchEvent(event==="drop"?new DragEvent("drop",{dataTransfer:transfer,bubbles:true,cancelable:true}):new ClipboardEvent("paste",{clipboardData:transfer,bubbles:true,cancelable:true}));
+  },{data,event});
+  await page.waitForFunction(prior=>document.querySelector("img[alt=\"Selected product cutout\"]")?.getAttribute("src")!==prior,previous);
+ }
  await page.getByRole("button",{name:"Restore original"}).click();
  assert.ok((await photo.getAttribute("src")).startsWith("data:image/png"));
  await page.getByRole("button",{name:"Remove white background",exact:true}).click();
@@ -57,6 +78,11 @@ try{
  await page.getByLabel("Ready-made WordArt").selectOption("SUPER SAVINGS");
  await page.getByRole("button",{name:"Properties",exact:true}).click();
  await page.getByLabel("Left (%)",{exact:true}).fill("20");
+ await page.getByLabel("Photo framing").selectOption("fill");
+ await page.getByLabel("Lock aspect ratio").check();
+ await page.getByLabel("Width (%)",{exact:true}).fill("32");
+ assert.equal(await page.getByLabel("Height (%)",{exact:true}).inputValue(),"19");
+ await page.getByLabel("Width (%)",{exact:true}).fill("64");
  await tool("Export Artwork");
  await page.getByRole("button",{name:"Refresh draft preview"}).click();
  await page.getByAltText("Last generated artwork").waitFor();
@@ -101,6 +127,7 @@ try{
  await page.getByRole("button",{name:"Save to branch cloud"}).click();
  await page.getByText("Saved in your branch cloud workspace.",{exact:true}).waitFor();
  assert.equal(saved.document.branch,"STG");
+ assert.equal(saved.document.design.layerOptions.photo.imageFit,"fill");
  assert.ok(!("offer" in saved.document),"Project saves source identity, not cached private price");
  await page.getByRole("button",{name:"Retrieve cloud project"}).click();
  await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();

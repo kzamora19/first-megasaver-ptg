@@ -1,8 +1,8 @@
 "use client";
 import {createPortal} from "react-dom";
 import {useEffect,useRef,useState,type PointerEvent} from "react";
-import {clampLayer,layerKeys,layerDefaults,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
-type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number};
+import {clampLayer,resizeLayer,layerKeys,layerDefaults,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
+type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number;aspectLocked?:boolean;imageFit?:"fit"|"fill"};
 export type Design={order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export const fonts=["Arial Black","Arial","Impact","Georgia","Trebuchet MS","Verdana","Tahoma","Times New Roman","Courier New","Segoe UI","sans-serif","serif","cursive"];
@@ -10,6 +10,17 @@ export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGE
 const names:Record<LayerKey,string>={logo:"Logo",headline:"Campaign title",subtitle:"Subtitle",period:"Promo period",photo:"Product photo",details:"Product details",price:"Price box",footer:"Footer / terms"};
 export function validDesign(d:unknown):d is Design{
  const v=d as Design;
+ if(v?.order!==undefined&&(!Array.isArray(v.order)||v.order.length!==layerKeys.length||!layerKeys.every(key=>v.order?.includes(key))))return false;
+ if(v?.layerOptions!==undefined){
+  if(!v.layerOptions||typeof v.layerOptions!=="object"||Array.isArray(v.layerOptions))return false;
+  for(const [key,o] of Object.entries(v.layerOptions)){
+   if(!layerKeys.includes(key as LayerKey)||!o||typeof o!=="object"||Array.isArray(o))return false;
+   if([o.hidden,o.locked,o.aspectLocked].some(value=>value!==undefined&&typeof value!=="boolean"))return false;
+   if(o.rotation!==undefined&&(!Number.isFinite(o.rotation)||Math.abs(o.rotation)>180))return false;
+   if(o.opacity!==undefined&&(!Number.isFinite(o.opacity)||o.opacity<0||o.opacity>1))return false;
+   if(o.imageFit!==undefined&&o.imageFit!=="fit"&&o.imageFit!=="fill")return false;
+  }
+ }
  return !!v&&typeof v==="object"&&layerKeys.every(k=>{const z=v.layers?.[k];return !!z&&[z.x,z.y,z.w,z.h].every(n=>typeof n==="number"&&Number.isFinite(n))&&z.w>=.05&&z.h>=.025&&z.x>=0&&z.y>=0&&z.x+z.w<=1.000001&&z.y+z.h<=1.000001;})&&fonts.includes(v.font)&&["flat","shadow","outline"].includes(v.effect)&&[v.ink,v.accent,v.background,v.wordartColor].every(c=>typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c))&&[v.headline,v.subtitle,v.wordart].every(t=>typeof t==="string"&&t.length<=180)&&[v.wordartX,v.wordartY].every(n=>typeof n==="number"&&n>=0&&n<=.8);
 }
 type EditorProps={design:Design;change:(d:Design)=>void;preview:string;ratio:number;zoom:number;setZoom:(zoom:number)=>void;focus:boolean;openPanel:(name:"Text & WordArt"|"Product Photos"|"Background & Decorations")=>void};
@@ -48,8 +59,14 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
   const d=drag.current,b=board.current?.getBoundingClientRect();
   if(!d||!b)return;
   const dx=(e.clientX-d.x)/b.width,dy=(e.clientY-d.y)/b.height;
-  const next=d.resize?{...d.rect,w:Math.min(1-d.rect.x,d.rect.w+dx),h:Math.min(1-d.rect.y,d.rect.h+dy)}:{...d.rect,x:d.rect.x+dx,y:d.rect.y+dy};
-  change({...design,layers:{...design.layers,[d.key]:clampLayer(next)}});
+  const axis=Math.abs(dx/d.rect.w)>=Math.abs(dy/d.rect.h)?"width":"height";
+  const next=d.resize?resizeLayer(d.rect,d.rect.w+dx,d.rect.h+dy,option(d.key).aspectLocked,axis):{...d.rect,x:d.rect.x+dx,y:d.rect.y+dy};
+  change({...design,layers:{...design.layers,[d.key]:d.resize?next:clampLayer(next)}});
+ };
+ const changeGeometry=(axis:keyof LayerRect,value:number)=>{
+  const rect=design.layers[key];
+  const next=axis==="w"||axis==="h"?resizeLayer(rect,axis==="w"?value:rect.w,axis==="h"?value:rect.h,option(key).aspectLocked,axis==="w"?"width":"height"):clampLayer({...rect,[axis]:value});
+  update({...design,layers:{...design.layers,[key]:next}});
  };
  const end=()=>{if(drag.current){const b=drag.current.before;setUndo(h=>[...h.slice(-29),b]);setRedo([]);drag.current=null;}};
  const undoEdit=()=>{setRedo(h=>[...h,structuredClone(design)]);change(undo[undo.length-1]);setUndo(h=>h.slice(0,-1));};
@@ -84,7 +101,9 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
   </div>)}
   <div className="mp-row"><button type="button" onClick={()=>arrange(1)}>Forward</button><button type="button" onClick={()=>arrange(-1)}>Backward</button></div></div>:<div className="mp-controls">
   <h3>{names[key]}</h3>
- <div className="mp-grid">{(["x","y","w","h"] as const).map(a=><label key={a}>{({x:"Left",y:"Top",w:"Width",h:"Height"})[a]} (%)<input type="number" min={0} max={100} step={1} disabled={option(key).locked} value={Math.round(design.layers[key][a]*100)} onChange={e=>update({...design,layers:{...design.layers,[key]:clampLayer({...design.layers[key],[a]:Number(e.target.value)/100})}})}/></label>)}</div>
+ <div className="mp-grid">{(["x","y","w","h"] as const).map(a=><label key={a}>{({x:"Left",y:"Top",w:"Width",h:"Height"})[a]} (%)<input type="number" min={0} max={100} step={1} disabled={option(key).locked} value={Math.round(design.layers[key][a]*100)} onChange={e=>changeGeometry(a,Number(e.target.value)/100)}/></label>)}</div>
+ <label><input type="checkbox" checked={option(key).aspectLocked??false} disabled={option(key).locked} onChange={e=>editOption(key,{aspectLocked:e.target.checked})}/> Lock aspect ratio</label>
+ {key==="photo"&&<label>Photo framing <select disabled={option(key).locked} value={option(key).imageFit??"fit"} onChange={e=>editOption(key,{imageFit:e.target.value as "fit"|"fill"})}><option value="fit">Fit entire photo</option><option value="fill">Fill and crop</option></select></label>}
  <label>Rotation (°) <input type="number" min={-180} max={180} disabled={option(key).locked} value={option(key).rotation??0} onChange={e=>editOption(key,{rotation:Math.max(-180,Math.min(180,+e.target.value))})}/></label>
  <label>Opacity (%) <input type="range" min={0} max={100} disabled={option(key).locked} value={(option(key).opacity??1)*100} onChange={e=>editOption(key,{opacity:+e.target.value/100})}/></label>
  <button type="button" onClick={()=>update(structuredClone(initialDesign))}>Reset design</button></div>}</aside>}
