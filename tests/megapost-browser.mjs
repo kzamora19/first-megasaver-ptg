@@ -58,13 +58,16 @@ try{
  await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  const photo=page.getByAltText("Selected product photo");await photo.waitFor();
  const readAlpha=()=>photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [[0,0],[110,80],[27,80]].map(([px,py])=>x.getImageData(px,py,1,1).data[3]);});
- assert.deepEqual(await readAlpha(),[255,255,255],"Imports preserve the original photo");
- const originalSource=await photo.getAttribute("src");
- await page.getByRole("button",{name:"Remove white background",exact:true}).click();
+ assert.deepEqual(await readAlpha(),[0,255,255],"Default safe cutout preserves white and near-white product details");
  await page.getByText("Compare with original photo",{exact:true}).waitFor();
- assert.deepEqual(await readAlpha(),[0,255,255],"Low sensitivity preserves white and near-white product details");
+ const originalSource=await page.getByAltText("Original product photo",{exact:true}).getAttribute("src");
  await page.getByRole("button",{name:"Restore original"}).click();
  assert.equal(await photo.getAttribute("src"),originalSource);
+ assert.deepEqual(await readAlpha(),[255,255,255],"Original opaque source remains restorable");
+ await page.getByRole("button",{name:"Remove white background",exact:true}).click();
+ await page.getByText("Compare with original photo",{exact:true}).waitFor();
+ assert.deepEqual(await readAlpha(),[0,255,255],"Manual removal remains available");
+ await page.getByRole("button",{name:"Restore original"}).click();
  const dropZone=page.getByLabel("Drop or paste a product photo");
  await dropZone.evaluate((target)=>{
   const transfer=new DataTransfer();
