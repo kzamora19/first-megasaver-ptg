@@ -200,7 +200,7 @@ export default function MegaPostStudio(){
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Automatically remove edge-connected white background</label>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance));invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);invalidate();}}>Restore original</button></div>
     {photo&&<img className="mp-photo" src={photo} alt="Selected product cutout"/>}
-    <label>Product photo (manual upload) <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void upload(e.target.files?.[0])}/></label>
+    <label>Product photo (manual upload) <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value="";void upload(file);}}/></label>
     <Editor design={design} change={d=>{setDesign(d);invalidate();}} preview={livePreview||preview} ratio={layouts[layout][0]/layouts[layout][1]}/>
     <button type="button" onClick={()=>void designPreview()}>Refresh draft preview</button>
     <label>Caption language <select value={captionLang} onChange={e=>{setCaptionLang(e.target.value);invalidate();}}>{["Taglish","English","Filipino"].map(v=><option key={v}>{v}</option>)}</select></label>
