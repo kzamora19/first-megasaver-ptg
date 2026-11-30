@@ -31,7 +31,8 @@ function WorkspaceFrame({ session, path, children }: { session: PtgClientSession
     {id:"price-tag-generator",name:"Price Tag Generator",label:"PTG",href:withBasePath("/")},
     {id:"sales-tracker",name:"Sales Tracker",label:"Sales",href:"/branchline/"},
     {id:"megaframe-studio",name:"MegaFrame Studio",label:"Frame",href:withBasePath("/studios/?studio=megaframe")},
-    {id:"flyer-studio",name:"MegaFlyer Studio",label:"Flyer",href:withBasePath("/studios/?studio=flyer")}
+    {id:"flyer-studio",name:"MegaFlyer Studio",label:"Flyer",href:withBasePath("/studios/?studio=flyer")},
+    {id:"megapost-studio",name:"MegaPost Studio",label:"Post",href:withBasePath("/studios/megapost/")}
   ];
   const toggleWorkspaceMenu = () => {
     setAppMenuOpen(false);
