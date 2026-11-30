@@ -1,7 +1,9 @@
 "use client";
-import {useRef,useState,type PointerEvent} from "react";
+import {createPortal} from "react-dom";
+import {useEffect,useRef,useState,type PointerEvent} from "react";
 import {clampLayer,layerKeys,layerDefaults,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
-export type Design={layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number};
+export type Design={order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export const fonts=["Arial Black","Arial","Impact","Georgia","Trebuchet MS","Verdana","Tahoma","Times New Roman","Courier New","Segoe UI","sans-serif","serif","cursive"];
 export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGER & BRIGHTER HOLIDAYS","CHRISTMAS SPECIALS","NEW ARRIVAL","PRICE DROP","GRAB IT NOW","LAST DAY SALE"];
@@ -10,29 +12,93 @@ export function validDesign(d:unknown):d is Design{
  const v=d as Design;
  return !!v&&typeof v==="object"&&layerKeys.every(k=>{const z=v.layers?.[k];return !!z&&[z.x,z.y,z.w,z.h].every(n=>typeof n==="number"&&Number.isFinite(n))&&z.w>=.05&&z.h>=.025&&z.x>=0&&z.y>=0&&z.x+z.w<=1.000001&&z.y+z.h<=1.000001;})&&fonts.includes(v.font)&&["flat","shadow","outline"].includes(v.effect)&&[v.ink,v.accent,v.background,v.wordartColor].every(c=>typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c))&&[v.headline,v.subtitle,v.wordart].every(t=>typeof t==="string"&&t.length<=180)&&[v.wordartX,v.wordartY].every(n=>typeof n==="number"&&n>=0&&n<=.8);
 }
-export default function Editor({design,change,preview,ratio}:{design:Design;change:(d:Design)=>void;preview:string;ratio:number}){
+type EditorProps={design:Design;change:(d:Design)=>void;preview:string;ratio:number;zoom:number;setZoom:(zoom:number)=>void;focus:boolean;openPanel:(name:"Text & WordArt"|"Product Photos"|"Background & Decorations")=>void};
+export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,openPanel}:EditorProps){
+ const [inspector,setInspector]=useState(true),[tab,setTab]=useState<"layers"|"properties">("layers");
+ const [textTarget,setTextTarget]=useState<HTMLElement|null>(null),[backgroundTarget,setBackgroundTarget]=useState<HTMLElement|null>(null);
+ const stage=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+  setTextTarget(document.getElementById("mp-text-controls"));
+  setBackgroundTarget(document.getElementById("mp-background-controls"));
+  if(window.matchMedia("(max-width: 850px)").matches)setInspector(false);
+ },[]);
  const [key,setKey]=useState<LayerKey>("photo"),[undo,setUndo]=useState<Design[]>([]),[redo,setRedo]=useState<Design[]>([]);
- const board=useRef<HTMLDivElement>(null),drag=useRef<{key:LayerKey;x:number;y:number;rect:LayerRect;before:Design}|null>(null);
+ const board=useRef<HTMLDivElement>(null),drag=useRef<{key:LayerKey;x:number;y:number;rect:LayerRect;before:Design;resize:boolean}|null>(null);
  const update=(next:Design)=>{setUndo(h=>[...h.slice(-29),structuredClone(design)]);setRedo([]);change(next);};
  const patch=(p:Partial<Design>)=>update({...design,...p});
- const move=(e:PointerEvent<HTMLButtonElement>,k:LayerKey)=>{e.preventDefault();setKey(k);e.currentTarget.setPointerCapture(e.pointerId);drag.current={key:k,x:e.clientX,y:e.clientY,rect:{...design.layers[k]},before:structuredClone(design)};};
- const onMove=(e:PointerEvent<HTMLButtonElement>)=>{const d=drag.current,b=board.current?.getBoundingClientRect();if(!d||!b)return;change({...design,layers:{...design.layers,[d.key]:clampLayer({...d.rect,x:d.rect.x+(e.clientX-d.x)/b.width,y:d.rect.y+(e.clientY-d.y)/b.height})}});};
+ const order=design.order??layerKeys;
+ const option=(layer:LayerKey)=>design.layerOptions?.[layer]??{};
+ const editOption=(layer:LayerKey,values:LayerOptions)=>patch({layerOptions:{...design.layerOptions,[layer]:{...option(layer),...values}}});
+ const arrange=(direction:number)=>{
+  const at=order.indexOf(key),to=Math.max(0,Math.min(order.length-1,at+direction));
+  if(at===to)return;
+  const next=[...order];
+  next.splice(at,1);
+  next.splice(to,0,key);
+  patch({order:next});
+ };
+ const move=(e:PointerEvent<HTMLButtonElement>,k:LayerKey,resize=false)=>{
+  e.preventDefault();
+  setKey(k);
+  if(option(k).locked)return;
+  e.currentTarget.setPointerCapture(e.pointerId);
+  drag.current={key:k,x:e.clientX,y:e.clientY,rect:{...design.layers[k]},before:structuredClone(design),resize};
+ };
+ const onMove=(e:PointerEvent<HTMLButtonElement>)=>{
+  const d=drag.current,b=board.current?.getBoundingClientRect();
+  if(!d||!b)return;
+  const dx=(e.clientX-d.x)/b.width,dy=(e.clientY-d.y)/b.height;
+  const next=d.resize?{...d.rect,w:Math.min(1-d.rect.x,d.rect.w+dx),h:Math.min(1-d.rect.y,d.rect.h+dy)}:{...d.rect,x:d.rect.x+dx,y:d.rect.y+dy};
+  change({...design,layers:{...design.layers,[d.key]:clampLayer(next)}});
+ };
  const end=()=>{if(drag.current){const b=drag.current.before;setUndo(h=>[...h.slice(-29),b]);setRedo([]);drag.current=null;}};
- return <section className="mp-editor"><h2>Design editor</h2><p>Drag a layer to move it; use numeric controls for size and position. Generate preview to refresh the finished artwork.</p>
- <div ref={board} className="mp-board" style={{aspectRatio:ratio,background:design.background}}>
+ const undoEdit=()=>{setRedo(h=>[...h,structuredClone(design)]);change(undo[undo.length-1]);setUndo(h=>h.slice(0,-1));};
+ const redoEdit=()=>{setUndo(h=>[...h,structuredClone(design)]);change(redo[redo.length-1]);setRedo(h=>h.slice(0,-1));};
+ const select=(layer:LayerKey)=>setKey(layer);
+ return <section className={"mp-editor"+(inspector&&!focus?"":" mp-inspector-closed")} aria-label="Canvas editor">
+ <div className="mp-canvas-toolbar" role="toolbar" aria-label="Canvas tools">
+  <button type="button" onClick={()=>setTab("layers")}>Select</button>
+  <button type="button" onClick={()=>openPanel("Text & WordArt")}>Text</button>
+  <button type="button" onClick={()=>openPanel("Text & WordArt")}>WordArt</button>
+  <button type="button" onClick={()=>openPanel("Product Photos")}>Image</button>
+  <button type="button" onClick={()=>openPanel("Background & Decorations")}>Background</button>
+  <button type="button" disabled={!undo.length} onClick={undoEdit}>Undo</button>
+  <button type="button" disabled={!redo.length} onClick={redoEdit}>Redo</button>
+  <button type="button" aria-label="Zoom out" onClick={()=>setZoom(Math.max(40,zoom-10))}>−</button>
+  <button type="button" aria-label="Zoom in" onClick={()=>setZoom(Math.min(160,zoom+10))}>+</button>
+  <button type="button" onClick={()=>{if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});else void stage.current?.requestFullscreen?.().catch(()=>{});}}>Fullscreen</button>
+  {!focus&&<button type="button" aria-expanded={inspector} onClick={()=>setInspector(!inspector)}>{inspector?"Hide inspector":"Show inspector"}</button>}
+ </div>
+ <div className="mp-stage" ref={stage}><div className="mp-board-slot">
+ <div ref={board} className="mp-board" style={{aspectRatio:ratio,background:design.background,width:"min("+zoom+"%, "+(zoom*7.2)+"px, max(220px, calc((100dvh - 255px) * "+(ratio*zoom/100)+")))"}}>
  {preview&&<img src={preview} alt="Last generated artwork" draggable={false}/>}
- {layerKeys.map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(key===k?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>setKey(k)}>{names[k]}</button>;})}
- </div><div className="mp-row"><button type="button" disabled={!undo.length} onClick={()=>{setRedo(h=>[...h,structuredClone(design)]);change(undo[undo.length-1]);setUndo(h=>h.slice(0,-1));}}>Undo</button><button type="button" disabled={!redo.length} onClick={()=>{setUndo(h=>[...h,structuredClone(design)]);change(redo[redo.length-1]);setRedo(h=>h.slice(0,-1));}}>Redo</button><button type="button" onClick={()=>update(structuredClone(initialDesign))}>Reset design</button></div>
- <label>Layer <select value={key} onChange={e=>setKey(e.target.value as LayerKey)}>{layerKeys.map(k=><option key={k} value={k}>{names[k]}</option>)}</select></label>
- <div className="mp-grid">{(["x","y","w","h"] as const).map(a=><label key={a}>{({x:"Left",y:"Top",w:"Width",h:"Height"})[a]} (%)<input type="number" min={0} max={100} step={1} value={Math.round(design.layers[key][a]*100)} onChange={e=>update({...design,layers:{...design.layers,[key]:clampLayer({...design.layers[key],[a]:Number(e.target.value)/100})}})}/></label>)}</div>
+ {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(key===k?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>setKey(k)}>{names[k]}</button>;})}
+ {!option(key).locked&&!option(key).hidden&&<button type="button" className="mp-resize" aria-label="Resize selected layer" style={{left:(design.layers[key].x+design.layers[key].w)*100+"%",top:(design.layers[key].y+design.layers[key].h)*100+"%"}} onPointerDown={e=>move(e,key,true)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}/>}
+ </div></div></div>
+ {inspector&&!focus&&<aside className="mp-inspector" aria-label="Layer inspector">
+  <div className="mp-inspector-tabs"><button type="button" aria-pressed={tab==="layers"} onClick={()=>setTab("layers")}>Layers</button><button type="button" aria-pressed={tab==="properties"} onClick={()=>setTab("properties")}>Properties</button></div>
+  {tab==="layers"?<div className="mp-layer-list">{[...order].reverse().map(k=><div className="mp-layer-row" key={k}>
+   <button type="button" aria-pressed={key===k} onClick={()=>select(k)}><span aria-hidden="true">{k==="photo"||k==="logo"?"▣":"T"}</span>{names[k]}</button>
+   <button type="button" aria-label={(option(k).hidden?"Show ":"Hide ")+names[k]} onClick={()=>editOption(k,{hidden:!option(k).hidden})}>{option(k).hidden?"○":"◉"}</button>
+   <button type="button" aria-label={(option(k).locked?"Unlock ":"Lock ")+names[k]} onClick={()=>editOption(k,{locked:!option(k).locked})}>{option(k).locked?"▣":"□"}</button>
+  </div>)}
+  <div className="mp-row"><button type="button" onClick={()=>arrange(1)}>Forward</button><button type="button" onClick={()=>arrange(-1)}>Backward</button></div></div>:<div className="mp-controls">
+  <h3>{names[key]}</h3>
+ <div className="mp-grid">{(["x","y","w","h"] as const).map(a=><label key={a}>{({x:"Left",y:"Top",w:"Width",h:"Height"})[a]} (%)<input type="number" min={0} max={100} step={1} disabled={option(key).locked} value={Math.round(design.layers[key][a]*100)} onChange={e=>update({...design,layers:{...design.layers,[key]:clampLayer({...design.layers[key],[a]:Number(e.target.value)/100})}})}/></label>)}</div>
+ <label>Rotation (°) <input type="number" min={-180} max={180} disabled={option(key).locked} value={option(key).rotation??0} onChange={e=>editOption(key,{rotation:Math.max(-180,Math.min(180,+e.target.value))})}/></label>
+ <label>Opacity (%) <input type="range" min={0} max={100} disabled={option(key).locked} value={(option(key).opacity??1)*100} onChange={e=>editOption(key,{opacity:+e.target.value/100})}/></label>
+ <button type="button" onClick={()=>update(structuredClone(initialDesign))}>Reset design</button></div>}</aside>}
+ {textTarget&&createPortal(<div className="mp-text-controls">
  <label>Campaign headline <textarea value={design.headline} maxLength={180} onChange={e=>patch({headline:e.target.value})}/></label>
  <label>Subtitle <input value={design.subtitle} maxLength={180} onChange={e=>patch({subtitle:e.target.value})}/></label>
  <label>Font family <select value={design.font} onChange={e=>patch({font:e.target.value})}>{fonts.map(f=><option key={f} style={{fontFamily:f}}>{f}</option>)}</select></label>
- <p style={{fontFamily:design.font,fontWeight:900,fontSize:24}}>MegaPost · ₱24,495</p>
- <div className="mp-grid">{(["ink","accent","background","wordartColor"] as const).map(k=><label key={k}>{({ink:"Text",accent:"Price panel",background:"Background",wordartColor:"WordArt"})[k]}<input type="color" value={design[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>
+ <p style={{fontFamily:design.font,fontWeight:900}}>MegaPost Studio</p>
+ <div className="mp-grid">{(["ink","accent","wordartColor"] as const).map(k=><label key={k}>{({ink:"Text",accent:"Price panel",wordartColor:"WordArt"})[k]}<input type="color" value={design[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>
  <label>Headline effect <select value={design.effect} onChange={e=>patch({effect:e.target.value as Design["effect"]})}><option value="flat">Flat</option><option value="shadow">Shadow</option><option value="outline">Outline</option></select></label>
  <label>Ready-made WordArt <select value={wordarts.includes(design.wordart)?design.wordart:""} onChange={e=>patch({wordart:e.target.value})}>{wordarts.map(w=><option key={w} value={w}>{w||"None"}</option>)}</select></label>
  <label>Custom WordArt <input maxLength={100} value={design.wordart} onChange={e=>patch({wordart:e.target.value})}/></label>
  <div className="mp-grid"><label>WordArt left (%) <input type="number" min={0} max={80} value={Math.round(design.wordartX*100)} onChange={e=>patch({wordartX:Math.min(.8,Math.max(0,+e.target.value/100))})}/></label><label>WordArt top (%) <input type="number" min={0} max={80} value={Math.round(design.wordartY*100)} onChange={e=>patch({wordartY:Math.min(.8,Math.max(0,+e.target.value/100))})}/></label></div>
+ </div>,textTarget)}
+ {backgroundTarget&&createPortal(<label>Background color <input type="color" value={design.background} onChange={e=>patch({background:e.target.value})}/></label>,backgroundTarget)}
  </section>;
 }

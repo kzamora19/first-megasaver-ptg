@@ -32,13 +32,17 @@ try{
  });
  const page=await ctx.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await page.goto(host+base+"studios/megapost/");
+ const studio=page.getByRole("navigation",{name:"MegaPost tools"});
+ const tool=name=>studio.getByRole("button",{name,exact:true}).click();
  await page.getByLabel("Exact product barcode").fill("00000528");
  await page.getByRole("button",{name:"Find active offers"}).click();
  await page.locator('input[name="offer"]').check();
+ await tool("Export Artwork");
  await page.getByRole("button",{name:"Refresh draft preview"}).click();
  await page.getByAltText("Last generated artwork").waitFor();
  assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false,"Unapproved offer cannot enter export queue");
  const data=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=240;c.height=160;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,240,160);x.fillStyle="#17364a";x.fillRect(30,30,180,100);x.fillStyle="#fff";x.fillRect(90,60,60,40);return c.toDataURL("image/png").split(",")[1];});
+ await tool("Product Photos");
  await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  const photo=page.getByAltText("Selected product cutout");await photo.waitFor();
  const alpha=await photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [x.getImageData(0,0,1,1).data[3],x.getImageData(110,80,1,1).data[3]];});
@@ -47,20 +51,26 @@ try{
  assert.ok((await photo.getAttribute("src")).startsWith("data:image/png"));
  await page.getByRole("button",{name:"Remove white background",exact:true}).click();
  await page.getByRole("button",{name:"Toggle sidebar"}).click();
+ await tool("Text & WordArt");
  await page.getByLabel("Campaign headline").fill("PAYDAY\nSULIT BUYS");
  await page.getByLabel("Ready-made WordArt").selectOption("SUPER SAVINGS");
+ await page.getByRole("button",{name:"Properties",exact:true}).click();
  await page.getByLabel("Left (%)",{exact:true}).fill("20");
+ await tool("Export Artwork");
  await page.getByRole("button",{name:"Refresh draft preview"}).click();
  await page.getByAltText("Last generated artwork").waitFor();
  await mkdir("megapost-test-artifacts",{recursive:true});
  await page.locator(".mp-board").screenshot({path:"megapost-test-artifacts/draft-editor.png"});
  approved=true;
+ await tool("Product Lookup");
  await page.getByRole("button",{name:"Find active offers"}).click();
  await page.getByText("Choose an active source with current advertising authorization.",{exact:true}).waitFor();
  await page.locator('input[name="offer"]').check();
  await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
+ await tool("Product Photos");
  await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic-reselected.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  try{await page.getByAltText("Selected product cutout").waitFor();}catch(e){console.error("Photo upload diagnostic:",(await page.locator("[role=status]").allTextContents()).join(" | "),errors);throw e;}
+ await tool("Export Artwork");
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
  await page.getByRole("button",{name:"Add to batch"}).click();
  await page.getByRole("button",{name:"Export image",exact:true}).waitFor();
@@ -86,14 +96,54 @@ try{
  assert.ok(pdf.split(/\r?\n/).includes("/Width 2160"));
  assert.ok(pdf.split(/\r?\n/).includes("/Height 2160"));
  await page.getByLabel("Project name").fill("Synthetic project");
+ await tool("Projects");
  await page.getByRole("button",{name:"Save to branch cloud"}).click();
  await page.getByText("Saved in your branch cloud workspace.",{exact:true}).waitFor();
  assert.equal(saved.document.branch,"STG");
  assert.ok(!("offer" in saved.document),"Project saves source identity, not cached private price");
  await page.getByRole("button",{name:"Retrieve cloud project"}).click();
  await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
+ await tool("Export Artwork");
  assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false);
+ await tool("Product Lookup");
+ await page.getByRole("button",{name:"Toggle sidebar"}).click();
+ await page.getByRole("button",{name:"Layers",exact:true}).click();
+ const inspector=page.getByRole("complementary",{name:"Layer inspector"});
+ await inspector.getByRole("button",{name:"Campaign title",exact:true}).click();
+ assert.equal(await page.locator(".mp-layer.selected").innerText(),"Campaign title");
+ await inspector.getByRole("button",{name:"Hide Campaign title"}).click();
+ assert.equal(await page.locator(".mp-layer").filter({hasText:"Campaign title"}).count(),0);
+ await inspector.getByRole("button",{name:"Show Campaign title"}).click();
+ await inspector.getByRole("button",{name:"Lock Campaign title"}).click();
+ await inspector.getByRole("button",{name:"Properties",exact:true}).click();
+ assert.equal(await page.getByLabel("Rotation (°)").isEnabled(),false);
+ await tool("Export Artwork");
+ await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
+ await page.getByRole("button",{name:"Generate preview",exact:true}).click();
+ await page.getByAltText("Approved promotion artwork preview").waitFor();
+ await tool("Product Lookup");
+ await inspector.getByRole("button",{name:"Layers",exact:true}).click();
+ await page.getByRole("button",{name:"Collapse editing panel"}).click();
+ await page.getByRole("button",{name:"Editing panel",exact:true}).click();
+ for(const [name,width,height] of [["desktop",1440,1000],["laptop",1100,780],["tablet",768,900],["mobile",390,844]]){
+  await page.setViewportSize({width,height});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+" layout must stay within viewport");
+  await page.getByRole("button",{name:"Focus mode"}).click();
+  assert.equal(await inspector.count(),0);
+  assert.ok(await page.locator(".mp-board").isVisible());
+  await page.getByRole("button",{name:"Focus mode"}).click();
+  if(width<850){
+   await page.getByRole("button",{name:"Collapse editing panel"}).click();
+   await page.getByRole("button",{name:"Hide inspector"}).click();
+  }
+  assert.equal(await page.getByRole("navigation",{name:"Branchline applications",exact:true}).count(),width<850?0:1);
+  await page.screenshot({path:"megapost-test-artifacts/workspace-"+name+".png",fullPage:true});
+  if(width<850){
+   await tool("Product Lookup");
+   await page.getByRole("button",{name:"Show inspector"}).click();
+  }
+ }
  assert.deepEqual(errors,[]);
- console.log("PASS actual MegaPost browser editor: source lookup, approval blocking, transparent cutout, WordArt, layer edits, verified PNG export and cloud project UI");
+ console.log("PASS actual MegaPost browser editor: source lookup, approval blocking, transparent cutout, WordArt, layer edits, verified PNG/JPEG/PDF export, cloud project UI and four viewport layouts");
  await ctx.close();
 }finally{await browser.close();}
