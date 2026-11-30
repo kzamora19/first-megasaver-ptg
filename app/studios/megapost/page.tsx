@@ -161,7 +161,7 @@ export default function MegaPostStudio(){
  const [branch,setBranch]=useState(""),[barcode,setBarcode]=useState(""),[offers,setOffers]=useState<ArtworkOffer[]>([]);
  const [selected,setSelected]=useState(""),[contact,setContact]=useState(""),[branchName,setBranchName]=useState("");
  const [template,setTemplate]=useState<Template>("payday"),[layout,setLayout]=useState<Layout>("square"),[photo,setPhoto]=useState(""),[freebie,setFreebie]=useState(""),[terms,setTerms]=useState("Subject to product availability and applicable promotion terms.");
- const [applicationsCollapsed,setApplicationsCollapsed]=useState(false);
+
  const [customSize,setCustomSize]=useState<CanvasSize>(defaultCustomSize);
  const [exportName,setExportName]=useState("");
  const [confirmed,setConfirmed]=useState(false),[queue,setQueue]=useState<Draft[]>([]),[preview,setPreview]=useState(""),[previewCaption,setPreviewCaption]=useState(""),[format,setFormat]=useState<ExportFormat>("png");
@@ -173,7 +173,7 @@ export default function MegaPostStudio(){
  useEffect(()=>{if(window.matchMedia("(max-width: 850px)").matches)setContextOpen(false);},[]);
  const openPanel=(name:StudioMenu)=>{setPanel(name);setContextOpen(true);setFocus(false);};
  const lock=useRef(false),session=useRef("");
- const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(24),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[appMenu,setAppMenu]=useState(false),[livePreview,setLivePreview]=useState("");
+ const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(24),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
  const [library,setLibrary]=useState<SharedPhotoResult>(),[librarySelection,setLibrarySelection]=useState("");
  const [libraryConfirmed,setLibraryConfirmed]=useState(false);
  function resetLibrary(){setLibrary(undefined);setLibrarySelection("");setLibraryConfirmed(false);setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);setSharedPhotos([]);setSharedSelection("");setSharedConfirmed(false);setImageSource("");}
@@ -375,17 +375,13 @@ export default function MegaPostStudio(){
  return <main className={"mp-shell"+(focus?" mp-focus":"")}>
   <header className="mp-header">
    <a className="mp-brand-home" href="/branchline/apps/" aria-label="Branchline Workspace Home"><img src={withBasePath("/icons/r6/Approved.branchline.png")} alt=""/></a>
-   <button type="button" className="mp-brand-button" aria-label={appMenu?"Close application list":"Open application list"} aria-controls="mp-applications" aria-expanded={appMenu} onClick={()=>setAppMenu(!appMenu)}><img src={withBasePath("/icons/r6/Approved.branchline.png")} alt=""/></button>
    <a className="mp-wordmark" href="/branchline/apps/"><img src={withBasePath("/icons/r6/BranchlineWordartFull.png")} alt="Branchline Workspace"/></a>
    <img className="mp-megasaver" src={withBasePath("/icons/r6/FirstMegasaverHeader.png")} alt="1st Megasaver"/>
+   <nav className="mp-header-apps" aria-label="Branchline applications">
+    {applications.map(app=><a key={app.name} href={app.href} title={app.name} aria-label={"Open "+app.name} aria-current={app.name==="MegaPost Studio"?"page":undefined}><img src={withBasePath("/icons/"+app.icon)} alt=""/></a>)}
+   </nav>
    <details className="mp-account"><summary><strong>{account.displayName||account.username}</strong><small>{account.legacyRole||account.role}</small></summary><LogoutButton/></details>
   </header>
-  <nav id="mp-applications" className={"mp-app-rail"+(applicationsCollapsed?" mp-app-compact":"")+(appMenu?" mp-app-open":"")} aria-label="Branchline applications" onKeyDown={event=>{if(event.key==="Escape"&&appMenu){setAppMenu(false);document.querySelector<HTMLButtonElement>(".mp-brand-button")?.focus();}}}>
-   <button className="mp-app-collapse" aria-label={applicationsCollapsed?"Expand application sidebar":"Collapse application sidebar"} aria-expanded={!applicationsCollapsed} onClick={()=>setApplicationsCollapsed(!applicationsCollapsed)}><span aria-hidden="true">{applicationsCollapsed?"»":"«"}</span><span className="mp-app-label">Applications</span></button>
-   <a href="/branchline/apps/" title="Workspace Home" aria-label="Workspace Home"><span className="mp-app-home-icon" aria-hidden="true">⌂</span><span className="mp-app-label">Workspace Home</span></a>
-   {applications.map(app=><a key={app.name} href={app.href} title={app.name} aria-label={"Open "+app.name} aria-current={app.name==="MegaPost Studio"?"page":undefined} onClick={event=>{if(app.name==="MegaPost Studio"){event.preventDefault();setAppMenu(false);}}}><img src={withBasePath("/icons/"+app.icon)} alt=""/><span className="mp-app-label">{app.name}</span></a>)}
-  </nav>
-  {appMenu&&<button type="button" className="mp-app-backdrop" aria-label="Dismiss application list" onClick={()=>setAppMenu(false)}/>}
   <nav className={"mp-sidebar "+(sidebar?"expanded":"")} aria-label="MegaPost tools">
    <button type="button" onClick={()=>setSidebar(!sidebar)} aria-label="Toggle sidebar" aria-expanded={sidebar}><span>☰</span>{sidebar&&"Studio tools"}</button>
    {studioMenus.map(([name,icon])=><button type="button" key={name} title={name} aria-label={name} aria-pressed={panel===name} className={panel===name?"active":""} onClick={()=>openPanel(name)}><span aria-hidden="true">{icon}</span>{sidebar&&name}</button>)}
