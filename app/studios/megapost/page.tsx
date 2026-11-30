@@ -275,6 +275,22 @@ export default function MegaPostStudio(){
    if(!result.products.length)setMessage("No catalog products match this search.");
   });
  }
+ async function authorizeAdvertising(fields:FormData){
+  if(account?.role!=="SYSTEM_ADMIN"||!offer||historical||offer.price_conflict)return;
+  const price=Number(fields.get("price")),evidence=String(fields.get("evidence")??"").trim();
+  if(!Number.isFinite(price)||price<=0||price>9999999999.99||Math.abs(price-Math.round(price*100)/100)>1e-8||!evidence){
+   setMessage("Enter the verified customer-facing price and its memo evidence.");return;
+  }
+  await task(async()=>{
+   const result=await invokePtgData("ptg-memos",{action:"registry-ad-approval",offerId:offer.offer_id,branchCode:branch.trim(),price,evidence,decision:"approve"},AbortSignal.timeout(20000));
+   if(!result.ok)throw Error(typeof result.message==="string"?result.message:"Advertising approval failed.");
+   invalidate();
+   const rows=await candidates(offer.barcode,branch.trim());
+   setOffers(rows);
+   if(!validApproval(rows.find(row=>row.offer_id===offer.offer_id),philippineToday()))throw Error("The offer is still unavailable for export. Review the current memo and approval.");
+   setMessage("Advertising price approved. Review the artwork before exporting.");
+  });
+ }
  async function upload(file:File|undefined){
   if(!file||!offer)return;
   if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>10*1024*1024){setMessage("Choose PNG, JPEG or WebP up to 10 MB.");return;}
@@ -408,6 +424,14 @@ export default function MegaPostStudio(){
     <p>{historical?"Historical draft":offer.price_conflict?"Price conflict":eligible?"Active promotion":"Requires verification"}</p>
     <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
     <p>{eligible?<>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong></>:"Draft only. Advertising authorization is required."}</p>
+    {account.role==="SYSTEM_ADMIN"&&!eligible&&!historical&&!offer.price_conflict&&<details key={offer.offer_id}>
+     <summary>Approve advertising price</summary>
+     <form className="mp-controls" onSubmit={event=>{event.preventDefault();void authorizeAdvertising(new FormData(event.currentTarget));}}>
+      <label>Verified customer-facing price (PHP) <input name="price" type="number" min="0.01" max="9999999999.99" step="0.01" required disabled={busy}/></label>
+      <label>Authorization evidence <textarea name="evidence" required maxLength={1000} placeholder="Memo reference, page and applicable price column" disabled={busy}/></label>
+      <button type="submit" className="admin-button" disabled={busy}>Approve and use this price</button>
+     </form>
+    </details>}
     <button type="button" onClick={()=>openPanel("Product Photos")}>Find product photo</button>
    </div>}
   </section>
