@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
-import {layerKeys,removeEdgeWhite,removeConnectedGap} from "@/lib/ptg/megapost-editor.mjs";
+import {layerKeys,removeEdgeWhite,removeConnectedGap,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
@@ -74,13 +74,31 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
  const baseline=y+(height-(bottom-top))/2-top;
  result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
 }
-async function cleanPhoto(src:string,tolerance:number){const img=await image(src),c=document.createElement("canvas");const factor=Math.min(1,2200/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*factor));c.height=Math.max(1,Math.round(img.naturalHeight*factor));const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(removeEdgeWhite(px.data,c.width,c.height,tolerance));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
+async function cleanPhoto(src:string,tolerance:number){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(smoothCutout(removeEdgeWhite(px.data,c.width,c.height,tolerance),c.width,c.height));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
 async function cleanGap(src:string,x:number,y:number,tolerance:number){
- const img=await image(src),c=document.createElement("canvas");const factor=Math.min(1,2200/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*factor));c.height=Math.max(1,Math.round(img.naturalHeight*factor));
+ const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;
  const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");
  ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);
- px.data.set(removeConnectedGap(px.data,c.width,c.height,Math.min(c.width-1,Math.max(0,Math.floor(x*c.width))),Math.min(c.height-1,Math.max(0,Math.floor(y*c.height))),tolerance));
+ px.data.set(smoothCutout(removeConnectedGap(px.data,c.width,c.height,Math.min(c.width-1,Math.max(0,Math.floor(x*c.width))),Math.min(c.height-1,Math.max(0,Math.floor(y*c.height))),tolerance),c.width,c.height));
  ctx.putImageData(px,0,0);return c.toDataURL("image/png");
+}
+function luminance(rgb:number[]){return rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);}
+function hexRGB(hex:string){return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));}
+function mixColor(hex:string,target:number[],amount:number){return "rgb("+hexRGB(hex).map((v,i)=>Math.round(v*(1-amount)+target[i]*amount)).join(",")+")";}
+function prepareBrand(img:HTMLImageElement){
+ const c=document.createElement("canvas"),f=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*f));c.height=Math.max(1,Math.round(img.naturalHeight*f));
+ const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return {source:img,ink:.5,opaque:true};
+ ctx.drawImage(img,0,0,c.width,c.height);
+ try{
+  const px=ctx.getImageData(0,0,c.width,c.height),data=px.data;
+  // Keep official logo artwork untouched except for its edge-connected matte.
+  const cleaned=removeEdgeWhite(data,c.width,c.height,6);
+  let count=0,total=0,opaque=0;
+  for(let i=0;i<cleaned.length;i+=4){if(cleaned[i+3]>220){opaque++;total+=luminance([cleaned[i],cleaned[i+1],cleaned[i+2]]);count++;}}
+  if(!count)return {source:img,ink:.5,opaque:true};
+  px.data.set(cleaned);ctx.putImageData(px,0,0);
+  return {source:c,ink:total/count,opaque:opaque/(c.width*c.height)>.93};
+ }catch{return {source:img,ink:.5,opaque:true};}
 }
 function visiblePhotoBounds(photo:HTMLImageElement){
  const w=photo.naturalWidth,h=photo.naturalHeight,full={x:0,y:0,w,h};
@@ -100,19 +118,20 @@ function visiblePhotoBounds(photo:HTMLImageElement){
 async function render(d:Draft,draftOnly=false,scale=1){
  const [w,h]=canvasSize(d.layout,d.customSize);const c=document.createElement("canvas");c.width=w*scale;c.height=h*scale;
  const ctx=c.getContext("2d");if(!ctx)throw Error("Canvas is unavailable.");
- ctx.scale(scale,scale);
+ ctx.scale(scale,scale);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
  const g=d.design;if(!validDesign(g))throw Error("Invalid design settings.");
  const logo=await image(withBasePath("/icons/r6/FirstMegasaverHeader.png"));const photo=d.photo?await image(d.photo):null;
  const brandArtwork=d.brandLogo?await image(d.brandLogo,true).catch(()=>null):null;
+ const preparedBrand=brandArtwork?prepareBrand(brandArtwork):null;
  let activeRect:Design["layers"][keyof Design["layers"]]|undefined;
  const rect=(k:keyof Design["layers"])=>{const a=activeRect??g.layers[k];return [a.x*w,a.y*h,a.w*w,a.h*h] as const;};
  const label=(k:keyof Design["layers"],v:string,size:number,color=g.ink,weight=800,align:"left"|"center"|"right"="center",effect="flat")=>{const [x,y,ww,hh]=rect(k);text(ctx,v,x+8,y+3,ww-16,hh-6,size,color,weight,g.font,effect,align);};
  if(g.backgroundMode==="solid"){
   ctx.fillStyle=g.background;ctx.fillRect(0,0,w,h);
  }else if(g.backgroundMode!=="transparent"){
-  const grad=ctx.createLinearGradient(0,0,w,h);grad.addColorStop(0,"#061943");grad.addColorStop(.47,g.background);grad.addColorStop(1,"#0876e6");ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
-  ctx.fillStyle="#1975ec44";ctx.beginPath();ctx.moveTo(0,h*.54);ctx.lineTo(w,0);ctx.lineTo(w,h*.075);ctx.lineTo(0,h*.64);ctx.fill();
-  ctx.fillStyle="#062b9a88";ctx.beginPath();ctx.ellipse(w*.55,h*.94,w*.75,h*.14,0,0,Math.PI*2);ctx.fill();
+  const grad=ctx.createLinearGradient(0,0,w,h);grad.addColorStop(0,mixColor(g.background,[0,0,0],.58));grad.addColorStop(.47,g.background);grad.addColorStop(1,mixColor(g.background,[255,255,255],.19));ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
+  ctx.fillStyle=mixColor(g.background,[255,255,255],.24);ctx.globalAlpha=.24;ctx.beginPath();ctx.moveTo(0,h*.54);ctx.lineTo(w,0);ctx.lineTo(w,h*.075);ctx.lineTo(0,h*.64);ctx.fill();ctx.globalAlpha=1;
+  ctx.fillStyle=mixColor(g.background,[0,0,0],.4);ctx.globalAlpha=.4;ctx.beginPath();ctx.ellipse(w*.55,h*.94,w*.75,h*.14,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
  }
  const layers:Record<keyof Design["layers"],()=>void>={
   logo:()=>{
@@ -132,17 +151,23 @@ async function render(d:Draft,draftOnly=false,scale=1){
    const [x,y,ww,hh]=rect("photo");
    // A platform is a reusable part of the photo layer, not baked into the photo.
    const cx=x+ww/2, cy=y+hh*.91, rx=ww*.48, ry=hh*.065;
+   const mode=g.photoBackdrop??"blend";
    ctx.save();
+   if(mode!=="cutout"){
    const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.max(ww,hh)*.55);
-   glow.addColorStop(0,"#a7e6ff66");glow.addColorStop(1,"#a7e6ff00");
-   ctx.fillStyle=glow;ctx.fillRect(x-ww*.1,y,ww*1.2,hh);
+   const tint=mixColor(g.background,[255,255,255],mode==="spotlight"?.65:.35);
+   glow.addColorStop(0,tint);glow.addColorStop(1,"transparent");
+   ctx.globalAlpha=mode==="spotlight"?.8:mode==="matched"?.20:.40;
+   ctx.fillStyle=glow;ctx.fillRect(x-ww*.1,y,ww*1.2,hh);ctx.globalAlpha=1;
+   if(mode==="matched"){const panel=ctx.createRadialGradient(cx,y+hh*.5,0,cx,y+hh*.5,Math.max(ww,hh)*.6);panel.addColorStop(0,mixColor(g.background,[255,255,255],.12));panel.addColorStop(1,"transparent");ctx.fillStyle=panel;ctx.fillRect(x,y,ww,hh); }
    const base=ctx.createLinearGradient(0,cy,0,cy+ry*2);
-   base.addColorStop(0,"#2877d5");base.addColorStop(1,"#071b4b");
+   base.addColorStop(0,mixColor(g.background,[255,255,255],.25));base.addColorStop(1,mixColor(g.background,[0,0,0],.65));
    ctx.fillStyle=base;ctx.beginPath();ctx.ellipse(cx,cy+ry*.65,rx,ry*1.1,0,0,Math.PI*2);ctx.fill();
    const top=ctx.createLinearGradient(0,cy-ry,0,cy+ry);
-   top.addColorStop(0,"#d5f2ff");top.addColorStop(1,"#438ad2");
+   top.addColorStop(0,mixColor(g.background,[255,255,255],.75));top.addColorStop(1,mixColor(g.background,[255,255,255],.25));
    ctx.fillStyle=top;ctx.beginPath();ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2);ctx.fill();
-   ctx.strokeStyle="#d3faff";ctx.lineWidth=Math.max(1,w*.002);ctx.stroke();
+   ctx.strokeStyle=mixColor(g.background,[255,255,255],.72);ctx.lineWidth=Math.max(1,w*.002);ctx.stroke();
+   }
    if(photo){
     const fill=g.layerOptions?.photo?.imageFit==="fill";
     const ph=hh*.84;
@@ -150,7 +175,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
     const b=visiblePhotoBounds(photo),f=fill?Math.max(ww/b.w,ph/b.h):Math.min(ww/b.w,ph/b.h);
     const iw=b.w*f,ih=b.h*f;
     ctx.save();ctx.beginPath();ctx.rect(x,y,ww,cy-y+1);ctx.clip();
-    ctx.shadowColor="#06194388";ctx.shadowBlur=Math.max(1,w*.008);ctx.shadowOffsetY=Math.max(1,w*.003);
+    if(mode!=="cutout"){ctx.shadowColor="#00000055";ctx.shadowBlur=Math.max(1,w*.006);ctx.shadowOffsetY=Math.max(1,w*.002);}
     ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
     ctx.restore();
    }
@@ -164,7 +189,15 @@ async function render(d:Draft,draftOnly=false,scale=1){
    if(brandArtwork){
     const [x,y,width,height]=rect("details");
     const logoHeight=height*.42;
-    fit(ctx,brandArtwork,x+8,y+3,Math.max(1,width-16),logoHeight);
+    const treatment=g.logoTreatment??"auto";
+    if(treatment==="original"||!preparedBrand){fit(ctx,brandArtwork,x+8,y+3,Math.max(1,width-16),logoHeight);}
+    else{
+     const source=preparedBrand.source,sw=source instanceof HTMLImageElement?source.naturalWidth:source.width,sh=source instanceof HTMLImageElement?source.naturalHeight:source.height;
+     const f=Math.min(Math.max(1,width-28)/sw,Math.max(1,logoHeight-12)/sh),iw=sw*f,ih=sh*f,lx=x+(width-iw)/2,ly=y+3+(logoHeight-ih)/2;
+     const tone=treatment==="auto"?(preparedBrand.opaque?"light":adaptiveLogoPanel(preparedBrand.ink,luminance(hexRGB(g.background)))):treatment;
+     if(tone!=="none"){ctx.fillStyle=tone==="light"?"#f7f9fc":"#182333";ctx.beginPath();ctx.roundRect(lx-6,ly-5,iw+12,ih+10,Math.min(12,ih*.18));ctx.fill();}
+     ctx.drawImage(source,lx,ly,iw,ih);
+    }
     text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","right",12);
    }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"right");
   },
@@ -677,6 +710,7 @@ export default function MegaPostStudio(){
     <div className="mp-site-results">{sitePhotos.map(p=><label key={p.original}><input type="radio" name="site-photo" checked={siteSelected===p.original} onChange={()=>{setSiteSelected(p.original);setSiteConfirmed(false);}}/><img src={p.preview} alt={p.title} loading="lazy" referrerPolicy="no-referrer"/><span>{p.title} · {p.match==="barcode"?"Exact barcode":"Model suggestion"}</span></label>)}</div>{!!sitePhotos.length&&<><label><input type="checkbox" checked={siteConfirmed} onChange={e=>setSiteConfirmed(e.target.checked)}/> I verified the exact product model.</label><button disabled={!siteConfirmed||!siteSelected} type="button" onClick={()=>void importURL(siteSelected)}>Use selected official photo</button></>}
     <a href={"https://www.1stmegasaver.com.ph/?s="+encodeURIComponent(offer.description)} target="_blank" rel="noopener noreferrer">Search official 1st Megasaver website (open product, then import its photo)</a>
     <label>Official image URL <input type="url" value={photoURL} onChange={e=>setPhotoURL(e.target.value)} placeholder="https://www.1stmegasaver.com.ph/..."/></label><button type="button" disabled={!photoURL.trim()} onClick={()=>void importURL()}>Import official image URL</button><small>If the official catalog or image service is unavailable, upload the exact product photo manually.</small>
+    <label>Photo background integration <select value={design.photoBackdrop??"blend"} onChange={e=>{setDesign(d=>({...d,photoBackdrop:e.target.value as Design["photoBackdrop"]}));invalidate();}}><option value="cutout">Transparent cutout</option><option value="blend">Blend with template</option><option value="matched">Template-matched fill</option><option value="spotlight">Soft spotlight / stage</option></select></label>
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Remove white background on import (optional)</label>
     <small>Safe cutout is enabled by default; the original is always retained. Compare the result or restore the original if any product detail is affected.</small>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
