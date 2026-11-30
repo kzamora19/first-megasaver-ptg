@@ -466,6 +466,31 @@ async function megaPostPhoto(origin:string,body:Record<string,unknown>){
  let binary="";for(let i=0;i<result.bytes.length;i+=16384)binary+=String.fromCharCode(...result.bytes.subarray(i,i+16384));
  return respond(origin,{ok:true,mime:result.type,base64:btoa(binary)});
 }
+async function megaPostResources(origin:string,session:ActiveSession,body:Record<string,unknown>){
+ const branch=typeof body.branchCode==="string"?body.branchCode.trim():"",action=String(body.operation||"");
+ if(!branch||branch.length>40)return respond(origin,fail("Select an authorized branch."),400);
+ let q=admin.from("branches").select("branch_code").eq("status","ACTIVE").eq("operational_status","ON").eq("branch_code",branch);
+ if(session.branchId)q=q.eq("id",session.branchId);
+ else if(session.role!=="SYSTEM_ADMIN")return respond(origin,fail("Assigned branch required."),403);
+ const {data:match,error:branchError}=await q.maybeSingle();
+ if(branchError||!match)return respond(origin,fail("Branch unavailable."),403);
+ const id=body.id===null||body.id===undefined?null:String(body.id);
+ if(id&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return respond(origin,fail("Invalid resource identity."),400);
+ const isProject=body.action==="megapost-project";
+ let args:Record<string,unknown>={p_actor:session.userId,p_branch:match.branch_code,p_action:action,p_id:id};
+ if(isProject){
+  if(!["list","get","save","delete"].includes(action))return respond(origin,fail("Invalid project action."),400);
+  args={...args,p_title:typeof body.title==="string"?body.title:null,p_revision:Number.isInteger(body.revision)?body.revision:null,p_document:body.document??null};
+  if(action==="save"&&JSON.stringify(body.document??null).length>5242880)return respond(origin,fail("Project exceeds 5 MB."),413);
+ }else{
+  if(!["list","get","save"].includes(action))return respond(origin,fail("Invalid photo action."),400);
+  args={...args,p_barcode:typeof body.barcode==="string"?body.barcode:"",p_description:typeof body.description==="string"?body.description:"",p_original:typeof body.original==="string"?body.original:"",p_cutout:typeof body.cutout==="string"?body.cutout:"",p_source:typeof body.source==="string"?body.source:""};
+  if(String(args.p_original).length+String(args.p_cutout).length>4194304)return respond(origin,fail("Combined photo exceeds 4 MB."),413);
+ }
+ const {data,error}=await admin.rpc(isProject?"megapost_project_action":"megapost_photo_action",args);
+ if(error)return respond(origin,fail(error.code==="22023"||error.code==="42501"?error.message:"MegaPost resources unavailable."),error.code==="42501"?403:400);
+ return respond(origin,{ok:true,result:data});
+}
 function megaPostAllowed(session:ActiveSession){return !session.mustChangePassword&&(session.role==="SYSTEM_ADMIN"||session.role==="BRANCH_ADMIN"||(session.role==="BRANCH_USER"&&session.legacyRole.trim().toUpperCase()==="TEAM LEADER"));}
 
 // Private release switches fail closed on configuration or database failure.
@@ -495,6 +520,10 @@ Deno.serve(async request => {
       case "comparable-offers": return await comparableOffers(origin, session, body);
       case "registry-candidates": return await registryCandidates(origin, session, body);
       case "registry-print": return await registryPrintProduct(origin,session,body);
+      case "megapost-project":
+      case "megapost-shared-photo":
+        if(!megaPostAllowed(session)||!(await registryReleaseEnabled("megapost")))return respond(origin,fail("Studio access required."),403);
+        return await megaPostResources(origin,session,body);
       case "megapost-official-search":
       case "megapost-official-image":
         if(!megaPostAllowed(session)||!(await registryReleaseEnabled("megapost")))return respond(origin,fail("Studio access required."),403);
