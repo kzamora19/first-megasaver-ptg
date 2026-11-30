@@ -11,7 +11,7 @@ try{
   await ctx.route("**/*",async route=>{
    const u=new URL(route.request().url());
    if(u.origin!==host)return route.abort();
-   if(u.pathname===base+"login/"||u.pathname===base+"studios/"||u.pathname==="/branchline/"){
+   if(u.pathname===base+"login/"||u.pathname===base+"studios/"||u.pathname===base+"studios/megapost/"||u.pathname==="/branchline/"){
     return route.fulfill({contentType:"text/html",body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><input aria-label="Draft"><button class="ptg-menu-toggle">Internal menu</button>'});
    }
    if(!u.pathname.startsWith(base))return route.fulfill({status:404,body:""});
@@ -26,14 +26,14 @@ try{
   await page.goto(host+base+"workspace/mobile/");
   const brand=page.locator(".mobile-workspace-brand");
   await brand.waitFor();
-  assert.ok(await page.locator(".mobile-workspace-home .mobile-workspace-choice").count()===4);
+  assert.ok(await page.locator(".mobile-workspace-home .mobile-workspace-choice").count()===5);
   // Open PTG; no permanent shortcut grid; only one parent app switcher.
   await page.locator(".mobile-workspace-home").getByRole("button",{name:/Price Tag Generator/}).click();
   await page.frameLocator('iframe[title="Price Tag Generator"]').getByRole("textbox",{name:"Draft"}).fill("unsaved");
   assert.equal(await page.locator("header nav").count(),0);
   assert.equal(await page.locator(".mobile-workspace-brand").count(),1);
   assert.equal(await page.frameLocator('iframe[title="Price Tag Generator"]').locator("html.bl-mobile-embedded").count(),1);
-  for(const name of ["Sales Tracker","MegaFrame Studio","MegaFlyer Studio","Price Tag Generator"]){
+  for(const name of ["Sales Tracker","MegaFrame Studio","MegaFlyer Studio","MegaPost Studio","Price Tag Generator"]){
    await brand.click();
    await page.locator("#mobile-app-list").getByRole("button",{name:new RegExp(name)}).click();
    await page.locator('iframe[title="'+name+'"]').waitFor({state:"visible"});
@@ -46,7 +46,7 @@ try{
   assert.ok(header.height<=64,"Compact primary header");
   assert.equal(await page.locator(".mobile-workspace").evaluate(e=>getComputedStyle(e).position),"fixed");
   assert.equal(await page.locator(".mobile-workspace-header").evaluate(e=>Math.round(e.getBoundingClientRect().top)),0);
-  console.log("PASS actual exported mobile workspace",viewport.width,"four app choices, single switcher, no shortcuts, frame draft retained");
+  console.log("PASS actual exported mobile workspace",viewport.width,"five app choices, single switcher, no shortcuts, frame draft retained");
   await ctx.close();
  }
  // Exercise the actual PTG CSS against the sidebar/header DOM contract. These
@@ -56,7 +56,7 @@ try{
  for(const width of [390,1440]){
   const page=await browser.newPage({viewport:{width,height:820}});
   await page.route("**/*",route=>route.abort());
-  await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+globalCss+'\n'+officialCss+'</style><div class="ptg-unified-host ptg-web-r6"><nav class="ptg-universal-app-rail"><button class="ptg-official-brand-logo">Brand</button><span class="ptg-r6-wordmark">Branchline.</span><div class="ptg-r6-megasaver">1st Megasaver</div><a class="ptg-official-app-choice">PTG</a><a class="ptg-official-app-choice">Sales</a><a class="ptg-official-app-choice">Frame</a><a class="ptg-official-app-choice">Flyer</a><details class="ptg-r6-account"><summary>Account</summary></details></nav><div class="ptg-app"><aside class="ptg-sidebar" data-menu-open="true"><div class="ptg-sidebar-header"><a class="ptg-brand"><span class="ptg-brand-lockup"><img class="ptg-brand-wide-logo" alt=""><small>PRICE TAG GENERATOR</small></span></a><button class="ptg-menu-toggle">☰</button></div><div class="ptg-sidebar-content"><div class="ptg-sidebar-menu"><nav><a class="ptg-nav-item active"><span class="ptg-nav-icon">⌕</span><span class="ptg-nav-text">Product Search &amp; Queue</span></a></nav></div></div></aside><div class="ptg-workspace-content">Workspace</div></div></div>');
+  await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+globalCss+'\n'+officialCss+'</style><div class="ptg-unified-host ptg-web-r6"><nav class="ptg-universal-app-rail"><button class="ptg-official-brand-logo">Brand</button><span class="ptg-r6-wordmark">Branchline.</span><div class="ptg-r6-megasaver">1st Megasaver</div><a class="ptg-official-app-choice">PTG</a><a class="ptg-official-app-choice">Sales</a><a class="ptg-official-app-choice">Frame</a><a class="ptg-official-app-choice">Flyer</a><a class="ptg-official-app-choice">Post</a><details class="ptg-r6-account"><summary>Account</summary></details></nav><div class="ptg-app"><aside class="ptg-sidebar" data-menu-open="true"><div class="ptg-sidebar-header"><a class="ptg-brand"><span class="ptg-brand-lockup"><img class="ptg-brand-wide-logo" alt=""><small>PRICE TAG GENERATOR</small></span></a><button class="ptg-menu-toggle">☰</button></div><div class="ptg-sidebar-content"><div class="ptg-sidebar-menu"><nav><a class="ptg-nav-item active"><span class="ptg-nav-icon">⌕</span><span class="ptg-nav-text">Product Search &amp; Queue</span></a></nav></div></div></aside><div class="ptg-workspace-content">Workspace</div></div></div>');
   const text=page.locator(".ptg-nav-text");const bounds=await text.boundingBox();
   assert.ok(bounds.width>100,"Menu text uses available width rather than icon dimensions");
   if(width===1440){
