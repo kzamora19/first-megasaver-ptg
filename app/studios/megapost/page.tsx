@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import Editor,{initialDesign,validDesign,type Design} from "./editor";
+import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
 import {layerKeys,removeEdgeWhite} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import Link from "next/link";
@@ -165,13 +165,29 @@ async function render(d:Draft,draftOnly=false,scale=1){
    const showSrp=typeof srp==="number"&&srp>0;
    const srpWidth=showSrp?ww*.34:0;
    const fmt=(n:number)=>new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP",minimumFractionDigits:Number.isInteger(n)?0:2}).format(n);
-   ctx.save();ctx.beginPath();ctx.roundRect(x,y,ww,hh,hh/2);ctx.clip();
-   if(showSrp){ctx.fillStyle="#fff";ctx.fillRect(x,y,srpWidth,hh);}
-   ctx.fillStyle=g.accent;ctx.fillRect(x+srpWidth,y,ww-srpWidth,hh);ctx.restore();
-   if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.08,srpWidth-18,hh*.84,Math.min(w*.037,hh*.34),"#111111",900,g.font);
+   const p=priceStyleOf(g),radius=Math.min(ww/2,hh/2*p.radius/100);
+   function fillPart(px:number,pw:number,mode:string,start:string,end:string){
+    if(mode==="transparent")return;
+    if(mode==="gradient"){const gradient=ctx.createLinearGradient(0,y,0,y+hh);gradient.addColorStop(0,start);gradient.addColorStop(1,end);ctx.fillStyle=gradient;}
+    else ctx.fillStyle=start;
+    ctx.fillRect(px,y,pw,hh);
+   }
+   function contrast(mode:string,start:string,end:string,manual:string){
+    if(!p.autoContrast)return manual;
+    const colors=mode==="transparent"?[g.background]:mode==="gradient"?[start,end]:[start];
+    const luminance=(hex:string)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+    const values=colors.map(luminance);
+    const dark=Math.min(...values.map(v=>(v+.05)/.05)),light=Math.min(...values.map(v=>1.05/(v+.05)));
+    return dark>=light?"#000000":"#ffffff";
+   }
+   ctx.save();ctx.beginPath();ctx.roundRect(x,y,ww,hh,radius);ctx.clip();
+   if(showSrp)fillPart(x,srpWidth,p.srpMode,p.srpBackground,p.srpGradient);
+   fillPart(x+srpWidth,ww-srpWidth,p.promoMode,p.promoBackground,p.promoGradient);ctx.restore();
+   if(p.borderWidth>0){ctx.save();ctx.strokeStyle=p.borderColor;ctx.lineWidth=Math.min(p.borderWidth*w/1080,hh/3);const inset=ctx.lineWidth/2;ctx.beginPath();ctx.roundRect(x+inset,y+inset,ww-2*inset,hh-2*inset,Math.max(0,radius-inset));ctx.stroke();ctx.restore();}
+   if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.08,srpWidth-18,hh*.84,Math.min(w*.037,hh*.34)*p.srpSize/100,contrast(p.srpMode,p.srpBackground,p.srpGradient,p.srpText),900,g.font);
    const amount=selectedPromoPrice(d.offer,philippineToday());
    const price=amount!==null?"PROMO PRICE: "+fmt(amount):d.offer.valid_from?"PRICE AWAITING VERIFICATION":"NO PROMOTION PRICE";
-   text(ctx,price,x+srpWidth+10,y+hh*.08,ww-srpWidth-20,hh*.84,Math.min(w*.065,hh*.63),"#ffffff",900,g.font);
+   text(ctx,price,x+srpWidth+10,y+hh*.08,ww-srpWidth-20,hh*.84,Math.min(w*.065,hh*.63)*p.promoSize/100,contrast(p.promoMode,p.promoBackground,p.promoGradient,p.promoText),900,g.font);
   },
   footer:()=>{
    const [x,y,width,height]=rect("footer");
