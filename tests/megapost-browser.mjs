@@ -75,6 +75,16 @@ try{
  await page.getByRole("button",{name:"Undo gap cleanup",exact:true}).click();
  assert.deepEqual(await readAlpha(),[0,255,255],"Undo restores the preceding alpha mask");
  await page.getByRole("button",{name:"Finish gap cleanup",exact:true}).click();
+ await page.getByRole("button",{name:"Precise product outline",exact:true}).click();
+ const outline=page.getByRole("button",{name:"Mark product outline",exact:true});
+ const bounds=await outline.boundingBox();
+ for(const [x,y] of [[.1,.15],[.9,.15],[.9,.85],[.1,.85]])await outline.click({position:{x:bounds.width*x,y:bounds.height*y}});
+ await page.getByRole("button",{name:"Apply product outline",exact:true}).click();
+ await page.getByText("Product outline applied from the original photo.",{exact:true}).waitFor();
+ assert.deepEqual(await readAlpha(),[0,255,255],"Original photo outline preserves the white casing and clips only the outside");
+ await page.getByRole("button",{name:"Undo gap cleanup",exact:true}).click();
+ assert.deepEqual(await readAlpha(),[0,255,255]);
+
  await page.getByRole("button",{name:"Restore original"}).click();
  const dropZone=page.getByLabel("Drop or paste a product photo");
  await dropZone.evaluate((target)=>{

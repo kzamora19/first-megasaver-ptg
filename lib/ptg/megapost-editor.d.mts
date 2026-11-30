@@ -5,3 +5,5 @@ export function removeConnectedGap(data:Uint8ClampedArray,w:number,h:number,x:nu
 export function smoothCutout(data:Uint8ClampedArray,w:number,h:number):Uint8ClampedArray;
 export function photoWorkingSize(w:number,h:number):[number,number];
 export function adaptiveLogoPanel(inkLuminance:number,backgroundLuminance:number):"none"|"light"|"dark";
+
+export function preserveWhiteCutout(data:Uint8ClampedArray,w:number,h:number,tolerance?:number):Uint8ClampedArray;
