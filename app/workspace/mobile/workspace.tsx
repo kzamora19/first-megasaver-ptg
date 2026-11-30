@@ -13,6 +13,7 @@ const apps = [
   { key: "megaframe", name: "MegaFrame Studio", icon: "megaframe-studio", summary: "Photo frames and collages", src: withBasePath("/studios/?studio=megaframe") },
   { key: "flyer", name: "MegaFlyer Studio", icon: "flyer-studio", summary: "Promotional artwork and flyers", src: withBasePath("/studios/?studio=flyer") },
   { key: "megapost", name: "MegaPost Studio", icon: "megapost-studio", summary: "Product social media advertisements", src: withBasePath("/studios/megapost/") },
+  { key: "desk", name: "Data Desk", icon: "data-desk", summary: "Authorized data management and imports", src: withBasePath("/data-desk/") },
 ] as const;
 type App = (typeof apps)[number]["key"];
 
@@ -36,7 +37,8 @@ function applicationForLink(anchor: HTMLAnchorElement): App | undefined {
   const path = target.pathname.replace(/\/$/, "");
   const base = withBasePath("/").replace(/\/$/, "");
   if (path === "/branchline") return "sales";
-  if (path === base || path === base + "/login") return "ptg";
+  if (path === base || path === base + "/login" || path === base + "/products") return "ptg";
+  if (path === base + "/data-desk") return "desk";
   if (path === base + "/studios/megapost") return "megapost";
   if (path === base + "/studios") {
     if (target.searchParams.get("studio") === "megaframe") return "megaframe";
@@ -56,7 +58,7 @@ function wireAppNavigation(frame: HTMLIFrameElement, open: (app: App) => void) {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const target = event.target as Element | null;
       const anchor = target?.closest?.("a");
-      if (!anchor || !anchor.closest(".mp-header, .ptg-universal-app-rail, .ptg-universal-drawer, .bl-app-rail, .bl-app-drawer")) return;
+      if (!anchor || !anchor.closest(".mp-header, .ptg-universal-app-rail, .ptg-universal-drawer, .bl-app-rail, .bl-app-drawer, .bl-protected-app-rail, .bl-protected-app-drawer")) return;
       const app = applicationForLink(anchor);
       if (!app) return;
       event.preventDefault();
@@ -76,6 +78,11 @@ export default function MobileWorkspace() {
     setCurrent(app);
     setListOpen(false);
   }
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("app");
+    const app = apps.find(item => item.key === requested);
+    if(app)open(app.key);
+  }, []);
   // A logout or replaced PTG identity invalidates cached application frames.
   // Drafts remain on disk; never reveal the previous user's mounted document.
   useEffect(() => {
@@ -164,8 +171,13 @@ export default function MobileWorkspace() {
     <header className="mobile-workspace-header">
       <button type="button" className="mobile-workspace-brand" onClick={() => setListOpen(value=>!value)} aria-label={listOpen?"Close application list":"Open application list"} aria-expanded={listOpen} aria-controls="mobile-app-list">
         <img src={withBasePath("/icons/official/branchline.png")} width="34" height="34" alt="" />
-        <span>{apps.find(app=>app.key===current)?.name ?? "Branchline Workspace"}</span>
+        <span>Branchline Workspace</span>
       </button>
+      <div className="workspace-desktop-apps" aria-label="Workspace shortcuts">
+        {apps.map(app=><button key={app.key} type="button" title={app.name} aria-label={"Switch to "+app.name} aria-current={current===app.key?"page":undefined} onClick={()=>open(app.key)}>
+          <span className={"ptg-official-app-icon "+app.icon} aria-hidden="true"/><span>{app.name}</span>
+        </button>)}
+      </div>
     </header>
     <div className="mobile-workspace-content">
       {current === null && <section className="mobile-workspace-home">
