@@ -3,13 +3,15 @@ import {createPortal} from "react-dom";
 import {useEffect,useRef,useState,type PointerEvent} from "react";
 import {clampLayer,resizeLayer,layerKeys,layerDefaults,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
 type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number;aspectLocked?:boolean;imageFit?:"fit"|"fill"};
-export type Design={order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+export type BackgroundMode="gradient"|"solid"|"transparent";
+export type Design={backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export const fonts=["Arial Black","Arial","Impact","Georgia","Trebuchet MS","Verdana","Tahoma","Times New Roman","Courier New","Segoe UI","sans-serif","serif","cursive"];
 export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGER & BRIGHTER HOLIDAYS","CHRISTMAS SPECIALS","NEW ARRIVAL","PRICE DROP","GRAB IT NOW","LAST DAY SALE"];
 const names:Record<LayerKey,string>={logo:"Logo",headline:"Campaign title",subtitle:"Subtitle",period:"Promo period",photo:"Product photo",details:"Product details",price:"Price box",footer:"Footer / terms"};
 export function validDesign(d:unknown):d is Design{
  const v=d as Design;
+ if(v?.backgroundMode!==undefined&&!['gradient','solid','transparent'].includes(v.backgroundMode))return false;
  if(v?.order!==undefined&&(!Array.isArray(v.order)||v.order.length!==layerKeys.length||!layerKeys.every(key=>v.order?.includes(key))))return false;
  if(v?.layerOptions!==undefined){
   if(!v.layerOptions||typeof v.layerOptions!=="object"||Array.isArray(v.layerOptions))return false;
@@ -87,7 +89,7 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
   {!focus&&<button type="button" aria-expanded={inspector} onClick={()=>setInspector(!inspector)}>{inspector?"Hide inspector":"Show inspector"}</button>}
  </div>
  <div className="mp-stage" ref={stage}><div className="mp-board-slot">
- <div ref={board} className="mp-board" style={{aspectRatio:ratio,background:design.background,width:"min("+zoom+"%, "+(zoom*7.2)+"px, max(220px, calc((100dvh - 255px) * "+(ratio*zoom/100)+")))"}}>
+ <div ref={board} className={"mp-board"+(design.backgroundMode==="transparent"?" mp-alpha":"")} style={{aspectRatio:ratio,backgroundColor:design.backgroundMode==="transparent"?undefined:design.background,width:"min("+zoom+"%, "+(zoom*7.2)+"px, max(220px, calc((100dvh - 255px) * "+(ratio*zoom/100)+")))"}}>
  {preview&&<img src={preview} alt="Last generated artwork" draggable={false}/>}
  {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(key===k?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>setKey(k)}>{names[k]}</button>;})}
  {!option(key).locked&&!option(key).hidden&&<button type="button" className="mp-resize" aria-label="Resize selected layer" style={{left:(design.layers[key].x+design.layers[key].w)*100+"%",top:(design.layers[key].y+design.layers[key].h)*100+"%"}} onPointerDown={e=>move(e,key,true)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}/>}
@@ -118,6 +120,6 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  <label>Custom WordArt <input maxLength={100} value={design.wordart} onChange={e=>patch({wordart:e.target.value})}/></label>
  <div className="mp-grid"><label>WordArt left (%) <input type="number" min={0} max={80} value={Math.round(design.wordartX*100)} onChange={e=>patch({wordartX:Math.min(.8,Math.max(0,+e.target.value/100))})}/></label><label>WordArt top (%) <input type="number" min={0} max={80} value={Math.round(design.wordartY*100)} onChange={e=>patch({wordartY:Math.min(.8,Math.max(0,+e.target.value/100))})}/></label></div>
  </div>,textTarget)}
- {backgroundTarget&&createPortal(<label>Background color <input type="color" value={design.background} onChange={e=>patch({background:e.target.value})}/></label>,backgroundTarget)}
+ {backgroundTarget&&createPortal(<div className="mp-text-controls"><label>Background type <select value={design.backgroundMode??"gradient"} onChange={e=>patch({backgroundMode:e.target.value as BackgroundMode})}><option value="gradient">Gradient</option><option value="solid">Solid color</option><option value="transparent">Transparent</option></select></label>{design.backgroundMode!=="transparent"&&<label>Background color <input type="color" value={design.background} onChange={e=>patch({background:e.target.value})}/></label>}</div>,backgroundTarget)}
  </section>;
 }

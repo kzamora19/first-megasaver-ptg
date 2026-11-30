@@ -107,3 +107,6 @@
 body:has(.mp-shell)>.bl-startup-host{display:none}
 .mp-work button.mp-layer,.mp-work button.mp-layer:hover,.mp-work button.mp-layer.selected{color:transparent;text-shadow:none}
 .mp-photo-drop{padding:12px 8px;border:1px dashed #718fae;border-radius:6px;background:#f4f8fe;text-align:center}
+.mp-custom-size{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.mp-work .mp-custom-size input[type=number]{width:74px}
+.mp-board.mp-alpha{background:repeating-conic-gradient(#dce4ef 0 25%,#fff 0 50%) 0 0/20px 20px}
