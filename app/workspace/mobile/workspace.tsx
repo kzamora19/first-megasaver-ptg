@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import InstallApp from "@/components/install-app";
 import WebRelease from "@/components/web-release";
 import { withBasePath } from "@/lib/base-path";
+import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import "./workspace.css";
 
 const apps = [
@@ -55,7 +56,7 @@ function wireAppNavigation(frame: HTMLIFrameElement, open: (app: App) => void) {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const target = event.target as Element | null;
       const anchor = target?.closest?.("a");
-      if (!anchor || !anchor.closest(".mp-header, .ptg-universal-app-rail, .ptg-universal-drawer")) return;
+      if (!anchor || !anchor.closest(".mp-header, .ptg-universal-app-rail, .ptg-universal-drawer, .bl-app-rail, .bl-app-drawer")) return;
       const app = applicationForLink(anchor);
       if (!app) return;
       event.preventDefault();
@@ -75,6 +76,28 @@ export default function MobileWorkspace() {
     setCurrent(app);
     setListOpen(false);
   }
+  // A logout or replaced PTG identity invalidates cached application frames.
+  // Drafts remain on disk; never reveal the previous user's mounted document.
+  useEffect(() => {
+    let previous = getPtgAppSessionId();
+    const checkIdentity = () => {
+      const next = getPtgAppSessionId();
+      if (previous && previous !== next) {
+        setCurrent(null);
+        setOpened([]);
+        setListOpen(false);
+      }
+      previous = next;
+    };
+    window.addEventListener("storage", checkIdentity);
+    window.addEventListener("focus", checkIdentity);
+    const timer = window.setInterval(checkIdentity, 1000);
+    return () => {
+      window.removeEventListener("storage", checkIdentity);
+      window.removeEventListener("focus", checkIdentity);
+      window.clearInterval(timer);
+    };
+  }, []);
   // Relay only the existing public update button on the active same-origin
   // application document. The protected editor iframe stays opaque.
   useEffect(()=>{
