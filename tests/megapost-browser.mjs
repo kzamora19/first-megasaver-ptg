@@ -56,9 +56,11 @@ try{
  await page.locator(".mp-board").screenshot({path:"megapost-test-artifacts/draft-editor.png"});
  approved=true;
  await page.getByRole("button",{name:"Find active offers"}).click();
+ await page.getByText("Choose an active source with current advertising authorization.",{exact:true}).waitFor();
  await page.locator('input[name="offer"]').check();
- await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
- await page.getByAltText("Selected product cutout").waitFor();
+ await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
+ await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic-reselected.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ try{await page.getByAltText("Selected product cutout").waitFor();}catch(e){console.error("Photo upload diagnostic:",(await page.locator("[role=status]").allTextContents()).join(" | "),errors);throw e;}
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
  await page.getByRole("button",{name:"Add to batch"}).click();
  await page.getByRole("button",{name:"Export image",exact:true}).waitFor();
