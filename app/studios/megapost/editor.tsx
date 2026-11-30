@@ -1,6 +1,6 @@
 "use client";
 import {createPortal} from "react-dom";
-import {useEffect,useRef,useState,type PointerEvent} from "react";
+import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
 import {clampLayer,resizeLayer,layerKeys,layerDefaults,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
 type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number;aspectLocked?:boolean;imageFit?:"fit"|"fill"};
 export type BackgroundMode="gradient"|"solid"|"transparent";
@@ -30,6 +30,7 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  const [inspector,setInspector]=useState(true),[tab,setTab]=useState<"layers"|"properties">("layers");
  const [textTarget,setTextTarget]=useState<HTMLElement|null>(null),[backgroundTarget,setBackgroundTarget]=useState<HTMLElement|null>(null);
  const stage=useRef<HTMLDivElement>(null);
+ const draggedLayer=useRef<LayerKey|null>(null);
  useEffect(()=>{
   setTextTarget(document.getElementById("mp-text-controls"));
   setBackgroundTarget(document.getElementById("mp-background-controls"));
@@ -42,12 +43,12 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  const order=design.order??layerKeys;
  const option=(layer:LayerKey)=>design.layerOptions?.[layer]??{};
  const editOption=(layer:LayerKey,values:LayerOptions)=>patch({layerOptions:{...design.layerOptions,[layer]:{...option(layer),...values}}});
- const arrange=(direction:number)=>{
-  const at=order.indexOf(key),to=Math.max(0,Math.min(order.length-1,at+direction));
+ const arrange=(layer:LayerKey,to:number)=>{
+  const at=order.indexOf(layer);
   if(at===to)return;
   const next=[...order];
   next.splice(at,1);
-  next.splice(to,0,key);
+  next.splice(to,0,layer);
   patch({order:next});
  };
  const move=(e:PointerEvent<HTMLButtonElement>,k:LayerKey,resize=false)=>{
@@ -74,6 +75,38 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  const undoEdit=()=>{setRedo(h=>[...h,structuredClone(design)]);change(undo[undo.length-1]);setUndo(h=>h.slice(0,-1));};
  const redoEdit=()=>{setUndo(h=>[...h,structuredClone(design)]);change(redo[redo.length-1]);setRedo(h=>h.slice(0,-1));};
  const select=(layer:LayerKey)=>setKey(layer);
+ const selectedIndex=order.indexOf(key);
+ const align=(alignment:string)=>{
+  const rect=design.layers[key];
+  switch(alignment){
+   case "left": changeGeometry("x",0); break;
+   case "center": changeGeometry("x",(1-rect.w)/2); break;
+   case "right": changeGeometry("x",1-rect.w); break;
+   case "top": changeGeometry("y",0); break;
+   case "middle": changeGeometry("y",(1-rect.h)/2); break;
+   case "bottom": changeGeometry("y",1-rect.h); break;
+  }
+ };
+ const editWithKeyboard=(event:KeyboardEvent<HTMLButtonElement>,layer:LayerKey)=>{
+  if((event.ctrlKey||event.metaKey)&&!event.altKey){
+   const shortcut=event.key.toLowerCase();
+   if(shortcut==="z"||shortcut==="y"){
+    event.preventDefault();
+    if(shortcut==="y"||event.shiftKey){if(redo.length)redoEdit();}
+    else if(undo.length)undoEdit();
+   }
+   return;
+  }
+  const directions={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]} as const;
+  const direction=directions[event.key as keyof typeof directions];
+  if(!direction||option(layer).locked||option(layer).hidden||event.altKey)return;
+  event.preventDefault();
+  const rect=design.layers[layer],step=event.shiftKey?.05:.01;
+  const next=clampLayer({...rect,x:rect.x+direction[0]*step,y:rect.y+direction[1]*step});
+  if(next.x===rect.x&&next.y===rect.y)return;
+  setKey(layer);
+  update({...design,layers:{...design.layers,[layer]:next}});
+ };
  return <section className={"mp-editor"+(inspector&&!focus?"":" mp-inspector-closed")} aria-label="Canvas editor">
  <div className="mp-canvas-toolbar" role="toolbar" aria-label="Canvas tools">
   <button type="button" onClick={()=>setTab("layers")}>Select</button>
@@ -91,19 +124,26 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  <div className="mp-stage" ref={stage}><div className="mp-board-slot">
  <div ref={board} className={"mp-board"+(design.backgroundMode==="transparent"?" mp-alpha":"")} style={{aspectRatio:ratio,backgroundColor:design.backgroundMode==="transparent"?undefined:design.background,width:"min("+zoom+"%, "+(zoom*7.2)+"px, max(220px, calc((100dvh - 255px) * "+(ratio*zoom/100)+")))"}}>
  {preview&&<img src={preview} alt="Last generated artwork" draggable={false}/>}
- {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(key===k?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>setKey(k)}>{names[k]}</button>;})}
+ {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(key===k?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>setKey(k)} onKeyDown={e=>editWithKeyboard(e,k)} title={names[k]+": arrow keys move, Shift moves farther"}>{names[k]}</button>;})}
  {!option(key).locked&&!option(key).hidden&&<button type="button" className="mp-resize" aria-label="Resize selected layer" style={{left:(design.layers[key].x+design.layers[key].w)*100+"%",top:(design.layers[key].y+design.layers[key].h)*100+"%"}} onPointerDown={e=>move(e,key,true)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}/>}
  </div></div></div>
  {inspector&&!focus&&<aside className="mp-inspector" aria-label="Layer inspector">
   <div className="mp-inspector-tabs"><button type="button" aria-pressed={tab==="layers"} onClick={()=>setTab("layers")}>Layers</button><button type="button" aria-pressed={tab==="properties"} onClick={()=>setTab("properties")}>Properties</button></div>
-  {tab==="layers"?<div className="mp-layer-list">{[...order].reverse().map(k=><div className="mp-layer-row" key={k}>
-   <button type="button" aria-pressed={key===k} onClick={()=>select(k)}><span aria-hidden="true">{k==="photo"||k==="logo"?"▣":"T"}</span>{names[k]}</button>
+  {tab==="layers"?<div className="mp-layer-list">{[...order].reverse().map(k=><div className="mp-layer-row" key={k} onDragOver={e=>{if(draggedLayer.current)e.preventDefault();}} onDrop={e=>{e.preventDefault();const source=draggedLayer.current;draggedLayer.current=null;if(source)arrange(source,order.indexOf(k));}}>
+   <button type="button" aria-pressed={key===k} onClick={()=>select(k)} onKeyDown={e=>editWithKeyboard(e,k)}><span aria-hidden="true">{k==="photo"||k==="logo"?"▣":"T"}</span>{names[k]}</button>
    <button type="button" aria-label={(option(k).hidden?"Show ":"Hide ")+names[k]} onClick={()=>editOption(k,{hidden:!option(k).hidden})}>{option(k).hidden?"○":"◉"}</button>
    <button type="button" aria-label={(option(k).locked?"Unlock ":"Lock ")+names[k]} onClick={()=>editOption(k,{locked:!option(k).locked})}>{option(k).locked?"▣":"□"}</button>
+   <button type="button" draggable aria-label={"Drag "+names[k]+" to reorder"} onDragStart={e=>{draggedLayer.current=k;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",k);}} onDragEnd={()=>{draggedLayer.current=null;}}>⋮</button>
   </div>)}
-  <div className="mp-row"><button type="button" onClick={()=>arrange(1)}>Forward</button><button type="button" onClick={()=>arrange(-1)}>Backward</button></div></div>:<div className="mp-controls">
+  <div className="mp-row">
+   <button type="button" disabled={selectedIndex===order.length-1} onClick={()=>arrange(key,selectedIndex+1)}>Forward</button>
+   <button type="button" disabled={selectedIndex===0} onClick={()=>arrange(key,selectedIndex-1)}>Backward</button>
+   <button type="button" disabled={selectedIndex===order.length-1} onClick={()=>arrange(key,order.length-1)}>Bring to front</button>
+   <button type="button" disabled={selectedIndex===0} onClick={()=>arrange(key,0)}>Send to back</button>
+  </div></div>:<div className="mp-controls">
   <h3>{names[key]}</h3>
  <div className="mp-grid">{(["x","y","w","h"] as const).map(a=><label key={a}>{({x:"Left",y:"Top",w:"Width",h:"Height"})[a]} (%)<input type="number" min={0} max={100} step={1} disabled={option(key).locked} value={Math.round(design.layers[key][a]*100)} onChange={e=>changeGeometry(a,Number(e.target.value)/100)}/></label>)}</div>
+ <label>Align to canvas <select value="" disabled={option(key).locked} onChange={e=>align(e.target.value)}><option value="" disabled>Choose alignment</option><option value="left">Left</option><option value="center">Center horizontally</option><option value="right">Right</option><option value="top">Top</option><option value="middle">Center vertically</option><option value="bottom">Bottom</option></select></label>
  <label><input type="checkbox" checked={option(key).aspectLocked??false} disabled={option(key).locked} onChange={e=>editOption(key,{aspectLocked:e.target.checked})}/> Lock aspect ratio</label>
  {key==="photo"&&<label>Photo framing <select disabled={option(key).locked} value={option(key).imageFit??"fit"} onChange={e=>editOption(key,{imageFit:e.target.value as "fit"|"fill"})}><option value="fit">Fit entire photo</option><option value="fill">Fill and crop</option></select></label>}
  <label>Rotation (°) <input type="number" min={-180} max={180} disabled={option(key).locked} value={option(key).rotation??0} onChange={e=>editOption(key,{rotation:Math.max(-180,Math.min(180,+e.target.value))})}/></label>

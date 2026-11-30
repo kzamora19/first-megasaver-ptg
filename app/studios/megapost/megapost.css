@@ -92,11 +92,11 @@
 @media(max-width:850px){
  .mp-header{grid-template-columns:38px minmax(0,1fr) minmax(80px,120px);gap:6px;padding-inline:8px}.mp-header .mp-wordmark,.mp-app-links{display:none}.mp-header .mp-megasaver{height:38px;width:min(100%,170px)}.mp-header .mp-brand-button img{width:36px;height:36px}.mp-account{font-size:11px}
  .mp-workspace{display:block}.mp-context{position:absolute;z-index:4;top:38px;bottom:0;left:0;width:min(270px,100%);max-height:none;box-shadow:0 5px 15px #1027422e}.mp-open-context{margin-bottom:4px}
- .mp-editor{display:block;position:relative}.mp-canvas-toolbar{margin-bottom:4px}.mp-inspector{position:absolute;top:42px;right:0;max-width:min(190px,70%);max-height:calc(100% - 50px);z-index:3;box-shadow:0 4px 14px #10274232}
+ .mp-editor{grid-template-columns:minmax(0,1fr)}.mp-stage,.mp-inspector{grid-area:2/1}.mp-inspector{justify-self:end;align-self:start;width:min(190px,70%);max-height:60dvh;z-index:3;box-shadow:0 4px 14px #10274232}
 }
 @media(max-width:560px){.mp-shell{display:block}.mp-header{min-height:52px}.mp-app-drawer{top:52px}.mp-sidebar,.mp-sidebar.expanded{position:static;height:auto;width:100%;display:flex;overflow:auto;padding:3px 6px;gap:2px}.mp-sidebar button{flex:0 0 35px;justify-content:center}.mp-work{padding:4px}.mp-context{top:auto;bottom:0;width:100%;max-height:75%;border-radius:8px 8px 0 0}.mp-project-bar{gap:4px}.mp-studio-title{flex:0 0 100%}.mp-stage{min-height:270px}.mp-canvas-toolbar button{padding:4px 6px}.mp-status-bar{flex-wrap:wrap}}
 .mp-product-record{display:grid;gap:6px;padding:8px;border:1px solid var(--mp-line);border-radius:6px;background:#f5f9ff}
-.mp-layer-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px}
+.mp-layer-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:2px}
 .mp-layer-row button{padding-inline:4px;font-size:11px}
 .mp-layer-row button:first-child{overflow-wrap:anywhere}
 .mp-layer-list>.mp-row{padding:5px 2px}
