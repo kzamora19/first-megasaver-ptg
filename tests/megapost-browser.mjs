@@ -8,7 +8,7 @@ try{
  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block",acceptDownloads:true});
  await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-test-session"));
  const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
- let approved=false;let saved=null;let historical=false;let systemAdmin=false;let catalogOnly=false;
+ let approved=false;let saved=null;let historical=false;let systemAdmin=false;let catalogOnly=false;let conflictingBundle=false;
  const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"DEMO-55",brand:"DEMO",product_description:'55 inch UHD Smart TV',campaign:"PAYDAY SALE",category:"TV",memo_srp:32999,display_srp:32999,srp_source:"memo",valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false};
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  await ctx.route("**/*",async route=>{
@@ -18,7 +18,7 @@ try{
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
    const body=route.request().postDataJSON()||{};let payload={ok:true};
    if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:systemAdmin?"SYSTEM_ADMIN":"BRANCH_ADMIN",legacyRole:systemAdmin?"SYSTEM ADMIN":"BRANCH MANAGER",branchCode:systemAdmin?null:"STG",branchName:systemAdmin?null:"TEST BRANCH",mustChangePassword:false};
-   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;const row=body.barcode==="00000529"?{...offer,offer_id:"00000000-0000-0000-0000-000000000005",barcode:"00000529",description:"DEMO-65"}:offer;payload.offers=historical||catalogOnly?[]:[{...row,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
+   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;const row=body.barcode==="00000529"?{...offer,offer_id:"00000000-0000-0000-0000-000000000005",barcode:"00000529",description:"DEMO-65"}:offer;payload.offers=historical||catalogOnly?[]:conflictingBundle?(body.barcode==="00061500"?[1939,1869].map((price,i)=>({...offer,offer_id:"bundle-"+i,barcode:"00061500",description:"ASAHI bundle",campaign:"Pre-Christmas",source_file:"Synthetic bundle memo "+i+".pdf",tag_price:price,display_srp:2120,price_conflict:true,approval_id:null,advertised_price:null})):[]):[{...row,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
    else if(u.pathname.endsWith("/ptg-logos"))payload.logos={"aircon:DEMO":{url:"https://example.supabase.co/test-brand.png"}};
    else if(body.action==="registry-ad-approval"){assert.equal(systemAdmin,true);assert.equal(body.offerId,offer.offer_id);assert.equal(body.branchCode,"STG");assert.equal(body.price,24495);assert.equal(body.evidence,"Synthetic test.pdf, page 1, approved public price");approved=true;}
    else if(body.action==="registry-branches"){payload.branches=[{branch_code:"STG",branch_name:"Santiago"}];}
@@ -108,7 +108,7 @@ try{
  approved=true;
  await tool("Product Lookup");
  await page.getByRole("button",{name:"Find active offers"}).click();
- await page.getByText("Choose an active source with current advertising authorization.",{exact:true}).waitFor();
+ await page.getByText("Choose a PTG promotion. Conflicting or unapproved prices are for review only and cannot be exported.",{exact:true}).waitFor();
  await page.locator('input[name="offer"]').check();
  await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
  await tool("Product Photos");
@@ -325,6 +325,19 @@ try{
  await page.getByRole("button",{name:"Approve and use this price"}).click();
  await page.getByText("Advertising price approved. Review the artwork before exporting.",{exact:true}).waitFor();
  await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
+ conflictingBundle=true;
+ await page.getByLabel("Exact product barcode").fill("61500");
+ await page.getByRole("button",{name:"Find active offers"}).click();
+ await page.getByText("Choose a PTG promotion. Conflicting or unapproved prices are for review only and cannot be exported.",{exact:true}).waitFor();
+ assert.equal(await page.locator("input[name=offer]").count(),2);
+ await page.locator("input[name=offer]").first().check();
+ await page.getByText("Draft only. Resolve conflicting source prices before advertising approval.",{exact:true}).waitFor();
+ await page.getByText("PTG tagged price (reference)",{exact:true}).waitFor();
+ assert.equal(await page.getByText("Approve advertising price",{exact:true}).count(),0);
+ await tool("Export Artwork");
+ assert.equal(await page.getByRole("button",{name:"Export current artwork"}).isEnabled(),false);
+ await tool("Product Lookup");
+ conflictingBundle=false;
  catalogOnly=true;
  await page.getByLabel("Exact product barcode").fill("61500");
  await page.getByRole("button",{name:"Find active offers"}).click();
