@@ -35,6 +35,12 @@ try{
  await page.goto(host+base+"studios/megapost/");
  const studio=page.getByRole("navigation",{name:"MegaPost tools"});
  const tool=name=>studio.getByRole("button",{name,exact:true}).click();
+ const apps=page.getByRole("navigation",{name:"Branchline applications",exact:true});
+ assert.equal(await apps.getByRole("link",{name:"Open MegaPost Studio"}).getAttribute("aria-current"),"page");
+ await apps.getByRole("button",{name:"Collapse application sidebar"}).click();
+ assert.equal(await apps.getByRole("button",{name:"Expand application sidebar"}).getAttribute("aria-expanded"),"false");
+ assert.equal(await studio.getByRole("button",{name:"Toggle sidebar"}).getAttribute("aria-expanded"),"true");
+ await apps.getByRole("button",{name:"Expand application sidebar"}).click();
  await page.getByLabel("Exact product barcode").fill("00000528");
  await page.getByRole("button",{name:"Find active offers"}).click();
  await page.locator('input[name="offer"]').check();
@@ -214,7 +220,13 @@ try{
    await page.getByRole("button",{name:"Collapse editing panel"}).click();
    await page.getByRole("button",{name:"Hide inspector"}).click();
   }
-  assert.equal(await page.getByRole("navigation",{name:"Branchline applications",exact:true}).count(),width<850?0:1);
+  assert.equal(await apps.count(),width<850?0:1);
+  if(width<850){
+   await page.getByRole("button",{name:"Open application list"}).click();
+   assert.ok(await apps.getByRole("link",{name:"Open Data Desk"}).isVisible());
+   await apps.getByRole("link",{name:"Open Data Desk"}).press("Escape");
+   assert.equal(await apps.count(),0);
+  }
   await page.screenshot({path:"megapost-test-artifacts/workspace-"+name+".png",fullPage:true});
   if(width<850){
    await tool("Product Lookup");
