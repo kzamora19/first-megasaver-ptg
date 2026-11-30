@@ -49,7 +49,7 @@ try{
  await page.getByRole("button",{name:"Toggle sidebar"}).click();
  await page.getByLabel("Campaign headline").fill("PAYDAY\nSULIT BUYS");
  await page.getByLabel("Ready-made WordArt").selectOption("SUPER SAVINGS");
- await page.getByLabel("Left (%)").fill("20");
+ await page.getByLabel("Left (%)",{exact:true}).fill("20");
  await page.getByRole("button",{name:"Refresh draft preview"}).click();
  await page.getByAltText("Last generated artwork").waitFor();
  await mkdir("megapost-test-artifacts",{recursive:true});
