@@ -52,7 +52,7 @@ function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number
  ctx.restore();
 }
 // Measure actual glyph widths; reject overflowing content instead of clipping public terms.
-function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number,height:number,size:number,color:string,weight=700,font="Arial",effect="flat",align:"left"|"center"="center",minSize=18){
+function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number,height:number,size:number,color:string,weight=700,font="Arial",effect="flat",align:"left"|"center"|"right"="center",minSize=18){
  let result:string[]=[];let fs=Math.max(size,minSize);
  for(;fs>=minSize;fs-=2){
   ctx.font=weight+" "+fs+"px "+JSON.stringify(font)+", Arial, sans-serif";const words=value.trim().replace(/\n/g," \u0001 ").split(/\s+/),lines:string[]=[];let line="";
@@ -66,9 +66,28 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
   if(lines.length*fs*1.18<=height)break;
  }
  if(fs<minSize)throw Error("Artwork text is too long; shorten it before export.");
- ctx.save();ctx.textBaseline="top";ctx.textAlign=align;ctx.fillStyle=color;if(effect==="shadow"){ctx.shadowColor="#03163f";ctx.shadowBlur=4;ctx.shadowOffsetX=3;ctx.shadowOffsetY=5;}if(effect==="outline"){ctx.lineWidth=3;ctx.strokeStyle="#03163f";}result.forEach((line,i)=>{const xx=align==="left"?x:x+width/2,yy=y+i*fs*1.18;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
+ ctx.save();ctx.textBaseline="alphabetic";ctx.textAlign=align;ctx.fillStyle=color;if(effect==="shadow"){ctx.shadowColor="#03163f";ctx.shadowBlur=4;ctx.shadowOffsetX=3;ctx.shadowOffsetY=5;}if(effect==="outline"){ctx.lineWidth=3;ctx.strokeStyle="#03163f";}const step=fs*1.18;
+ const bounds=result.map((line,i)=>{const m=ctx.measureText(line);return {top:i*step-(m.actualBoundingBoxAscent||fs*.8),bottom:i*step+(m.actualBoundingBoxDescent||0)};});
+ const top=Math.min(...bounds.map(v=>v.top)),bottom=Math.max(...bounds.map(v=>v.bottom));
+ const baseline=y+(height-(bottom-top))/2-top;
+ result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
 }
 async function cleanPhoto(src:string,tolerance:number){const img=await image(src),c=document.createElement("canvas");const factor=Math.min(1,2200/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*factor));c.height=Math.max(1,Math.round(img.naturalHeight*factor));const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(removeEdgeWhite(px.data,c.width,c.height,tolerance));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
+function visiblePhotoBounds(photo:HTMLImageElement){
+ const w=photo.naturalWidth,h=photo.naturalHeight,full={x:0,y:0,w,h};
+ // Sample at bounded resolution to keep repeated preview generation responsive.
+ const c=document.createElement("canvas"),factor=Math.min(1,640/Math.max(w,h));
+ c.width=Math.max(1,Math.round(w*factor));c.height=Math.max(1,Math.round(h*factor));
+ const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return full;
+ ctx.drawImage(photo,0,0,c.width,c.height);
+ const px=ctx.getImageData(0,0,c.width,c.height).data;
+ let l=c.width,t=c.height,r=-1,b=-1;
+ for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(px[(y*c.width+x)*4+3]>12){l=Math.min(l,x);t=Math.min(t,y);r=Math.max(r,x);b=Math.max(b,y);}
+ if(r<l||b<t)return full;
+ // Small margin retains soft product edges and original shadows.
+ const left=Math.max(0,Math.floor((l-2)*w/c.width)),top=Math.max(0,Math.floor((t-2)*h/c.height));
+ return {x:left,y:top,w:Math.min(w,Math.ceil((r+3)*w/c.width))-left,h:Math.min(h,Math.ceil((b+3)*h/c.height))-top};
+}
 async function render(d:Draft,draftOnly=false,scale=1){
  const [w,h]=canvasSize(d.layout,d.customSize);const c=document.createElement("canvas");c.width=w*scale;c.height=h*scale;
  const ctx=c.getContext("2d");if(!ctx)throw Error("Canvas is unavailable.");
@@ -78,7 +97,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
  const brandArtwork=d.brandLogo?await image(d.brandLogo,true).catch(()=>null):null;
  let activeRect:Design["layers"][keyof Design["layers"]]|undefined;
  const rect=(k:keyof Design["layers"])=>{const a=activeRect??g.layers[k];return [a.x*w,a.y*h,a.w*w,a.h*h] as const;};
- const label=(k:keyof Design["layers"],v:string,size:number,color=g.ink,weight=800,align:"left"|"center"="center",effect="flat")=>{const [x,y,ww,hh]=rect(k);text(ctx,v,x+8,y+3,ww-16,hh-6,size,color,weight,g.font,effect,align);};
+ const label=(k:keyof Design["layers"],v:string,size:number,color=g.ink,weight=800,align:"left"|"center"|"right"="center",effect="flat")=>{const [x,y,ww,hh]=rect(k);text(ctx,v,x+8,y+3,ww-16,hh-6,size,color,weight,g.font,effect,align);};
  if(g.backgroundMode==="solid"){
   ctx.fillStyle=g.background;ctx.fillRect(0,0,w,h);
  }else if(g.backgroundMode!=="transparent"){
@@ -91,7 +110,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
    const [lx,ly,lw,lh]=rect("logo");fit(ctx,logo,lx,ly,lw,lh);
   },
   headline:()=>{
-   const [tx,ty,tw,th]=rect("headline");ctx.strokeStyle="#bcf5ff";ctx.lineWidth=3;ctx.beginPath();ctx.roundRect(tx-8,ty-12,tw+16,th+Math.max(26,h*.045),24);ctx.stroke();
+   const [tx,ty,tw,th]=rect("headline");ctx.strokeStyle="#bcf5ff";ctx.lineWidth=3;ctx.beginPath();ctx.roundRect(tx-8,ty-8,tw+16,th+16+(g.subtitle?Math.max(0,h*.038):0),24);ctx.stroke();
    label("headline",g.headline||d.offer.campaign||templates[d.template].headline,Math.min(w*.085,h*.09),g.ink,900,"center",g.effect);
   },
   subtitle:()=>{
@@ -117,11 +136,14 @@ async function render(d:Draft,draftOnly=false,scale=1){
    ctx.strokeStyle="#d3faff";ctx.lineWidth=Math.max(1,w*.002);ctx.stroke();
    if(photo){
     const fill=g.layerOptions?.photo?.imageFit==="fill";
-    const ph=hh*.89;
-    if(fill)fit(ctx,photo,x,y,ww,ph,true);
-    else {const f=Math.min(ww/photo.naturalWidth,ph/photo.naturalHeight),iw=photo.naturalWidth*f,ih=photo.naturalHeight*f;
-     ctx.shadowColor="#06194388";ctx.shadowBlur=Math.max(1,w*.008);ctx.shadowOffsetY=Math.max(1,w*.003);
-     ctx.drawImage(photo,cx-iw/2,cy-ih,iw,ih);}
+    const ph=hh*.84;
+    // Fit visible alpha bounds, not empty photo margins; the product base rests on the stage.
+    const b=visiblePhotoBounds(photo),f=fill?Math.max(ww/b.w,ph/b.h):Math.min(ww/b.w,ph/b.h);
+    const iw=b.w*f,ih=b.h*f;
+    ctx.save();ctx.beginPath();ctx.rect(x,y,ww,cy-y+1);ctx.clip();
+    ctx.shadowColor="#06194388";ctx.shadowBlur=Math.max(1,w*.008);ctx.shadowOffsetY=Math.max(1,w*.003);
+    ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
+    ctx.restore();
    }
    ctx.restore();
    if(!photo&&draftOnly){ctx.save();ctx.setLineDash([12,9]);ctx.strokeStyle="#c1e6ff";ctx.strokeRect(x,y,ww,hh*.82);ctx.restore();text(ctx,"PRODUCT PHOTO",x+8,y+hh*.35,ww-16,hh*.35,35,g.ink,800,g.font);}
@@ -134,8 +156,8 @@ async function render(d:Draft,draftOnly=false,scale=1){
     const [x,y,width,height]=rect("details");
     const logoHeight=height*.42;
     fit(ctx,brandArtwork,x+8,y+3,Math.max(1,width-16),logoHeight);
-    text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","left",12);
-   }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"left");
+    text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","right",12);
+   }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"right");
   },
   price:()=>{
    const [x,y,ww,hh]=rect("price");
@@ -146,9 +168,9 @@ async function render(d:Draft,draftOnly=false,scale=1){
    ctx.save();ctx.beginPath();ctx.roundRect(x,y,ww,hh,hh/2);ctx.clip();
    if(showSrp){ctx.fillStyle="#fff";ctx.fillRect(x,y,srpWidth,hh);}
    ctx.fillStyle=g.accent;ctx.fillRect(x+srpWidth,y,ww-srpWidth,hh);ctx.restore();
-   if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.17,srpWidth-18,hh*.78,Math.min(w*.037,hh*.34),"#111111",900,g.font);
+   if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.08,srpWidth-18,hh*.84,Math.min(w*.037,hh*.34),"#111111",900,g.font);
    const price=validApproval(d.offer,philippineToday())?"NOW: "+fmt(d.offer.advertised_price!):draftOnly&&typeof d.offer.tag_price==="number"&&d.offer.tag_price>0?"PTG TAG: "+fmt(d.offer.tag_price)+"\nFOR REVIEW ONLY":d.offer.valid_from?"PRICE AWAITING APPROVAL":"NO PROMOTION PRICE";
-   text(ctx,price,x+srpWidth+10,y+hh*.12,ww-srpWidth-20,hh*.83,Math.min(w*.065,hh*.63),"#ffffff",900,g.font);
+   text(ctx,price,x+srpWidth+10,y+hh*.08,ww-srpWidth-20,hh*.84,Math.min(w*.065,hh*.63),"#ffffff",900,g.font);
   },
   footer:()=>{
    const [x,y,width,height]=rect("footer");
@@ -218,7 +240,7 @@ export default function MegaPostStudio(){
  useEffect(()=>{if(window.matchMedia("(max-width: 850px)").matches)setContextOpen(false);},[]);
  const openPanel=(name:StudioMenu)=>{setPanel(name);setContextOpen(true);setFocus(false);};
  const lock=useRef(false),session=useRef("");
- const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(false),[tolerance,setTolerance]=useState(8),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
+ const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(8),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
  const [library,setLibrary]=useState<SharedPhotoResult>(),[librarySelection,setLibrarySelection]=useState("");
  const [libraryConfirmed,setLibraryConfirmed]=useState(false);
  function resetLibrary(){setLibrary(undefined);setLibrarySelection("");setLibraryConfirmed(false);setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);setSharedPhotos([]);setSharedSelection("");setSharedConfirmed(false);setImageSource("");}
@@ -548,7 +570,7 @@ export default function MegaPostStudio(){
     <a href={"https://www.1stmegasaver.com.ph/?s="+encodeURIComponent(offer.description)} target="_blank" rel="noopener noreferrer">Search official 1st Megasaver website (open product, then import its photo)</a>
     <label>Official image URL <input type="url" value={photoURL} onChange={e=>setPhotoURL(e.target.value)} placeholder="https://www.1stmegasaver.com.ph/..."/></label><button type="button" disabled={!photoURL.trim()} onClick={()=>void importURL()}>Import official image URL</button><small>If the official catalog or image service is unavailable, upload the exact product photo manually.</small>
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Remove white background on import (optional)</label>
-    <small>Imports keep the original by default. For white products, start with low sensitivity and compare the result with the original.</small>
+    <small>Safe cutout is enabled by default; the original is always retained. Compare the result or restore the original if any product detail is affected.</small>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance));invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);invalidate();}}>Restore original</button></div>
     {photo&&<img className="mp-photo" src={photo} alt="Selected product photo"/>}
     {original&&photo!==original&&<details><summary>Compare with original photo</summary><img className="mp-photo" src={original} alt="Original product photo"/></details>}
