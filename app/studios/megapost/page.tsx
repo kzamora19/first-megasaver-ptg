@@ -22,7 +22,7 @@ const isCustomSize=(value:unknown):value is CanvasSize=>Array.isArray(value)&&va
 const canvasSize=(layout:Layout,custom?:CanvasSize):CanvasSize=>layout==="custom"?custom??defaultCustomSize:layouts[layout];
 const studioMenus = [["Projects","▱"],["Templates","▧"],["Product Lookup","⌕"],["Product Photos","▣"],["Canvas & Layout","▤"],["Text & WordArt","T"],["Background & Decorations","◈"],["Branch Information","⌂"],["Export Artwork","↓"],["Settings","⚙"]] as const;
 type StudioMenu = (typeof studioMenus)[number][0];
-type SavedProject={version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
+type SavedProject={localUi?:{title:string;panel:StudioMenu;zoom:number;format:ExportFormat;scale:number;quality:number};version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
 function projectDb(){return new Promise<IDBDatabase>((resolve,reject)=>{const req=indexedDB.open("megapost-projects-v1",1);req.onupgradeneeded=()=>{req.result.createObjectStore("drafts");};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(Error("Local project storage unavailable."));});}
 async function projectAccess(key:string,value?:SavedProject){const db=await projectDb();try{return await new Promise<SavedProject|undefined>((resolve,reject)=>{const tx=db.transaction("drafts",value?"readwrite":"readonly"),store=tx.objectStore("drafts"),req=value?store.put(value,key):store.get(key);let result:SavedProject|undefined;req.onsuccess=()=>{if(!value)result=req.result;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(Error("Project storage failed."));tx.onabort=()=>reject(Error("Project storage aborted."));});}finally{db.close();}}
 type CloudProject={id:string;title:string;revision:number;updated_at:string;can_edit:boolean};
@@ -269,6 +269,7 @@ export default function MegaPostStudio(){
  const leaving=useRef(false);
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
  function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang};}
+ function localSnapshot():SavedProject{return {...snapshot(),localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
  function validateProject(p:SavedProject){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||!p.barcode||p.barcode.length>80||!p.offerId||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
  useEffect(()=>{
   if(!draftScope||!offer||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
@@ -276,10 +277,10 @@ export default function MegaPostStudio(){
   const timer=window.setTimeout(()=>{
    if(session.current!==getPtgAppSessionId())return;
    setSavedHint("Saving on this device…");
-   void projectAccess(draftScope,snapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
+   void projectAccess(draftScope,localSnapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
   },300);
   return()=>{current=false;window.clearTimeout(timer);};
- },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang]);
+ },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality]);
  useEffect(()=>{
   if(!account)return;
   let current=true;
@@ -332,7 +333,7 @@ export default function MegaPostStudio(){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage("");
   try{await checkAccount();await fn();}catch(e){setMessage(e instanceof Error?e.message:"MegaPost operation failed.");}finally{lock.current=false;setBusy(false);}
  }
- async function retrieveProject(p?:SavedProject){
+ async function retrieveProject(p?:SavedProject,restoreLocalUi=false){
   let restored=false;
   await task(async()=>{
    const v=p??await projectAccess(draftScope);
@@ -350,6 +351,15 @@ export default function MegaPostStudio(){
    setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
    setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
    invalidate();resetLibrary();
+   if(restoreLocalUi&&v.localUi){
+    const ui=v.localUi;
+    if(typeof ui.title==="string")setProjectTitle(ui.title.slice(0,100));
+    if(studioMenus.some(([name])=>name===ui.panel))setPanel(ui.panel);
+    if(Number.isFinite(ui.zoom)&&ui.zoom>=25&&ui.zoom<=200)setZoom(ui.zoom);
+    if(["png","jpg","pdf"].includes(ui.format))setFormat(ui.format);
+    if([1,2,3].includes(ui.scale))setExportScale(ui.scale);
+    if(Number.isFinite(ui.quality)&&ui.quality>=10&&ui.quality<=100)setJpegQuality(ui.quality);
+   }
    setMessage(active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
    restored=true;
   });
@@ -365,7 +375,7 @@ export default function MegaPostStudio(){
     const saved=await projectAccess(autoRecoverScope);
     if(!active||session.current!==getPtgAppSessionId())return;
     if(saved){
-     if(await retrieveProject(saved)){if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
+     if(await retrieveProject(saved,true)){if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
     }
    }catch{if(active)setSavedHint("Local recovery unavailable. Use Projects to retrieve a backup.");}
    finally{if(active)setRecoveredScope(autoRecoverScope);}
@@ -385,7 +395,7 @@ export default function MegaPostStudio(){
   leaving.current=true;
   try{
    if(session.current!==getPtgAppSessionId())throw Error("Session changed.");
-   await projectAccess(draftScope,snapshot());
+   await projectAccess(draftScope,localSnapshot());
   }catch{
    if(!window.confirm("Your current project could not be saved. Leave MegaPost anyway?")){leaving.current=false;return;}
   }
@@ -645,7 +655,7 @@ export default function MegaPostStudio(){
     <button className="admin-button" type="button" disabled={!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()||queue.length>=20} onClick={()=>void previewDraft(true)}>Add to batch</button>
    </section>
   {preview&&<section className="mp-controls" hidden={panel!=="Export Artwork"}><h3>Artwork preview</h3><img src={preview} alt="Approved promotion artwork preview" style={{width:"100%",maxWidth:500,height:"auto"}}/><textarea readOnly rows={9} value={previewCaption}/><button disabled={busy} onClick={()=>void navigator.clipboard.writeText(previewCaption).then(()=>setMessage("Caption copied.")).catch(()=>setMessage("Select caption text to copy."))}>Copy caption</button></section>}
-  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts are scoped to the signed-in account and selected branch on this device. Use a project backup to transfer to another device; price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||!offer||!draftScope} onClick={()=>void task(async()=>{await projectAccess(draftScope,snapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject()}>Retrieve saved project</button><button disabled={busy||!offer} onClick={()=>download(new Blob([JSON.stringify(snapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
+  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts are scoped to the signed-in account and selected branch on this device. Use a project backup to transfer to another device; price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||!offer||!draftScope} onClick={()=>void task(async()=>{await projectAccess(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||!offer} onClick={()=>download(new Blob([JSON.stringify(snapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
   <section className="mp-controls" id="mp-export" hidden={panel!=="Export Artwork"}><h3>Export queue ({queue.length}/20)</h3><p>Every export checks the live approval and date. Changed or expired promotions are blocked.</p>
    <label>File format <select disabled={busy} value={format} onChange={e=>setFormat(e.target.value as ExportFormat)}><option value="png">PNG</option><option value="jpg">JPEG</option><option value="pdf">PDF</option></select></label>
    {format==="jpg"&&(design.backgroundMode==="transparent"||queue.some(item=>item.design.backgroundMode==="transparent"))&&<p>Choose PNG or PDF to export artwork with a transparent background.</p>}
