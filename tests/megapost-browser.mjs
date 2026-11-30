@@ -67,6 +67,14 @@ try{
  await page.getByRole("button",{name:"Remove white background",exact:true}).click();
  await page.getByText("Compare with original photo",{exact:true}).waitFor();
  assert.deepEqual(await readAlpha(),[0,255,255],"Manual removal remains available");
+ await page.getByRole("button",{name:"Remove enclosed background",exact:true}).click();
+ const gapRect=await photo.boundingBox();
+ await photo.click({position:{x:gapRect.width*110/240,y:gapRect.height*80/160}});
+ await page.getByText("Selected background gap removed. Inspect the cutout or undo if necessary.",{exact:true}).waitFor();
+ assert.deepEqual(await readAlpha(),[0,0,255],"Selected enclosed gap clears without deleting nearby product detail");
+ await page.getByRole("button",{name:"Undo gap cleanup",exact:true}).click();
+ assert.deepEqual(await readAlpha(),[0,255,255],"Undo restores the preceding alpha mask");
+ await page.getByRole("button",{name:"Finish gap cleanup",exact:true}).click();
  await page.getByRole("button",{name:"Restore original"}).click();
  const dropZone=page.getByLabel("Drop or paste a product photo");
  await dropZone.evaluate((target)=>{
