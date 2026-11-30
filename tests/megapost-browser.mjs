@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import {chromium} from "playwright";
+import {readFile,stat,mkdir} from "node:fs/promises";
+import path from "node:path";
+const host="https://kzamora19.github.io",base="/first-megasaver-ptg/",dir=path.resolve("out");
+const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",args:["--no-sandbox"]});
+try{
+ const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block",acceptDownloads:true});
+ await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-test-session"));
+ const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+ let approved=false;let saved=null;
+ const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"DEMO-55",brand:"DEMO",product_description:'55 inch UHD Smart TV',campaign:"PAYDAY SALE",category:"TV",memo_srp:32999,display_srp:32999,srp_source:"memo",valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false};
+ const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"POST,OPTIONS","content-type":"application/json"};
+ await ctx.route("**/*",async route=>{
+  const u=new URL(route.request().url());
+  if(u.hostname==="example.supabase.co"){
+   if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
+   const body=route.request().postDataJSON()||{};let payload={ok:true};
+   if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:"BRANCH_ADMIN",legacyRole:"BRANCH MANAGER",branchCode:"STG",branchName:"TEST BRANCH",mustChangePassword:false};
+   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;payload.offers=[{...offer,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
+   else if(body.action==="megapost-project"){
+    if(body.operation==="save"){saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
+    else if(body.operation==="list")payload.result=saved?[saved]:[];
+    else if(body.operation==="get")payload.result=saved;
+   }else if(body.action==="megapost-shared-photo")payload.result=[];
+   else if(body.action==="megapost-official-search"){payload.photos=[];payload.match="barcode";}
+   return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});
+  }
+  if(u.origin!==host||!u.pathname.startsWith(base))return route.abort();
+  let f=path.resolve(dir,u.pathname.slice(base.length));if(!f.startsWith(dir+path.sep))return route.fulfill({status:404,body:""});
+  try{if((await stat(f)).isDirectory())f=path.join(f,"index.html");const bytes=await readFile(f);const type=f.endsWith(".html")?"text/html":f.endsWith(".js")?"application/javascript":f.endsWith(".css")?"text/css":f.endsWith(".json")?"application/json":f.endsWith(".png")?"image/png":f.endsWith(".svg")?"image/svg+xml":"application/octet-stream";return route.fulfill({status:200,contentType:type,body:bytes});}catch{return route.fulfill({status:404,body:""});}
+ });
+ const page=await ctx.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
+ await page.goto(host+base+"studios/megapost/");
+ await page.getByLabel("Exact product barcode").fill("00000528");
+ await page.getByRole("button",{name:"Find active offers"}).click();
+ await page.locator('input[name="offer"]').check();
+ await page.getByRole("button",{name:"Refresh draft preview"}).click();
+ await page.getByAltText("Last generated artwork").waitFor();
+ assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false,"Unapproved offer cannot enter export queue");
+ const data=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=240;c.height=160;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,240,160);x.fillStyle="#17364a";x.fillRect(30,30,180,100);x.fillStyle="#fff";x.fillRect(90,60,60,40);return c.toDataURL("image/png").split(",")[1];});
+ await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ const photo=page.getByAltText("Selected product cutout");await photo.waitFor();
+ const alpha=await photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [x.getImageData(0,0,1,1).data[3],x.getImageData(110,80,1,1).data[3]];});
+ assert.deepEqual(alpha,[0,255],"Outer white becomes transparent, enclosed white product detail stays");
+ await page.getByRole("button",{name:"Restore original"}).click();
+ assert.ok((await photo.getAttribute("src")).startsWith("data:image/png"));
+ await page.getByRole("button",{name:"Remove white background",exact:true}).click();
+ await page.getByRole("button",{name:"Toggle sidebar"}).click();
+ await page.getByLabel("Campaign headline").fill("PAYDAY\nSULIT BUYS");
+ await page.getByLabel("Ready-made WordArt").selectOption("SUPER SAVINGS");
+ await page.getByLabel("Left (%)").fill("20");
+ await page.getByRole("button",{name:"Refresh draft preview"}).click();
+ await page.getByAltText("Last generated artwork").waitFor();
+ await mkdir("megapost-test-artifacts",{recursive:true});
+ await page.locator(".mp-board").screenshot({path:"megapost-test-artifacts/draft-editor.png"});
+ approved=true;
+ await page.getByRole("button",{name:"Find active offers"}).click();
+ await page.locator('input[name="offer"]').check();
+ await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByAltText("Selected product cutout").waitFor();
+ await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
+ await page.getByRole("button",{name:"Add to batch"}).click();
+ await page.getByRole("button",{name:"Export image",exact:true}).waitFor();
+ const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"Export image",exact:true}).click()]);
+ await download.saveAs("megapost-test-artifacts/approved-square.png");
+ const png=await readFile("megapost-test-artifacts/approved-square.png");assert.equal(png.readUInt32BE(16),1080);assert.equal(png.readUInt32BE(20),1080);
+ await page.getByLabel("Project name").fill("Synthetic project");
+ await page.getByRole("button",{name:"Save to branch cloud"}).click();
+ await page.getByText("Saved in your branch cloud workspace.",{exact:true}).waitFor();
+ assert.equal(saved.document.branch,"STG");
+ assert.ok(!("offer" in saved.document),"Project saves source identity, not cached private price");
+ await page.getByRole("button",{name:"Retrieve cloud project"}).click();
+ await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
+ assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false);
+ assert.deepEqual(errors,[]);
+ console.log("PASS actual MegaPost browser editor: source lookup, approval blocking, transparent cutout, WordArt, layer edits, verified PNG export and cloud project UI");
+ await ctx.close();
+}finally{await browser.close();}
