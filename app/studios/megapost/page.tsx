@@ -11,7 +11,7 @@ import {invokePtgData} from "@/lib/ptg/edge-api";
 import {withBasePath} from "@/lib/base-path";
 import {megaPostPhotoLibraryEnabled,resolveMegaPostPhotos,getMegaPostPhoto,type SharedPhotoResult} from "@/lib/ptg/megapost-photo-library";
 import {philippineToday} from "@/lib/ptg/price-validation.mjs";
-import {templates,layouts,validApproval,sameApproval,safeFileName,storeZip,type ArtworkOffer} from "@/lib/ptg/megapost-artwork.mjs";
+import {templates,layouts,validApproval,selectedPromoPrice,sameSelectedPromo,safeFileName,storeZip,type ArtworkOffer} from "@/lib/ptg/megapost-artwork.mjs";
 type Account=NonNullable<EdgeAuthResponse["account"]>;
 type Template=keyof typeof templates;
 type PresetLayout=keyof typeof layouts;
@@ -169,7 +169,8 @@ async function render(d:Draft,draftOnly=false,scale=1){
    if(showSrp){ctx.fillStyle="#fff";ctx.fillRect(x,y,srpWidth,hh);}
    ctx.fillStyle=g.accent;ctx.fillRect(x+srpWidth,y,ww-srpWidth,hh);ctx.restore();
    if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.08,srpWidth-18,hh*.84,Math.min(w*.037,hh*.34),"#111111",900,g.font);
-   const price=validApproval(d.offer,philippineToday())?"NOW: "+fmt(d.offer.advertised_price!):draftOnly&&typeof d.offer.tag_price==="number"&&d.offer.tag_price>0?"PTG TAG: "+fmt(d.offer.tag_price)+"\nFOR REVIEW ONLY":d.offer.valid_from?"PRICE AWAITING APPROVAL":"NO PROMOTION PRICE";
+   const amount=selectedPromoPrice(d.offer,philippineToday());
+   const price=amount!==null?"PROMO PRICE: "+fmt(amount):d.offer.valid_from?"PRICE AWAITING VERIFICATION":"NO PROMOTION PRICE";
    text(ctx,price,x+srpWidth+10,y+hh*.08,ww-srpWidth-20,hh*.84,Math.min(w*.065,hh*.63),"#ffffff",900,g.font);
   },
   footer:()=>{
@@ -298,9 +299,9 @@ export default function MegaPostStudio(){
  useEffect(()=>{
   if(!account)return;
   let current=true;
-  const timer=window.setTimeout(()=>{void render({id:"draft",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},true).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},180);
+  const timer=window.setTimeout(()=>{void render({id:"draft",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},!(offer&&!historical&&selectedPromoPrice(offer,philippineToday())!==null&&confirmed&&photo&&branchName.trim()&&terms.trim()&&canShowRequiredLayers(design))).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},180);
   return()=>{current=false;window.clearTimeout(timer);};
- },[account,offer,brandLogo,branch,branchName,contact,photo,template,layout,customSize,terms,freebie,design]);
+ },[account,offer,historical,confirmed,brandLogo,branch,branchName,contact,photo,template,layout,customSize,terms,freebie,design]);
  useEffect(()=>{
   if(!account)return;
   let current=true;
@@ -375,7 +376,7 @@ export default function MegaPostStudio(){
    const rows=await candidates(code,branch.trim());
    setOffers(rows);
    if(historical&&rows.some(row=>row.offer_id===historical.offer_id))setHistorical(undefined);
-   if(rows.length){setMessage("Choose a PTG promotion. Conflicting or unapproved prices are for review only and cannot be exported.");return;}
+   if(rows.length){setMessage("Choose the applicable PTG promotion and confirm the memo terms before export.");return;}
    const catalog=await invokePtgData("ptg-products",{action:"master-search",q:code,field:"barcode",exact:true},AbortSignal.timeout(20000));
    const product=Array.isArray(catalog.products)?(catalog.products as CatalogProduct[]).find(item=>item.barcode===code):undefined;
    if(!product){setMessage("No catalog record or active promotion matches this barcode.");return;}
@@ -434,11 +435,12 @@ export default function MegaPostStudio(){
  }
  function buildDraft():Draft{
   if(!canShowRequiredLayers(design))throw Error("Show the product photo, details, price, promotion period and footer before exporting.");
-  if(!offer||!validApproval(offer,philippineToday())||!confirmed||!photo||!branchName.trim()||!terms.trim())throw Error("An active approved offer, photo, branch name, terms and confirmation are required.");
-  const caption=[captionLang==="Taglish"?"Sulit na deals, para sa iyo!":captionLang==="Filipino"?"Sulitin ang alok ngayong promo!":"Discover our latest promotional offer!",offer.campaign||templates[template].headline,offer.product_description||offer.description,money.format(offer.advertised_price!),freebie.trim(),period(offer),branchName.trim(),contact.trim(),terms.trim()].filter(Boolean).join("\n\n");
+  const amount=selectedPromoPrice(offer,philippineToday());
+  if(!offer||historical||amount===null||!confirmed||!photo||!branchName.trim()||!terms.trim())throw Error("An active selected memo, valid promotion price, photo, branch name, terms and confirmation are required.");
+  const caption=[captionLang==="Taglish"?"Sulit na deals, para sa iyo!":captionLang==="Filipino"?"Sulitin ang alok ngayong promo!":"Discover our latest promotional offer!",offer.campaign||templates[template].headline,offer.product_description||offer.description,money.format(amount),freebie.trim(),period(offer),branchName.trim(),contact.trim(),terms.trim()].filter(Boolean).join("\n\n");
   return {id:crypto.randomUUID(),brandLogo,offer:{...offer},branch:branch.trim(),branchName:branchName.trim(),contact:contact.trim(),photo,template,layout,customSize,caption,terms:terms.trim(),freebie:freebie.trim(),design:structuredClone(design)};
  }
- async function verify(d:Draft){const rows=await candidates(d.offer.barcode,d.branch);if(!sameApproval(d.offer,rows.find(o=>o.offer_id===d.offer.offer_id),philippineToday()))throw Error("Approval or price changed for "+d.offer.barcode+". Reopen the promotion and review it again.");}
+ async function verify(d:Draft){const rows=await candidates(d.offer.barcode,d.branch);if(!sameSelectedPromo(d.offer,rows.find(o=>o.offer_id===d.offer.offer_id),philippineToday()))throw Error("Approval or price changed for "+d.offer.barcode+". Reopen the promotion and review it again.");}
  async function designPreview(){await task(async()=>{if(!offer)throw Error("Select a promotion first.");const d:Draft={id:crypto.randomUUID(),brandLogo,offer,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design:structuredClone(design)};const c=await render(d,true);setPreview(c.toDataURL("image/png"));setPreviewCaption("");});}
  async function previewDraft(add:boolean){await task(async()=>{const d=buildDraft();if(add&&queue.length>=20)throw Error("Queue limit is 20 advertisements.");await verify(d);const c=await render(d);setPreview(c.toDataURL("image/png"));setPreviewCaption(d.caption);if(add)setQueue(q=>[...q,d]);});}
  async function exportItems(items:Draft[],zip:boolean){
@@ -490,10 +492,11 @@ export default function MegaPostStudio(){
  if(!account)return <main className="shell"><section className="panel"><p role="alert">{message}</p><Link href="/login/">Return to PTG login</Link></section></main>;
  const applications=[{name:"Price Tag Generator",href:withBasePath("/"),icon:"r6/Approved.ptg.png"},{name:"Sales Tracker",href:"/branchline/",icon:"r6/Approved.sales.png"},{name:"MegaFrame Studio",href:withBasePath("/studios/?studio=megaframe"),icon:"r6/Approved.megaframe.png"},{name:"MegaFlyer Studio",href:withBasePath("/studios/?studio=flyer"),icon:"r6/Approved.megaflyer.png"},{name:"MegaPost Studio",href:withBasePath("/studios/megapost/"),icon:"r6/Approved.megapost.svg"}];
  const [canvasWidth,canvasHeight]=canvasSize(layout,customSize);
- const eligible=!!offer&&validApproval(offer,philippineToday());
+ const amount=selectedPromoPrice(offer,philippineToday());
+ const eligible=!!offer&&!historical&&amount!==null;
  const requiredVisible=canShowRequiredLayers(design);
  const srp=offer?.display_srp??offer?.memo_srp;
- const savings=eligible&&srp&&offer?.advertised_price&&srp>offer.advertised_price?srp-offer.advertised_price:0;
+ const savings=eligible&&srp&&amount!==null&&srp>amount?srp-amount:0;
  return <main className={"mp-shell"+(focus?" mp-focus":"")}>
   <header className="mp-header">
    <a className="mp-brand-home" href="/branchline/apps/" aria-label="Branchline Workspace Home"><img src={withBasePath("/icons/r6/Approved.branchline.png")} alt=""/></a>
@@ -536,14 +539,15 @@ export default function MegaPostStudio(){
     {catalogProducts.map(product=><button type="button" disabled={busy||!branch.trim()} key={product.barcode} onClick={()=>void lookup(product.barcode)}>{[product.brand,product.description,product.barcode].filter(Boolean).join(" · ")}</button>)}
    </>}
    {lookupMode==="advanced"&&offers.length>1&&<label>Filter matching memos <input value={memoFilter} onChange={e=>setMemoFilter(e.target.value)}/></label>}
-   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();if(historical){setHistorical(undefined);return;}setPhoto("");setOriginal("");setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{validApproval(o,philippineToday())?"Approved "+money.format(o.advertised_price!):o.price_conflict?"Price conflict — review required":"Advertising authorization required"}</small></label>)}
+   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();if(historical){setHistorical(undefined);return;}setPhoto("");setOriginal("");setDesign(d=>({...d,headline:o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}, page {o.source_page} · {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{selectedPromoPrice(o,philippineToday())!==null?"Selectable promo price "+money.format(selectedPromoPrice(o,philippineToday())!)+(o.price_conflict?" · Multiple active offers; confirm applicable memo":""):"Advertising authorization required"}</small></label>)}
    {offer&&<div className="mp-product-record">
     {brandLogo&&<img className="mp-brand-art" src={brandLogo} alt={(offer.brand||logoKey)+" PTG brand logo"}/>}
     <strong>{offer.brand||offer.description}</strong>
     <p>{offer.product_description||offer.description}</p>
-    <p>{historical?.offer_id==="catalog-only"?"Catalog draft":historical?"Historical draft":offer.price_conflict?"Price conflict":eligible?"Active promotion":"Requires verification"}</p>
-    <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{typeof offer.tag_price==="number"&&offer.tag_price>0&&<><dt>PTG tagged price (reference)</dt><dd>{money.format(offer.tag_price)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
-    <p>{eligible?<>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong></>:historical?.offer_id==="catalog-only"?"No active promotion price for this branch.": offer.price_conflict?"Draft only. Resolve conflicting source prices before advertising approval.":"Draft only. Advertising authorization is required."}</p>
+    <p>{historical?.offer_id==="catalog-only"?"Catalog draft":historical?"Historical draft":eligible?(offer.price_conflict?"Active promotion — multiple applicable offers":"Active promotion"):"Requires verification"}</p>
+    <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{typeof offer.tag_price==="number"&&offer.tag_price>0&&<><dt>PTG tagged price</dt><dd>{money.format(offer.tag_price)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
+    <p>{eligible?<>{offer.tag_price===amount?"Selected promotion price: ":"Authorized advertising amount: "}<strong>{money.format(amount!)}</strong></>:historical?.offer_id==="catalog-only"?"No active promotion price for this branch.": offer.price_conflict?"Draft only. Resolve conflicting source prices before advertising approval.":"Draft only. Advertising authorization is required."}</p>
+    {eligible&&offer.price_conflict&&<p>Multiple active offers: verify the exact selected memo, price column, effective dates, bundle contents and payment method. Do not combine prices or terms across memos.</p>}
     {account.role==="SYSTEM_ADMIN"&&!eligible&&!historical&&!offer.price_conflict&&<details key={offer.offer_id}>
      <summary>Approve advertising price</summary>
      <form className="mp-controls" onSubmit={event=>{event.preventDefault();void authorizeAdvertising(new FormData(event.currentTarget));}}>
@@ -600,13 +604,14 @@ export default function MegaPostStudio(){
   <section className="mp-controls" id="mp-preflight" hidden={panel!=="Export Artwork"}>
     {!requiredVisible&&<p>Show the product photo, details, price, promotion period and footer before exporting.</p>}
     <button type="button" onClick={()=>void designPreview()} disabled={!offer||busy}>Refresh draft preview</button>
+    {eligible&&offer&&<p>Confirm the selected memo: {offer.source_file}, page {offer.source_page} · {period(offer)} · {money.format(amount!)}. Verify the applicable price column, bundle composition, payment method and public advertising terms before confirming.</p>}
     <label><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setPreview("");setPreviewCaption("");}}/> I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.</label>
     <button className="admin-button" type="button" disabled={!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()} onClick={()=>void previewDraft(false)}>Generate preview</button>
     <button className="admin-button" type="button" disabled={!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()||queue.length>=20} onClick={()=>void previewDraft(true)}>Add to batch</button>
    </section>
   {preview&&<section className="mp-controls" hidden={panel!=="Export Artwork"}><h3>Artwork preview</h3><img src={preview} alt="Approved promotion artwork preview" style={{width:"100%",maxWidth:500,height:"auto"}}/><textarea readOnly rows={9} value={previewCaption}/><button disabled={busy} onClick={()=>void navigator.clipboard.writeText(previewCaption).then(()=>setMessage("Caption copied.")).catch(()=>setMessage("Select caption text to copy."))}>Copy caption</button></section>}
   <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts are scoped to the signed-in account and selected branch on this device. Use a project backup to transfer to another device; price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||!offer||!draftScope} onClick={()=>void task(async()=>{await projectAccess(draftScope,snapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject()}>Retrieve saved project</button><button disabled={busy||!offer} onClick={()=>download(new Blob([JSON.stringify(snapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
-  <section className="mp-controls" id="mp-export" hidden={panel!=="Export Artwork"}><h3>Export queue ({queue.length}/20)</h3><p>Every export checks the live approval and date. Changed or expired promotions are blocked.</p>
+  <section className="mp-controls" id="mp-export" hidden={panel!=="Export Artwork"}><h3>Export queue ({queue.length}/20)</h3><p>Every export checks the live selected memo, price and dates. Changed or expired promotions are blocked.</p>
    <label>File format <select disabled={busy} value={format} onChange={e=>setFormat(e.target.value as ExportFormat)}><option value="png">PNG</option><option value="jpg">JPEG</option><option value="pdf">PDF</option></select></label>
    {format==="jpg"&&(design.backgroundMode==="transparent"||queue.some(item=>item.design.backgroundMode==="transparent"))&&<p>Choose PNG or PDF to export artwork with a transparent background.</p>}
    <label>File name (optional) <input value={exportName} maxLength={80} disabled={busy} onChange={e=>setExportName(e.target.value)} placeholder="Use product barcode"/></label>
@@ -614,7 +619,7 @@ export default function MegaPostStudio(){
    <label>Export resolution <select disabled={busy} value={exportScale} onChange={e=>setExportScale(Number(e.target.value))}><option value={1}>Original (1×)</option><option value={2}>High resolution (2×)</option></select></label>
    {format==="jpg"&&<label>JPEG quality ({jpegQuality}%) <input type="range" min={50} max={100} value={jpegQuality} disabled={busy} onChange={e=>setJpegQuality(Number(e.target.value))}/></label>}
    {format==="pdf"&&<p>Resolution controls image detail. PDF page size stays the same.</p>}
-   {queue.map(d=><div key={d.id}>{queue.length>=2&&<label><input type="checkbox" aria-label={"Include "+d.offer.barcode+" in product grid"} checked={gridIds.includes(d.id)} disabled={busy||gridIds.length>=4&&!gridIds.includes(d.id)} onChange={e=>setGridIds(ids=>e.target.checked?[...ids,d.id]:ids.filter(id=>id!==d.id))}/> Include in product grid</label>}<strong>{d.offer.description}</strong> · {money.format(d.offer.advertised_price!)} · {canvasSize(d.layout,d.customSize).map(size=>size*exportScale).join(" × ")} · {d.offer.source_file}, p. {d.offer.source_page}<button disabled={busy||(format==="jpg"&&d.design.backgroundMode==="transparent")} onClick={()=>void exportItems([d],false)}>{format==="pdf"?"Export PDF":"Export image"}</button><button disabled={busy} onClick={()=>{setGridIds(ids=>ids.filter(id=>id!==d.id));setQueue(q=>q.filter(x=>x.id!==d.id));}}>Remove</button></div>)}
+   {queue.map(d=><div key={d.id}>{queue.length>=2&&<label><input type="checkbox" aria-label={"Include "+d.offer.barcode+" in product grid"} checked={gridIds.includes(d.id)} disabled={busy||gridIds.length>=4&&!gridIds.includes(d.id)} onChange={e=>setGridIds(ids=>e.target.checked?[...ids,d.id]:ids.filter(id=>id!==d.id))}/> Include in product grid</label>}<strong>{d.offer.description}</strong> · {money.format(selectedPromoPrice(d.offer,philippineToday())??0)} · {canvasSize(d.layout,d.customSize).map(size=>size*exportScale).join(" × ")} · {d.offer.source_file}, p. {d.offer.source_page}<button disabled={busy||(format==="jpg"&&d.design.backgroundMode==="transparent")} onClick={()=>void exportItems([d],false)}>{format==="pdf"?"Export PDF":"Export image"}</button><button disabled={busy} onClick={()=>{setGridIds(ids=>ids.filter(id=>id!==d.id));setQueue(q=>q.filter(x=>x.id!==d.id));}}>Remove</button></div>)}
    {queue.length>=2&&<div className="mp-product-record">
     <h3>Multi-product grid</h3>
     <p>Choose two to four ads with different products, matching canvas dimensions, and the same branch.</p>
