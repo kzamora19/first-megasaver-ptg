@@ -27,6 +27,44 @@ function markEmbedded(frame: HTMLIFrameElement) {
   } catch { /* isolated editor or external sign-in remains untouched */ }
 }
 
+// Map only known application launcher destinations, never internal routes.
+function applicationForLink(anchor: HTMLAnchorElement): App | undefined {
+  if (anchor.target && anchor.target !== "_self" || anchor.hasAttribute("download")) return;
+  const target = new URL(anchor.href);
+  if (target.origin !== window.location.origin) return;
+  const path = target.pathname.replace(/\/$/, "");
+  const base = withBasePath("/").replace(/\/$/, "");
+  if (path === "/branchline") return "sales";
+  if (path === base || path === base + "/login") return "ptg";
+  if (path === base + "/studios/megapost") return "megapost";
+  if (path === base + "/studios") {
+    if (target.searchParams.get("studio") === "megaframe") return "megaframe";
+    if (target.searchParams.get("studio") === "flyer") return "flyer";
+  }
+}
+
+// A launcher inside an embedded page must switch the outer frame rather
+// than replace its own document. Cross-origin/protected frames stay opaque.
+const wiredDocuments = new WeakSet<Document>();
+function wireAppNavigation(frame: HTMLIFrameElement, open: (app: App) => void) {
+  try {
+    const doc = frame.contentDocument;
+    if (!doc || frame.contentWindow?.location.origin !== window.location.origin || wiredDocuments.has(doc)) return;
+    wiredDocuments.add(doc);
+    doc.addEventListener("click", event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target as Element | null;
+      const anchor = target?.closest?.("a");
+      if (!anchor || !anchor.closest(".mp-header, .ptg-universal-app-rail, .ptg-universal-drawer")) return;
+      const app = applicationForLink(anchor);
+      if (!app) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      open(app);
+    }, true);
+  } catch { /* inaccessible document; leave its navigation untouched */ }
+}
+
 export default function MobileWorkspace() {
   const [current, setCurrent] = useState<App | null>(null);
   const [opened, setOpened] = useState<App[]>([]);
@@ -113,7 +151,7 @@ export default function MobileWorkspace() {
         <InstallApp name="Branchline Workspace" />
       </section>}
       {apps.filter(app => opened.includes(app.key)).map(app => <iframe key={app.key} title={app.name}
-        src={app.src} hidden={current !== app.key} onLoad={event=>markEmbedded(event.currentTarget)} allow="camera; clipboard-write; web-share" />)}
+        src={app.src} hidden={current !== app.key} onLoad={event=>{markEmbedded(event.currentTarget);wireAppNavigation(event.currentTarget, open);}} allow="camera; clipboard-write; web-share" />)}
       {listOpen && <div className="mobile-app-overlay" onClick={event=>{if(event.target===event.currentTarget)setListOpen(false);}}>
         <section id="mobile-app-list" className="mobile-app-list" aria-label="Branchline applications">
           <h2>Branchline applications</h2><div className="mobile-workspace-choices">{choices}</div>
