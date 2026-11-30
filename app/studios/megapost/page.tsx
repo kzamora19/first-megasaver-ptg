@@ -28,6 +28,7 @@ type CloudProject={id:string;title:string;revision:number;updated_at:string;can_
 type CatalogProduct={barcode:string;description:string;brand:string|null;category:string|null;sub_category:string|null};
 type CloudPhoto={id:string;barcode:string;description:string;source:string;created_at:string};
 type OfficialPhoto={title:string;barcode:string;match:string;source:string;original:string;preview:string};
+const templateProduct:ArtworkOffer={offer_id:"",memo_id:"",barcode:"",description:"Product details",campaign:"",valid_from:"",valid_to:"",source_file:"",source_page:0,price_conflict:false,approval_id:null,advertised_price:null};
 type Draft={id:string;offer:ArtworkOffer;branch:string;branchName:string;contact:string;photo:string;template:Template;layout:Layout;customSize?:CanvasSize;caption:string;terms:string;freebie:string;design:Design};
 const enabled=process.env.NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO==="true";
 const money=new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP",minimumFractionDigits:2});
@@ -186,6 +187,9 @@ export default function MegaPostStudio(){
  const [catalogField,setCatalogField]=useState<"brand"|"description"|"category"|"sub_category">("category");
  const [memoFilter,setMemoFilter]=useState("");
  const [catalogQuery,setCatalogQuery]=useState(""),[catalogProducts,setCatalogProducts]=useState<CatalogProduct[]>([]);
+ const [branchOptions,setBranchOptions]=useState<{branch_code:string;branch_name:string}[]>([]);
+ const [branchListError,setBranchListError]=useState(false);
+ const [templatePreviews,setTemplatePreviews]=useState<Partial<Record<Template,string>>>({});
  const [historical,setHistorical]=useState<ArtworkOffer>();
  const offer=offers.find(o=>o.offer_id===selected)??historical;
  const [photoURL,setPhotoURL]=useState(""),[savedHint,setSavedHint]=useState(""),[photoModel,setPhotoModel]=useState(""),[sitePhotos,setSitePhotos]=useState<OfficialPhoto[]>([]),[siteSelected,setSiteSelected]=useState(""),[siteConfirmed,setSiteConfirmed]=useState(false);
@@ -203,7 +207,32 @@ export default function MegaPostStudio(){
   },1000);
   return()=>{current=false;window.clearTimeout(timer);};
  },[draftScope,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang]);
- useEffect(()=>{if(!offer){setLivePreview("");return;}let current=true;const timer=window.setTimeout(()=>{void render({id:"draft",offer,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},true).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},180);return()=>{current=false;window.clearTimeout(timer);};},[offer,branch,branchName,contact,photo,template,layout,customSize,terms,freebie,design]);
+ useEffect(()=>{
+  if(account?.role!=="SYSTEM_ADMIN"||account.branchCode)return;
+  const controller=new AbortController();
+  void invokePtgData("ptg-memos",{action:"registry-branches"},controller.signal).then(result=>{
+   if(controller.signal.aborted)return;
+   if(!Array.isArray(result.branches)||!result.branches.length){setBranchListError(true);return;}
+   setBranchOptions(result.branches as {branch_code:string;branch_name:string}[]);
+  }).catch(()=>{if(!controller.signal.aborted)setBranchListError(true);});
+  return()=>controller.abort();
+ },[account]);
+ useEffect(()=>{
+  if(!account)return;
+  let current=true;
+  const timer=window.setTimeout(()=>{void render({id:"draft",offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},true).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},180);
+  return()=>{current=false;window.clearTimeout(timer);};
+ },[account,offer,branch,branchName,contact,photo,template,layout,customSize,terms,freebie,design]);
+ useEffect(()=>{
+  if(!account)return;
+  let current=true;
+  void Promise.allSettled(Object.entries(templates).map(async ([name,preset])=>{
+   const design={...initialDesign,headline:preset.label.toUpperCase(),subtitle:preset.headline,background:preset.background,accent:preset.accent};
+   const canvas=await render({id:"template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:name as Template,layout:"square",caption:"",terms:"",freebie:"",design},true,.15);
+   return [name,canvas.toDataURL()] as const;
+  })).then(results=>{if(current)setTemplatePreviews(Object.fromEntries(results.flatMap(result=>result.status==="fulfilled"?[result.value]:[])));});
+  return()=>{current=false;};
+ },[account]);
  const invalidate=()=>{setSavedHint("Unsaved changes");setConfirmed(false);setPreview("");setPreviewCaption("");};
  const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!allowed(response.account)||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
  async function candidates(code:string,branchCode:string){
@@ -261,7 +290,13 @@ export default function MegaPostStudio(){
    const rows=await candidates(code,branch.trim());
    setOffers(rows);
    if(historical&&rows.some(row=>row.offer_id===historical.offer_id))setHistorical(undefined);
-   setMessage(rows.length?"Choose an active source with current advertising authorization.":"No active offer matches this exact barcode and branch.");
+   if(rows.length){setMessage("Choose an active source with current advertising authorization.");return;}
+   const catalog=await invokePtgData("ptg-products",{action:"master-search",q:code,field:"barcode",exact:true},AbortSignal.timeout(20000));
+   const product=Array.isArray(catalog.products)?(catalog.products as CatalogProduct[]).find(item=>item.barcode===code):undefined;
+   if(!product){setMessage("No catalog record or active promotion matches this barcode.");return;}
+   setHistorical({...templateProduct,offer_id:"catalog-only",barcode:product.barcode,description:product.description,brand:product.brand??"",source_file:"PTG product catalog"});
+   setSelected("catalog-only");setPhotoModel(product.description);
+   setMessage("Product found in the PTG catalog. This branch has no active offer for this barcode, so the artwork is draft only.");
   });
  }
  async function searchCatalog(){
@@ -307,7 +342,9 @@ export default function MegaPostStudio(){
  function applyTemplate(key:Template){
   if(key===template)return;
   setTemplate(key);
-  setDesign(d=>({...d,background:templates[key].background,accent:templates[key].accent,headline:d.headline||templates[key].headline}));
+  setDesign(d=>({...d,background:templates[key].background,accent:templates[key].accent,
+   headline:!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
+   subtitle:!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
   invalidate();
  }
  function buildDraft():Draft{
@@ -402,7 +439,8 @@ export default function MegaPostStudio(){
     <aside className="mp-context" aria-label="Editing panel" hidden={!contextOpen}>
      <div className="mp-context-heading"><h2>{panel}</h2><button type="button" aria-label="Collapse editing panel" onClick={()=>setContextOpen(false)}>‹</button></div>
   <section className="mp-controls" id="mp-product" hidden={panel!=="Product Lookup"}>
-   <label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
+   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setBranch(e.target.value);setBranchName(branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>}
+   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchListError&&<small>Branch list unavailable. Enter the exact PTG branch code, for example STG for Santiago.</small>}
    <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button><button type="button" aria-pressed={lookupMode==="advanced"} onClick={()=>{setLookupMode("advanced");setCatalogProducts([]);}}>Advanced</button></div>
    {lookupMode==="barcode"?<>
    <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
@@ -417,7 +455,7 @@ export default function MegaPostStudio(){
    {offer&&<div className="mp-product-record">
     <strong>{offer.brand||offer.description}</strong>
     <p>{offer.product_description||offer.description}</p>
-    <p>{historical?"Historical draft":offer.price_conflict?"Price conflict":eligible?"Active promotion":"Requires verification"}</p>
+    <p>{historical?.offer_id==="catalog-only"?"Catalog draft":historical?"Historical draft":offer.price_conflict?"Price conflict":eligible?"Active promotion":"Requires verification"}</p>
     <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
     <p>{eligible?<>Authorized advertising amount: <strong>{money.format(offer.advertised_price!)}</strong></>:"Draft only. Advertising authorization is required."}</p>
     {account.role==="SYSTEM_ADMIN"&&!eligible&&!historical&&!offer.price_conflict&&<details key={offer.offer_id}>
@@ -503,7 +541,7 @@ export default function MegaPostStudio(){
    </div>
    {!focus&&<section className="mp-tray" aria-label="Templates and projects">
     <div className="mp-tray-bar">{["Templates","Recent Projects","Saved Projects"].map(name=><button key={name} aria-pressed={tray===name&&trayOpen} onClick={()=>{setTray(name);setTrayOpen(true);if(name!=="Templates"&&draftScope)void refreshProjects();}}>{name}</button>)}<button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
-    {trayOpen&&(tray==="Templates"?<div className="mp-tray-body"><button aria-label="Previous templates" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>applyTemplate(key as Template)}><span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>{t.label}</button>)}</div><button aria-label="Next templates" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>:<div className="mp-template-strip">{(tray==="Recent Projects"?cloudProjects.slice(0,5):cloudProjects).map(p=><button key={p.id} disabled={busy} onClick={()=>void openCloud(p.id)}>{p.title}<small>{branch} · {p.updated_at?.slice(0,10)}</small></button>)}{!cloudProjects.length&&<p>No branch projects loaded.</p>}</div>)}
+    {trayOpen&&(tray==="Templates"?<div className="mp-tray-body"><button aria-label="Previous templates" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>applyTemplate(key as Template)}>{templatePreviews[key as Template]?<img className="mp-artwork-thumb" src={templatePreviews[key as Template]} alt=""/>:<span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>}{t.label}</button>)}</div><button aria-label="Next templates" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>:<div className="mp-template-strip">{(tray==="Recent Projects"?cloudProjects.slice(0,5):cloudProjects).map(p=><button key={p.id} disabled={busy} onClick={()=>void openCloud(p.id)}>{p.title}<small>{branch} · {p.updated_at?.slice(0,10)}</small></button>)}{!cloudProjects.length&&<p>No branch projects loaded.</p>}</div>)}
    </section>}
    <div className="mp-status-bar"><label>Canvas size <select value={layout} onChange={e=>{setLayout(e.target.value as Layout);invalidate();}}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{({square:"Square",portrait:"Portrait",story:"Facebook Story",instagramStory:"Instagram Story",landscape:"Landscape",highResolutionSquare:"High-resolution square"} as const)[key as PresetLayout]} · {dim.join(" × ")}</option>)}<option value="custom">Custom</option></select></label>{layout==="custom"&&<form className="mp-custom-size" onSubmit={event=>{event.preventDefault();const fields=new FormData(event.currentTarget);const size=[Number(fields.get("width")),Number(fields.get("height"))];if(!isCustomSize(size))return;setCustomSize(size);invalidate();}} key={customSize.join("x")}><label>Width (px) <input name="width" type="number" min={480} max={2160} required defaultValue={customSize[0]}/></label><label>Height (px) <input name="height" type="number" min={480} max={2160} required defaultValue={customSize[1]}/></label><button>Apply size</button></form>}<label>Zoom <input type="range" min={40} max={160} value={zoom} onChange={e=>setZoom(+e.target.value)}/></label><output>{zoom}%</output><button onClick={()=>setZoom(100)}>Fit to screen</button></div>
  </div></main>;

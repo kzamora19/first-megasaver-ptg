@@ -8,7 +8,7 @@ try{
  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block",acceptDownloads:true});
  await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-test-session"));
  const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
- let approved=false;let saved=null;let historical=false;let systemAdmin=false;
+ let approved=false;let saved=null;let historical=false;let systemAdmin=false;let catalogOnly=false;
  const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"DEMO-55",brand:"DEMO",product_description:'55 inch UHD Smart TV',campaign:"PAYDAY SALE",category:"TV",memo_srp:32999,display_srp:32999,srp_source:"memo",valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false};
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"POST,OPTIONS","content-type":"application/json"};
  await ctx.route("**/*",async route=>{
@@ -16,10 +16,11 @@ try{
   if(u.hostname==="example.supabase.co"){
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
    const body=route.request().postDataJSON()||{};let payload={ok:true};
-   if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:systemAdmin?"SYSTEM_ADMIN":"BRANCH_ADMIN",legacyRole:systemAdmin?"SYSTEM ADMIN":"BRANCH MANAGER",branchCode:"STG",branchName:"TEST BRANCH",mustChangePassword:false};
-   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;const row=body.barcode==="00000529"?{...offer,offer_id:"00000000-0000-0000-0000-000000000005",barcode:"00000529",description:"DEMO-65"}:offer;payload.offers=historical?[]:[{...row,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
+   if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:systemAdmin?"SYSTEM_ADMIN":"BRANCH_ADMIN",legacyRole:systemAdmin?"SYSTEM ADMIN":"BRANCH MANAGER",branchCode:systemAdmin?null:"STG",branchName:systemAdmin?null:"TEST BRANCH",mustChangePassword:false};
+   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;const row=body.barcode==="00000529"?{...offer,offer_id:"00000000-0000-0000-0000-000000000005",barcode:"00000529",description:"DEMO-65"}:offer;payload.offers=historical||catalogOnly?[]:[{...row,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
    else if(body.action==="registry-ad-approval"){assert.equal(systemAdmin,true);assert.equal(body.offerId,offer.offer_id);assert.equal(body.branchCode,"STG");assert.equal(body.price,24495);assert.equal(body.evidence,"Synthetic test.pdf, page 1, approved public price");approved=true;}
-   else if(body.action==="master-search"){if(body.field){assert.equal(body.field,"category");assert.equal(body.q,"TV");}else assert.equal(body.q,"DEMO-55");payload.products=[{barcode:offer.barcode,description:"DEMO-55",brand:"DEMO",category:"TV",sub_category:"Smart TV"}];}
+   else if(body.action==="registry-branches"){payload.branches=[{branch_code:"STG",branch_name:"Santiago"}];}
+   else if(body.action==="master-search"){if(body.exact){assert.equal(body.q,"61500");assert.equal(body.field,"barcode");payload.products=[{barcode:"61500",description:"Catalog fixture",brand:"DEMO"}];return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});}if(body.field){assert.equal(body.field,"category");assert.equal(body.q,"TV");}else assert.equal(body.q,"DEMO-55");payload.products=[{barcode:offer.barcode,description:"DEMO-55",brand:"DEMO",category:"TV",sub_category:"Smart TV"}];}
    else if(body.action==="megapost-project"){
     if(body.operation==="save"){saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
     else if(body.operation==="list")payload.result=saved?[saved]:[];
@@ -304,6 +305,7 @@ try{
  await page.getByText("Approval or price changed for 00000528.",{exact:false}).waitFor();
  systemAdmin=true;
  await page.reload();
+ await page.getByLabel("Branch",{exact:true}).selectOption("STG");
  await page.getByLabel("Exact product barcode").fill("00000528");
  await page.getByRole("button",{name:"Find active offers"}).click();
  await page.locator("input[name=offer]").check();
@@ -313,6 +315,17 @@ try{
  await page.getByRole("button",{name:"Approve and use this price"}).click();
  await page.getByText("Advertising price approved. Review the artwork before exporting.",{exact:true}).waitFor();
  await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
+ catalogOnly=true;
+ await page.getByLabel("Exact product barcode").fill("61500");
+ await page.getByRole("button",{name:"Find active offers"}).click();
+ await page.getByText("Catalog draft",{exact:true}).waitFor();
+ await page.getByText("Catalog fixture",{exact:true}).waitFor();
+ await tool("Export Artwork");
+ assert.equal(await page.getByRole("button",{name:"Export current artwork"}).isEnabled(),false);
+ await tool("Templates");
+ await page.locator(".mp-template-strip .mp-artwork-thumb").first().waitFor();
+ await page.getByRole("complementary",{name:"Editing panel"}).getByRole("button",{name:"Appliance Promotion",exact:true}).click();
+ await page.getByAltText("Last generated artwork").waitFor();
  assert.deepEqual(errors,[]);
  console.log("PASS actual MegaPost browser editor: source lookup, approval blocking, transparent cutout, WordArt, layer edits, verified PNG/JPEG/PDF export, cloud project UI and four viewport layouts");
  await ctx.close();

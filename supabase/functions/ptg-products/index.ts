@@ -373,8 +373,10 @@ async function searchProductMaster(origin: string, session: ActiveSession, body:
   const field = searchable.find(value => value === body.field);
   if (body.field !== undefined && !field) return respond(origin, fail("Unsupported product search field."), 400);
   const fields = field ? [field] : searchable.slice(0, 3);
-  const results = await Promise.all(fields.map(field => admin.from("product_master")
-    .select("barcode,description,brand,category,sub_category").ilike(field, pattern).limit(50)));
+  const results = await Promise.all(fields.map(field => {
+    const products = admin.from("product_master").select("barcode,description,brand,category,sub_category");
+    return (field === "barcode" && body.exact === true ? products.eq(field,q) : products.ilike(field,pattern)).limit(50);
+  }));
   if (results.some(result => result.error)) return respond(origin, fail("Product search failed."), 500);
   const unique = new Map<string, NonNullable<(typeof results)[number]["data"]>[number]>();
   for (const result of results) for (const product of result.data ?? []) unique.set(product.barcode, product);
