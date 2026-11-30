@@ -1,1 +1,3 @@
 export type LayerRect={x:number;y:number;w:number;h:number};export type LayerKey="logo"|"headline"|"subtitle"|"period"|"photo"|"details"|"price"|"footer";export const layerDefaults:Readonly<Record<LayerKey,LayerRect>>;export const layerKeys:LayerKey[];export function clampLayer(r:LayerRect):LayerRect;export function validLayers(l:unknown):boolean;export function removeEdgeWhite(data:Uint8ClampedArray,w:number,h:number,tolerance?:number):Uint8ClampedArray;export function resizeLayer(rect:LayerRect,width:number,height:number,aspectLocked?:boolean,axis?:"width"|"height"):LayerRect;
+
+export function removeConnectedGap(data:Uint8ClampedArray,w:number,h:number,x:number,y:number,tolerance?:number):Uint8ClampedArray;

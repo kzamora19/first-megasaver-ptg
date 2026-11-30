@@ -8,8 +8,15 @@ const copyableLayers=["logo","headline","subtitle","photo","details"] as const;
 type CopySource=(typeof copyableLayers)[number];
 type LayerCopy={id:string;source:CopySource;rect:LayerRect};
 const copyLimit=8;
-export type Design={copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+export type PriceStyle={srpBackground:string;promoBackground:string;srpText:string;promoText:string;srpMode:BackgroundMode;promoMode:BackgroundMode;srpGradient:string;promoGradient:string;borderColor:string;borderWidth:number;radius:number;srpSize:number;promoSize:number;autoContrast:boolean};
+export type Design={priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
+export function priceStyleOf(d:Design):PriceStyle{
+ return d.priceStyle??{srpBackground:"#ffffff",promoBackground:d.accent,srpText:"#111111",promoText:"#ffffff",srpMode:"solid",promoMode:"solid",srpGradient:"#eeeeee",promoGradient:d.accent,borderColor:"#ffffff",borderWidth:0,radius:100,srpSize:100,promoSize:100,autoContrast:false};
+}
+function validPriceStyle(p:PriceStyle){
+ return !!p&&typeof p==="object"&&[p.srpBackground,p.promoBackground,p.srpText,p.promoText,p.srpGradient,p.promoGradient,p.borderColor].every(c=>typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c))&&["solid","gradient","transparent"].includes(p.srpMode)&&["solid","gradient","transparent"].includes(p.promoMode)&&[p.borderWidth,p.radius,p.srpSize,p.promoSize].every(Number.isFinite)&&p.borderWidth>=0&&p.borderWidth<=12&&p.radius>=0&&p.radius<=100&&p.srpSize>=50&&p.srpSize<=150&&p.promoSize>=50&&p.promoSize<=150&&typeof p.autoContrast==="boolean";
+}
 export const fonts=["Arial Black","Arial","Impact","Georgia","Trebuchet MS","Verdana","Tahoma","Times New Roman","Courier New","Segoe UI","sans-serif","serif","cursive"];
 export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGER & BRIGHTER HOLIDAYS","CHRISTMAS SPECIALS","NEW ARRIVAL","PRICE DROP","GRAB IT NOW","LAST DAY SALE"];
 const names:Record<LayerKey,string>={logo:"Logo",headline:"Campaign title",subtitle:"Subtitle",period:"Promo period",photo:"Product photo",details:"Product details",price:"Price box",footer:"Footer / terms"};
@@ -36,6 +43,7 @@ export function validDesign(d:unknown):d is Design{
    }
   }
  }
+ if(v?.priceStyle!==undefined&&!validPriceStyle(v.priceStyle))return false;
  if(v?.backgroundMode!==undefined&&!['gradient','solid','transparent'].includes(v.backgroundMode))return false;
  if(v?.order!==undefined&&(!Array.isArray(v.order)||v.order.length!==layerKeys.length||!layerKeys.every(key=>v.order?.includes(key))))return false;
  if(v?.layerOptions!==undefined){
@@ -67,6 +75,8 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  const board=useRef<HTMLDivElement>(null),drag=useRef<{key:LayerKey;x:number;y:number;rect:LayerRect;before:Design;resize:boolean;members:LayerKey[]}|null>(null);
  const update=(next:Design)=>{setUndo(h=>[...h.slice(-29),structuredClone(design)]);setRedo([]);change(next);};
  const patch=(p:Partial<Design>)=>update({...design,...p});
+ const priceStyle=priceStyleOf(design);
+ const patchPrice=(p:Partial<PriceStyle>)=>patch({priceStyle:{...priceStyle,...p}});
  const order=design.order??layerKeys;
  const copies=design.copies??[];
  const activeCopy=copies.find(copy=>copy.id===selectedCopy);
@@ -223,6 +233,25 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  <label>Align to canvas <select value="" disabled={option(key).locked} onChange={e=>align(e.target.value)}><option value="" disabled>Choose alignment</option><option value="left">Left</option><option value="center">Center horizontally</option><option value="right">Right</option><option value="top">Top</option><option value="middle">Center vertically</option><option value="bottom">Bottom</option></select></label>
  <label><input type="checkbox" checked={option(key).aspectLocked??false} disabled={option(key).locked} onChange={e=>editOption(key,{aspectLocked:e.target.checked})}/> Lock aspect ratio</label>
  {key==="photo"&&<label>Photo framing <select disabled={option(key).locked} value={option(key).imageFit??"fit"} onChange={e=>editOption(key,{imageFit:e.target.value as "fit"|"fill"})}><option value="fit">Fit entire photo</option><option value="fill">Fill and crop</option></select></label>}
+ {key==="price"&&<fieldset className="mp-controls" disabled={option(key).locked}>
+  <legend>Price Appearance</legend>
+  {(["srp","promo"] as const).map(part=>{
+   const title=part==="srp"?"SRP":"Promo price",mode=part==="srp"?"srpMode":"promoMode",bg=part==="srp"?"srpBackground":"promoBackground",gradient=part==="srp"?"srpGradient":"promoGradient",ink=part==="srp"?"srpText":"promoText",size=part==="srp"?"srpSize":"promoSize";
+   return <div key={part} className="mp-controls">
+    <strong>{title}</strong>
+    <label>{title} background type <select value={priceStyle[mode]} onChange={e=>patchPrice({[mode]:e.target.value as BackgroundMode})}><option value="solid">Solid</option><option value="gradient">Gradient</option><option value="transparent">Transparent</option></select></label>
+    {priceStyle[mode]!=="transparent"&&<label>{title} background <input type="color" value={priceStyle[bg]} onChange={e=>patchPrice({[bg]:e.target.value})}/></label>}
+    {priceStyle[mode]==="gradient"&&<label>{title} gradient end <input type="color" value={priceStyle[gradient]} onChange={e=>patchPrice({[gradient]:e.target.value})}/></label>}
+    <label>{title} text color <input type="color" disabled={priceStyle.autoContrast} value={priceStyle[ink]} onChange={e=>patchPrice({[ink]:e.target.value})}/></label>
+    <label>{title} font size (%) <input type="number" min={50} max={150} value={priceStyle[size]} onChange={e=>patchPrice({[size]:Math.max(50,Math.min(150,+e.target.value))})}/></label>
+   </div>;
+  })}
+  <label><input type="checkbox" checked={priceStyle.autoContrast} onChange={e=>patchPrice({autoContrast:e.target.checked})}/> Automatic text contrast</label>
+  <label>Price border color <input type="color" value={priceStyle.borderColor} onChange={e=>patchPrice({borderColor:e.target.value})}/></label>
+  <label>Price border thickness <input type="range" min={0} max={12} value={priceStyle.borderWidth} onChange={e=>patchPrice({borderWidth:+e.target.value})}/></label>
+  <label>Price corner roundness (%) <input type="range" min={0} max={100} value={priceStyle.radius} onChange={e=>patchPrice({radius:+e.target.value})}/></label>
+  <button type="button" onClick={()=>patch({priceStyle:undefined})}>Reset price appearance</button>
+ </fieldset>}
  <label>Rotation (°) <input type="number" min={-180} max={180} disabled={option(key).locked} value={option(key).rotation??0} onChange={e=>editOption(key,{rotation:Math.max(-180,Math.min(180,+e.target.value))})}/></label>
  <label>Opacity (%) <input type="range" min={0} max={100} disabled={option(key).locked} value={(option(key).opacity??1)*100} onChange={e=>editOption(key,{opacity:+e.target.value/100})}/></label>
  <button type="button" onClick={()=>update(structuredClone(initialDesign))}>Reset design</button></div>}</aside>}
@@ -231,7 +260,7 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
  <label>Subtitle <input value={design.subtitle} maxLength={180} onChange={e=>patch({subtitle:e.target.value})}/></label>
  <label>Font family <select value={design.font} onChange={e=>patch({font:e.target.value})}>{fonts.map(f=><option key={f} style={{fontFamily:f}}>{f}</option>)}</select></label>
  <p style={{fontFamily:design.font,fontWeight:900}}>MegaPost Studio</p>
- <div className="mp-grid">{(["ink","accent","wordartColor"] as const).map(k=><label key={k}>{({ink:"Text",accent:"Price panel",wordartColor:"WordArt"})[k]}<input type="color" value={design[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>
+ <div className="mp-grid">{(["ink","accent","wordartColor"] as const).map(k=><label key={k}>{({ink:"Text",accent:"Template price panel",wordartColor:"WordArt"})[k]}<input type="color" value={design[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>
  <label>Headline effect <select value={design.effect} onChange={e=>patch({effect:e.target.value as Design["effect"]})}><option value="flat">Flat</option><option value="shadow">Shadow</option><option value="outline">Outline</option></select></label>
  <label>Ready-made WordArt <select value={wordarts.includes(design.wordart)?design.wordart:""} onChange={e=>patch({wordart:e.target.value})}>{wordarts.map(w=><option key={w} value={w}>{w||"None"}</option>)}</select></label>
  <label>Custom WordArt <input maxLength={100} value={design.wordart} onChange={e=>patch({wordart:e.target.value})}/></label>
