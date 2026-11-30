@@ -108,7 +108,7 @@ try{
  approved=true;
  await tool("Product Lookup");
  await page.getByRole("button",{name:"Find active offers"}).click();
- await page.getByText("Choose an active source with current advertising authorization.",{exact:true}).waitFor();
+ await page.getByText("Choose a PTG promotion. Conflicting or unapproved prices are for review only and cannot be exported.",{exact:true}).waitFor();
  await page.locator('input[name="offer"]').check();
  await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
  await tool("Product Photos");
