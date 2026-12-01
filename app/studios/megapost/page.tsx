@@ -3,6 +3,7 @@ import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
 import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
+import TemplateManager,{type CustomTemplate} from "./template-manager";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
 import {invokePtgAuth,type EdgeAuthResponse,getPtgAppSessionId} from "@/lib/ptg/auth-client";
@@ -22,7 +23,8 @@ const isCustomSize=(value:unknown):value is CanvasSize=>Array.isArray(value)&&va
 const canvasSize=(layout:Layout,custom?:CanvasSize):CanvasSize=>layout==="custom"?custom??defaultCustomSize:layouts[layout];
 const studioMenus = [["Projects","▱"],["Templates","▧"],["Product Lookup","⌕"],["Product Photos","▣"],["Canvas & Layout","▤"],["Text & WordArt","T"],["Background & Decorations","◈"],["Branch Information","⌂"],["Export Artwork","↓"],["Settings","⚙"]] as const;
 type StudioMenu = (typeof studioMenus)[number][0];
-type SavedProject={localUi?:{title:string;panel:StudioMenu;zoom:number;format:ExportFormat;scale:number;quality:number};version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
+type Slide={project:SavedProject;thumbnail?:string;label?:string};
+type SavedProject={slides?:Slide[];activeSlide?:number;catalogLabel?:string;catalogBrand?:string;localUi?:{title:string;panel:StudioMenu;zoom:number;format:ExportFormat;scale:number;quality:number};version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
 function projectDb(){return new Promise<IDBDatabase>((resolve,reject)=>{const req=indexedDB.open("megapost-projects-v1",1);req.onupgradeneeded=()=>{req.result.createObjectStore("drafts");};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(Error("Local project storage unavailable."));});}
 let localWriteChain:Promise<unknown>=Promise.resolve();
 function writeLocalProject(key:string,value:SavedProject|null){const pending=localWriteChain.catch(()=>{}).then(()=>projectAccess(key,value));localWriteChain=pending;return pending;}
@@ -140,6 +142,16 @@ function visiblePhotoBounds(photo:HTMLImageElement){
  const left=Math.max(0,Math.floor((l-2)*w/c.width)),top=Math.max(0,Math.floor((t-2)*h/c.height));
  return {x:left,y:top,w:Math.min(w,Math.ceil((r+3)*w/c.width))-left,h:Math.min(h,Math.ceil((b+3)*h/c.height))-top};
 }
+// Sharpen only opaque interior pixels at the actual output size; do not alter cutout alpha.
+function sharpenedProduct(photo:HTMLImageElement,b:{x:number;y:number;w:number;h:number},width:number,height:number){
+ const c=document.createElement("canvas"),factor=Math.min(1,4096/Math.max(width,height),Math.sqrt(12000000/(width*height)));c.width=Math.max(1,Math.round(width*factor));c.height=Math.max(1,Math.round(height*factor));
+ const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return null;
+ ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(photo,b.x,b.y,b.w,b.h,0,0,c.width,c.height);
+ try{const px=ctx.getImageData(0,0,c.width,c.height),data=px.data,src=new Uint8ClampedArray(data),stride=c.width*4;
+ for(let y=1;y<c.height-1;y++)for(let x=1;x<c.width-1;x++){const i=y*stride+x*4;if(src[i+3]<248||[i-4,i+4,i-stride,i+stride].some(k=>src[k+3]<248))continue;for(let channel=0;channel<3;channel++){const k=i+channel,delta=src[k]-(src[k-4]+src[k+4]+src[k-stride]+src[k+stride])/4;data[k]=src[k]+Math.max(-18,Math.min(18,delta*.42));}}
+ ctx.putImageData(px,0,0);}catch{return null;}
+ return c;
+}
 async function render(d:Draft,draftOnly=false,scale=1){
  const [w,h]=canvasSize(d.layout,d.customSize);const c=document.createElement("canvas");c.width=w*scale;c.height=h*scale;
  const ctx=c.getContext("2d");if(!ctx)throw Error("Canvas is unavailable.");
@@ -158,6 +170,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
   ctx.fillStyle=mixColor(g.background,[255,255,255],.24);ctx.globalAlpha=.24;ctx.beginPath();ctx.moveTo(0,h*.54);ctx.lineTo(w,0);ctx.lineTo(w,h*.075);ctx.lineTo(0,h*.64);ctx.fill();ctx.globalAlpha=1;
   ctx.fillStyle=mixColor(g.background,[0,0,0],.4);ctx.globalAlpha=.4;ctx.beginPath();ctx.ellipse(w*.55,h*.94,w*.75,h*.14,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
  }
+ if(g.backgroundArtwork)fit(ctx,await image(g.backgroundArtwork),0,0,w,h,true);
  const layers:Record<keyof Design["layers"],()=>void>={
   logo:()=>{
    const [lx,ly,lw,lh]=rect("logo");fit(ctx,logo,lx,ly,lw,lh);
@@ -201,7 +214,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
     const iw=b.w*f,ih=b.h*f;
     ctx.save();ctx.beginPath();ctx.rect(x,y,ww,cy-y+1);ctx.clip();
     if(mode!=="cutout"){ctx.shadowColor="#00000055";ctx.shadowBlur=Math.max(1,w*.006);ctx.shadowOffsetY=Math.max(1,w*.002);}
-    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";const sharp=sharpenedProduct(photo,b,iw*scale,ih*scale);if(sharp)ctx.drawImage(sharp,cx-iw/2,cy-ih,iw,ih);else ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
     ctx.restore();
    }
    ctx.restore();
@@ -225,10 +238,10 @@ async function render(d:Draft,draftOnly=false,scale=1){
      if(tone!=="none"){ctx.fillStyle=tone==="light"?"#f7f9fc":"#182333";ctx.beginPath();ctx.roundRect(lx-6,ly-5,iw+12,ih+10,Math.min(12,ih*.18));ctx.fill();}
      ctx.drawImage(source,lx,ly,iw,ih);
     }
-    if(horizontal)text(ctx,description,x+logoWidth+8,y+3,width-logoWidth-16,height-6,size,g.ink,800,g.font,"flat","left",12);
-    else text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","center",12);
+    if(horizontal)text(ctx,description,x+logoWidth+8,y+3,width-logoWidth-16,height-6,size,g.ink,800,g.font,"flat","right",12);
+    else text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","right",12);
     ctx.restore();
-   }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"center");
+   }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"right");
   },
   price:()=>{
    const [x,y,ww,hh]=rect("price");
@@ -362,11 +375,13 @@ function ProtectedMegaPostStudio(){
  const [confirmed,setConfirmed]=useState(false),[queue,setQueue]=useState<Draft[]>([]),[preview,setPreview]=useState(""),[previewCaption,setPreviewCaption]=useState(""),[format,setFormat]=useState<ExportFormat>("png");
  const [gridIds,setGridIds]=useState<string[]>([]),[gridPreview,setGridPreview]=useState<{key:string;src:string}>();
  const [exportScale,setExportScale]=useState(1),[jpegQuality,setJpegQuality]=useState(94);
- const [contextOpen,setContextOpen]=useState(true),[focus,setFocus]=useState(false),[trayOpen,setTrayOpen]=useState(true),[tray,setTray]=useState("Templates");
+ const [contextOpen,setContextOpen]=useState(true),[focus,setFocus]=useState(false),[trayOpen,setTrayOpen]=useState(true);
+ const [slides,setSlides]=useState<Slide[]>([]),[activeSlide,setActiveSlide]=useState(0);
+ const templateDialog=useRef<HTMLDialogElement>(null);
  const [zoom,setZoom]=useState(100),[templateSearch,setTemplateSearch]=useState("");
  const trayScroll=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(window.matchMedia("(max-width: 850px)").matches)setContextOpen(false);},[]);
- const openPanel=(name:StudioMenu)=>{setPanel(name);setContextOpen(true);setFocus(false);};
+ const openPanel=(name:StudioMenu)=>{if(name==="Templates"){setTemplateSearch("");templateDialog.current?.showModal();return;}setPanel(name);setContextOpen(true);setFocus(false);};
  const lock=useRef(false),session=useRef("");
  const [gapMode,setGapMode]=useState(false),[gapUndo,setGapUndo]=useState<string[]>([]),[outlineMode,setOutlineMode]=useState(false),[outlinePoints,setOutlinePoints]=useState<OutlinePoint[]>([]),[protectWhite,setProtectWhite]=useState(true);
  const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(8),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
@@ -408,11 +423,18 @@ function ProtectedMegaPostStudio(){
  const autoRecoverScope=account?.branchCode&&account.branchCode===branch?draftScope:"";
  const leaving=useRef(false),draftGeneration=useRef(0);
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
- function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang};}
- function localSnapshot():SavedProject{return {...snapshot(),localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
- function validateProject(p:SavedProject){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||!p.barcode||p.barcode.length>80||!p.offerId||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
+ function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang,...(historical?.offer_id==="catalog-only"?{catalogLabel:historical.description,catalogBrand:historical.brand??""}:{})};}
+ function captureSlide():Slide{
+  let thumbnail:string|undefined;
+  const source=document.querySelector<HTMLImageElement>(".mp-board>img");
+  if(source?.complete&&source.naturalWidth){try{const c=document.createElement("canvas");const f=Math.min(1,160/Math.max(source.naturalWidth,source.naturalHeight));c.width=Math.max(1,Math.round(source.naturalWidth*f));c.height=Math.max(1,Math.round(source.naturalHeight*f));c.getContext("2d")?.drawImage(source,0,0,c.width,c.height);thumbnail=c.toDataURL("image/png");}catch{}}
+  return {project:snapshot(),thumbnail,label:offer?.product_description||offer?.description||templates[template].label};
+ }
+ function currentDeck(){const deck=[...slides];deck[activeSlide]=captureSlide();return deck;}
+ function localSnapshot():SavedProject{return {...snapshot(),slides:currentDeck(),activeSlide,localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
+ function validateProject(p:SavedProject,allowBlank=false){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||typeof p.barcode!=="string"||p.barcode.length>80||typeof p.offerId!=="string"||(!allowBlank&&(!p.barcode||!p.offerId))||(!!p.offerId&&!p.barcode)||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
  useEffect(()=>{
-  if(!draftScope||!offer||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
+  if(!draftScope||(!offer&&!slides.length)||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
   let current=true;const generation=draftGeneration.current;
   const timer=window.setTimeout(()=>{
    if(generation!==draftGeneration.current||session.current!==getPtgAppSessionId())return;
@@ -420,7 +442,7 @@ function ProtectedMegaPostStudio(){
    void writeLocalProject(draftScope,localSnapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
   },300);
   return()=>{current=false;window.clearTimeout(timer);};
- },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality]);
+ },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality,slides,activeSlide]);
  useEffect(()=>{
   if(!account)return;
   let current=true;
@@ -473,36 +495,39 @@ function ProtectedMegaPostStudio(){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage("");
   try{await checkAccount();await fn();}catch(e){setMessage(e instanceof Error?e.message:"MegaPost operation failed.");}finally{lock.current=false;setBusy(false);}
  }
- async function retrieveProject(p?:SavedProject,restoreLocalUi=false){
+ async function retrieveProject(p?:SavedProject,restoreLocalUi=false,slideSwitch=false){
   let restored=false;
   await task(async()=>{
    const v=p??await projectAccess(draftScope);
    if(!v)throw Error("No saved project for this branch and account.");
-   validateProject(v);
-   const rows=await candidates(v.barcode,v.branch,v.offerId.startsWith("srp:")?"regular":"all").catch(error=>{if(!restoreLocalUi)throw error;return [] as ArtworkOffer[];});
+   validateProject(v,restoreLocalUi||slideSwitch||Array.isArray(v.slides));
+   const deck=!slideSwitch&&Array.isArray(v.slides)&&v.slides.length>0&&v.slides.length<=20?v.slides.map(s=>({project:s.project,thumbnail:typeof s.thumbnail==="string"&&s.thumbnail.length<250000&&s.thumbnail.startsWith("data:image/png;base64,")?s.thumbnail:undefined,label:typeof s.label==="string"?s.label.slice(0,300):undefined})):undefined;
+   if(deck){for(const s of deck){if(!s?.project)throw Error("Invalid slide.");validateProject(s.project,true);}if(!Number.isInteger(v.activeSlide)||v.activeSlide!<0||v.activeSlide!>=deck.length)throw Error("Invalid selected slide.");}
+   const rows=v.offerId&&v.barcode?await candidates(v.barcode,v.branch,v.offerId.startsWith("srp:")?"regular":"all").catch(error=>{if(!restoreLocalUi&&!slideSwitch)throw error;return [] as ArtworkOffer[];}):[];
    if(session.current!==getPtgAppSessionId())throw Error("Session changed during project recovery.");
    const active=rows.some(o=>o.offer_id===v.offerId);
    setPromotionScope(v.offerId.startsWith("srp:")?"regular":"active");
    if(v.photo)await image(v.photo);
-   setHistorical(active?undefined:{
-    offer_id:v.offerId,memo_id:"",barcode:v.barcode,description:"Saved product "+v.barcode,
+   setHistorical(active||!v.offerId?undefined:{
+    offer_id:v.offerId,memo_id:"",barcode:v.barcode,description:v.offerId==="catalog-only"&&typeof v.catalogLabel==="string"?v.catalogLabel.slice(0,300):"Saved product "+v.barcode,brand:v.offerId==="catalog-only"&&typeof v.catalogBrand==="string"?v.catalogBrand.slice(0,100):undefined,
     campaign:"",valid_from:"",valid_to:"",source_file:"Original offer unavailable",
     source_page:0,price_conflict:false,approval_id:null,advertised_price:null,
    });
-   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setBranchName(v.branchName);
+   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setPhotoModel(rows.find(o=>o.offer_id===v.offerId)?.description??(typeof v.catalogLabel==="string"?v.catalogLabel.slice(0,100):""));setBranchName(v.branchName);
    setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
    setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
    invalidate();resetLibrary();
+   if(!slideSwitch){setSlides(deck??[]);setActiveSlide(deck?v.activeSlide!:0);}
    if(restoreLocalUi&&v.localUi){
     const ui=v.localUi;
     if(typeof ui.title==="string")setProjectTitle(ui.title.slice(0,100));
-    if(studioMenus.some(([name])=>name===ui.panel))setPanel(ui.panel);
+    if(ui.panel!=="Templates"&&studioMenus.some(([name])=>name===ui.panel))setPanel(ui.panel);
     if(Number.isFinite(ui.zoom)&&ui.zoom>=25&&ui.zoom<=200)setZoom(ui.zoom);
     if(["png","jpg","pdf"].includes(ui.format))setFormat(ui.format);
     if([1,2,3].includes(ui.scale))setExportScale(ui.scale);
     if(Number.isFinite(ui.quality)&&ui.quality>=10&&ui.quality<=100)setJpegQuality(ui.quality);
    }
-   setMessage(active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
+   setMessage(!v.offerId?"Blank slide ready.":active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
    restored=true;
   });
   return restored;
@@ -527,9 +552,29 @@ function ProtectedMegaPostStudio(){
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[autoRecoverScope]);
 
+ async function selectSlide(index:number){
+  if(busy||lock.current||index===activeSlide||index<0||index>=slides.length)return;
+  const deck=currentDeck(),target=deck[index];
+  if(await retrieveProject(target.project,false,true)){setSlides(deck);setActiveSlide(index);setCloudCurrent(undefined);setCloudSelection("");setExportName("");setPanel("Product Lookup");}
+ }
+ function addSlide(duplicate=false){
+  if(busy||lock.current||!branch.trim()||Math.max(1,slides.length)>=20)return;
+  const deck=currentDeck(),current=deck[activeSlide];
+  const blank:SavedProject={...current.project,barcode:"",offerId:"",catalogLabel:undefined,catalogBrand:undefined,photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:{...structuredClone(initialDesign),background:templates[template].background,accent:templates[template].accent,headline:templates[template].label.toUpperCase(),subtitle:templates[template].headline}};
+  const next=duplicate?{...current,project:structuredClone(current.project)}:{project:blank,label:templates[template].label};
+  deck.push(next);setSlides(deck);setActiveSlide(deck.length-1);
+  setCloudCurrent(undefined);setCloudSelection("");setExportName("");resetLibrary();invalidate();
+  if(!duplicate){setBarcode("");setOffers([]);setSelected("");setHistorical(undefined);setPhotoModel("");setPhoto("");setOriginal("");setFreebie("");setTerms(blank.terms);setDesign(blank.design);setPanel("Product Lookup");}
+  setMessage(duplicate?"Slide duplicated. Reconfirm the offer before export.":"New slide ready. Select a product or template.");
+ }
+ async function removeSlide(){
+  if(busy||lock.current||slides.length<2||!window.confirm("Delete the selected slide?"))return;
+  const deck=currentDeck();deck.splice(activeSlide,1);const index=Math.min(activeSlide,deck.length-1);
+  if(await retrieveProject(deck[index].project,false,true)){setSlides(deck);setActiveSlide(index);setCloudCurrent(undefined);setCloudSelection("");setExportName("");}
+ }
  async function newProject(){
   if(busy||lock.current)return;
-  if((offer||photo||projectTitle.trim()||queue.length)&&!window.confirm("Start a new project and discard the current local draft? Saved cloud projects are kept."))return;
+  if((offer||photo||projectTitle.trim()||queue.length||slides.length>1)&&!window.confirm("Start a new project and discard the current local draft? Saved cloud projects are kept."))return;
   lock.current=true;setBusy(true);draftGeneration.current++;
   try{
    if(draftScope)await writeLocalProject(draftScope,null);
@@ -537,13 +582,13 @@ function ProtectedMegaPostStudio(){
    setPhoto("");setOriginal("");setFreebie("");setTerms("Subject to product availability and applicable promotion terms.");
    setTemplate("payday");setLayout("square");setCustomSize(defaultCustomSize);setDesign(structuredClone(initialDesign));
    setProjectTitle("");setCloudCurrent(undefined);setCloudSelection("");setExportName("");
-   setQueue([]);setGridIds([]);setGridPreview(undefined);setCaptionLang("Taglish");resetLibrary();invalidate();
+   setSlides([]);setActiveSlide(0);setQueue([]);setGridIds([]);setGridPreview(undefined);setCaptionLang("Taglish");resetLibrary();invalidate();
    setPanel("Product Lookup");setSavedHint("New project");setMessage("New project started.");
   }catch{setMessage("Could not clear the local draft. Your project was kept.");}
   finally{lock.current=false;setBusy(false);}
  }
  async function persistBeforeLeaving(){
-  if(!draftScope||!offer||!validDesign(design))return true;
+  if(!draftScope||(!offer&&!slides.length)||!validDesign(design))return true;
   try{
    if(session.current!==getPtgAppSessionId())return true;
    await writeLocalProject(draftScope,localSnapshot());
@@ -554,7 +599,7 @@ function ProtectedMegaPostStudio(){
   if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
   const destination=event.currentTarget.href;
   if(destination===window.location.href){event.preventDefault();return;}
-  if(!draftScope||!offer||!validDesign(design))return;
+  if(!draftScope||(!offer&&!slides.length)||!validDesign(design))return;
   event.preventDefault();
   if(leaving.current)return;
   leaving.current=true;
@@ -652,12 +697,16 @@ function ProtectedMegaPostStudio(){
   await task(async()=>{invalidate();const src=await getMegaPostPhoto(librarySelection);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance,protectWhite):src);setMessage("Shared product photo selected. Confirm the artwork and source terms before export.");});
  }
  function applyTemplate(key:Template){
-  if(key===template)return;
+  if(key===template&&!design.customTemplateId&&!design.backgroundArtwork)return;
   setTemplate(key);
-  setDesign(d=>({...d,background:templates[key].background,accent:templates[key].accent,
-   headline:!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
-   subtitle:!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
+  setDesign(d=>({...d,customTemplateId:undefined,backgroundArtwork:undefined,background:templates[key].background,accent:templates[key].accent,
+   headline:!!d.customTemplateId||!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
+   subtitle:!!d.customTemplateId||!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
   invalidate();
+ }
+ function applyCustomTemplate(record:CustomTemplate){
+  setTemplate(record.baseTemplate);setLayout(record.layout);setCustomSize(record.customSize??defaultCustomSize);setDesign(structuredClone({...record.design,customTemplateId:record.id}));
+  invalidate();templateDialog.current?.close();setMessage("Custom template applied to the current slide.");
  }
  function buildDraft():Draft{
   if(!canShowRequiredLayers(design))throw Error("Show the product photo, details, price, promotion period and footer before exporting.");
@@ -738,7 +787,7 @@ function ProtectedMegaPostStudio(){
   </header>
   <nav className={"mp-sidebar "+(sidebar?"expanded":"")} aria-label="MegaPost tools">
    <button type="button" onClick={()=>setSidebar(!sidebar)} aria-label="Toggle sidebar" aria-expanded={sidebar}><span>☰</span>{sidebar&&"Studio tools"}</button>
-   {studioMenus.map(([name,icon])=><button type="button" key={name} title={name} aria-label={name} aria-pressed={panel===name} className={panel===name?"active":""} onClick={()=>openPanel(name)}><span aria-hidden="true">{icon}</span>{sidebar&&name}</button>)}
+   {studioMenus.map(([name,icon])=><button type="button" key={name} title={name} aria-label={name} aria-pressed={panel===name} className={panel===name?"active":""} onClick={()=>openPanel(name)} aria-haspopup={name==="Templates"?"dialog":undefined}><span aria-hidden="true">{icon}</span>{sidebar&&name}</button>)}
   </nav>
   <div className="mp-work">
    <div className="mp-project-bar">
@@ -757,7 +806,7 @@ function ProtectedMegaPostStudio(){
     <aside className="mp-context" aria-label="Editing panel" hidden={!contextOpen}>
      <div className="mp-context-heading"><h2>{panel}</h2><button type="button" aria-label="Collapse editing panel" onClick={()=>setContextOpen(false)}>‹</button></div>
   <section className="mp-controls" id="mp-product" hidden={panel!=="Product Lookup"}>
-   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value,branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value);setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>}
+   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setSlides([]);setActiveSlide(0);setBranch(e.target.value);const footer=branchFooter(e.target.value,branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setSlides([]);setActiveSlide(0);setBranch(e.target.value);const footer=branchFooter(e.target.value);setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>}
    {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchListError&&<small>Branch list unavailable. Enter the exact PTG branch code, for example STG for Santiago.</small>}
    <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button><button type="button" aria-pressed={lookupMode==="advanced"} onClick={()=>{setLookupMode("advanced");setCatalogProducts([]);}}>Advanced</button></div>
    <label>Promotion availability <select aria-label="Promotion availability" value={promotionScope} disabled={busy} onChange={e=>{setPromotionScope(e.target.value as PromotionScope);setOffers([]);setSelected("");setHistorical(undefined);resetLibrary();invalidate();}}><option value="active">Active promotions</option><option value="upcoming">Upcoming promotions (draft)</option><option value="expired">Previous promotions (draft)</option><option value="regular">Regular SRP (non-promotional artwork)</option></select></label>
@@ -770,7 +819,7 @@ function ProtectedMegaPostStudio(){
     {catalogProducts.map(product=><button type="button" disabled={busy||!branch.trim()} key={product.barcode} onClick={()=>void lookup(product.barcode)}>{[product.brand,product.description,product.barcode].filter(Boolean).join(" · ")}</button>)}
    </>}
    {lookupMode==="advanced"&&offers.length>1&&<label>Filter matching memos <input value={memoFilter} onChange={e=>setMemoFilter(e.target.value)}/></label>}
-   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();setHistorical(undefined);setPhoto("");setOriginal("");setTerms(o.offer_terms&&/^(UNIT\s+ONLY|FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION)/i.test(o.offer_terms)?o.offer_terms.split("/")[0].trim()+". Subject to availability and applicable terms.":"Subject to product availability and applicable promotion terms.");setDesign(d=>({...d,headline:o.source_kind==="srp"?"REGULAR PRICE":o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}{o.source_page>0?", page "+o.source_page:" (imported row)"} · {o.offer_terms?o.offer_terms+" · ":""} {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{selectedArtworkPrice(o,philippineToday())!==null?"Selectable promo price "+money.format(selectedArtworkPrice(o,philippineToday())!)+(o.price_conflict?" · Multiple active offers; confirm applicable memo":""):"Advertising authorization required"}</small></label>)}
+   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();setHistorical(undefined);setPhoto("");setOriginal("");setTerms(o.offer_terms&&/^(UNIT\s+ONLY|FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION)/i.test(o.offer_terms)?o.offer_terms.split("/")[0].trim()+". Subject to availability and applicable terms.":"Subject to product availability and applicable promotion terms.");setDesign(d=>d.customTemplateId?d:({...d,headline:o.source_kind==="srp"?"REGULAR PRICE":o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}{o.source_page>0?", page "+o.source_page:" (imported row)"} · {o.offer_terms?o.offer_terms+" · ":""} {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{selectedArtworkPrice(o,philippineToday())!==null?"Selectable promo price "+money.format(selectedArtworkPrice(o,philippineToday())!)+(o.price_conflict?" · Multiple active offers; confirm applicable memo":""):"Advertising authorization required"}</small></label>)}
    {offer&&<div className="mp-product-record">
     {brandLogo&&<img className="mp-brand-art" src={brandLogo} alt={(offer.brand||logoKey)+" PTG brand logo"}/>}
     <strong>{offer.brand||offer.description}</strong>
@@ -811,7 +860,7 @@ function ProtectedMegaPostStudio(){
     <small>For white-on-white photos, protection favors preserving the product. Turn it off only if you need stronger background removal.</small>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
     {photo&&<>
-     {photoInfo&&<p role="status" className="mp-cutout-status">{photoInfo.width} × {photoInfo.height} px · {photoInfo.status==="review"?"Cutout needs review — background may remain or product may touch the edges. Compare with the original or use Precise product outline.":"Transparent margins detected. Inspect the product edges before export."}</p>}
+     {photoInfo&&<p role="status" className="mp-cutout-status">{photoInfo.width} × {photoInfo.height} px · {Math.min(photoInfo.width,photoInfo.height)<400?"Low-resolution source: use a larger original for more detail. ":""} {photoInfo.status==="review"?"Cutout needs review — background may remain or product may touch the edges. Compare with the original or use Precise product outline.":"Transparent margins detected. Inspect the product edges before export."}</p>}
      <div className="mp-row"><button type="button" disabled={!original||busy} aria-pressed={outlineMode} onClick={()=>{setOutlineMode(v=>!v);setOutlinePoints([]);setGapMode(false);}}>{outlineMode?"Cancel outline":"Precise product outline"}</button></div>
      {outlineMode&&original&&<div className="mp-controls">
       <small>Mark points along the product’s true outer edge on the original photo. Follow curves with extra points. Apply to keep everything inside; nothing is reconstructed or recolored.</small>
@@ -835,10 +884,6 @@ function ProtectedMegaPostStudio(){
     <label>Product photo (manual upload) <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value="";void upload(file);}}/></label>
    </fieldset></section>}
    {panel==="Product Photos"&&!offer&&<p className="mp-empty">Select a product to search for or import a photo.</p>}
-   <section className="mp-controls" id="mp-templates" hidden={panel!=="Templates"}>
-    <label>Search templates <input value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)}/></label>
-    <div className="mp-template-list">{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>applyTemplate(key as Template)}>{t.label}</button>)}</div>
-   </section>
    <section className="mp-controls" id="mp-layout" hidden={panel!=="Canvas & Layout"}><p>Use Smart Arrange in the canvas toolbar to separate product and details based on the photo and canvas proportions. Your existing manual layout is retained until you choose it; Undo restores the previous arrangement.</p></section>
    <section className="mp-controls" id="mp-text" hidden={panel!=="Text & WordArt"}><div id="mp-text-controls"/></section>
    <section className="mp-controls" id="mp-background" hidden={panel!=="Background & Decorations"}><div id="mp-background-controls"/></section>
@@ -858,7 +903,7 @@ function ProtectedMegaPostStudio(){
     <button className="admin-button" type="button" disabled={!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()||queue.length>=20} onClick={()=>void previewDraft(true)}>Add to batch</button>
    </section>
   {preview&&<section className="mp-controls" hidden={panel!=="Export Artwork"}><h3>Artwork preview</h3><img src={preview} alt="Approved promotion artwork preview" style={{width:"100%",maxWidth:500,height:"auto"}}/><textarea readOnly rows={9} value={previewCaption}/><button disabled={busy} onClick={()=>void navigator.clipboard.writeText(previewCaption).then(()=>setMessage("Caption copied.")).catch(()=>setMessage("Select caption text to copy."))}>Copy caption</button></section>}
-  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts are scoped to the signed-in account and selected branch on this device. Use a project backup to transfer to another device; price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||!offer||!draftScope} onClick={()=>void task(async()=>{await writeLocalProject(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||!offer} onClick={()=>download(new Blob([JSON.stringify(snapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
+  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts and backups include all slides for this account and branch. Cloud Save stores the current slide only. Price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||(!offer&&!slides.length)||!draftScope} onClick={()=>void task(async()=>{await writeLocalProject(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||(!offer&&!slides.length)} onClick={()=>download(new Blob([JSON.stringify(localSnapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
   <section className="mp-controls" id="mp-export" hidden={panel!=="Export Artwork"}><h3>Export queue ({queue.length}/20)</h3><p>Every export checks the live selected memo, price and dates. Changed or expired promotions are blocked.</p>
    <label>File format <select disabled={busy} value={format} onChange={e=>setFormat(e.target.value as ExportFormat)}><option value="png">PNG</option><option value="jpg">JPEG</option><option value="pdf">PDF</option></select></label>
    {format==="jpg"&&(design.backgroundMode==="transparent"||queue.some(item=>item.design.backgroundMode==="transparent"))&&<p>Choose PNG or PDF to export artwork with a transparent background.</p>}
@@ -878,12 +923,18 @@ function ProtectedMegaPostStudio(){
   </section>
     </aside>
     {!contextOpen&&!focus&&<button className="mp-open-context" onClick={()=>setContextOpen(true)}>Editing panel</button>}
-    <Editor design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
+    <Editor key={activeSlide} design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
    </div>
-   {!focus&&<section className="mp-tray" aria-label="Templates and projects">
-    <div className="mp-tray-bar">{["Templates","Recent Projects","Saved Projects"].map(name=><button key={name} aria-pressed={tray===name&&trayOpen} onClick={()=>{setTray(name);setTrayOpen(true);if(name!=="Templates"&&draftScope)void refreshProjects();}}>{name}</button>)}<button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
-    {trayOpen&&(tray==="Templates"?<div className="mp-tray-body"><button aria-label="Previous templates" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>applyTemplate(key as Template)}>{templatePreviews[key as Template]?<img className="mp-artwork-thumb" src={templatePreviews[key as Template]} alt=""/>:<span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>}{t.label}</button>)}</div><button aria-label="Next templates" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>:<div className="mp-template-strip">{(tray==="Recent Projects"?cloudProjects.slice(0,5):cloudProjects).map(p=><button key={p.id} disabled={busy} onClick={()=>void openCloud(p.id)}>{p.title}<small>{branch} · {p.updated_at?.slice(0,10)}</small></button>)}{!cloudProjects.length&&<p>No branch projects loaded.</p>}</div>)}
+   {!focus&&<section className="mp-tray" aria-label="Promotion slides">
+    <div className="mp-tray-bar"><strong>Slides ({Math.max(1,slides.length)}/20)</strong><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide()}>+ Add slide</button><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide(true)}>Duplicate slide</button><button disabled={busy||slides.length<2} onClick={()=>void removeSlide()}>Delete slide</button><button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
+    {trayOpen&&<div className="mp-tray-body"><button aria-label="Previous slides" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Array.from({length:Math.max(1,slides.length)},(_,index)=>{const s=slides[index],current=index===activeSlide,src=current?(livePreview||templatePreviews[template]):(s?.thumbnail||templatePreviews[s?.project.template??template]);return <button type="button" key={index} aria-label={"Slide "+(index+1)} aria-pressed={current} disabled={busy} onClick={()=>void selectSlide(index)}>{src?<img className="mp-artwork-thumb" src={src} alt=""/>:null}<strong>Slide {index+1}</strong><small className="mp-slide-title">{current?(offer?.product_description||offer?.description||templates[template].label):s?.label||"Promotion"}</small></button>;})}</div><button aria-label="Next slides" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>}
    </section>}
+   <dialog className="mp-template-dialog" ref={templateDialog} aria-labelledby="mp-template-dialog-title" onClick={e=>{if(e.target===e.currentTarget){const b=e.currentTarget.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.currentTarget.close();}}}>
+    <div className="mp-template-dialog-header"><h2 id="mp-template-dialog-title">Choose a template</h2><button type="button" aria-label="Close templates" onClick={()=>templateDialog.current?.close()}>✕</button></div>
+    <label>Search templates <input value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)}/></label>
+    <div className="mp-template-strip mp-template-grid">{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>{applyTemplate(key as Template);templateDialog.current?.close();}}>{templatePreviews[key as Template]?<img className="mp-artwork-thumb" src={templatePreviews[key as Template]} alt=""/>:<span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>}{t.label}</button>)}</div>
+    <TemplateManager scope={draftScope?"r6::"+draftScope:""} baseTemplate={template} design={design} layout={layout} customSize={customSize} canPublishCompany={account.role==="SYSTEM_ADMIN"} cloud={(operation,fields)=>resources("megapost-template",operation,fields)} onApply={applyCustomTemplate} onPreview={record=>render({id:"custom-template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:record.baseTemplate,layout:record.layout,customSize:record.customSize,caption:"",terms:"",freebie:"",design:record.design},true,.15).then(canvas=>canvas.toDataURL("image/png"))}/>
+   </dialog>
    <div className="mp-status-bar"><label>Canvas size <select value={layout} onChange={e=>{setLayout(e.target.value as Layout);invalidate();}}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{({square:"Square",portrait:"Portrait",story:"Facebook Story",instagramStory:"Instagram Story",landscape:"Landscape",highResolutionSquare:"High-resolution square"} as const)[key as PresetLayout]} · {dim.join(" × ")}</option>)}<option value="custom">Custom</option></select></label>{layout==="custom"&&<form className="mp-custom-size" onSubmit={event=>{event.preventDefault();const fields=new FormData(event.currentTarget);const size=[Number(fields.get("width")),Number(fields.get("height"))];if(!isCustomSize(size))return;setCustomSize(size);invalidate();}} key={customSize.join("x")}><label>Width (px) <input name="width" type="number" min={480} max={2160} required defaultValue={customSize[0]}/></label><label>Height (px) <input name="height" type="number" min={480} max={2160} required defaultValue={customSize[1]}/></label><button>Apply size</button></form>}<label>Zoom <input type="range" min={40} max={160} value={zoom} onChange={e=>setZoom(+e.target.value)}/></label><output>{zoom}%</output><button onClick={()=>setZoom(100)}>Fit to screen</button></div>
  </div></main>;
 }
