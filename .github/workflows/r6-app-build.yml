@@ -1,0 +1,56 @@
+name: R6 Application Build (NO DEPLOY)
+on:
+  push:
+    branches: [r6-bi-reliability-lab-ptg]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GITHUB_PAGES: "true"
+      NEXT_PUBLIC_BASE_PATH: /first-megasaver-ptg
+      NEXT_PUBLIC_SUPABASE_URL: https://rlfdvmiqkbitetatxkju.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_esYvIjnW_CJiP09FN0Pwww_8okkANzw
+      NEXT_PUBLIC_PTG_USE_EDGE_AUTH: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_ASSETS: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_ACCOUNTS: "true"
+      NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES: "false"
+      NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES: "false"
+      NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY: "false"
+      NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "false"
+      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "false"
+      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_REVERSION: "false"
+      NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
+      NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_PHOTO_LIBRARY: "false"
+      NEXT_PUBLIC_STUDIO_MEGAFRAME_LAUNCH_URL: https://branchline-staging.github.io/megaframe-studio/studio/
+      NEXT_PUBLIC_STUDIO_FLYER_LAUNCH_URL: https://branchline-staging.github.io/flyer-studio/studio/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Verify R6 price timeline
+        run: node --test lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs
+      - name: Build static application candidate without publishing
+        run: npm run build
+      - name: Verify required routes and reject known production backend references
+        shell: bash
+        run: |
+          test -f out/index.html
+          test -f out/products/index.html
+          test -f out/studios/index.html
+          test -f out/studios/megapost/index.html
+          test -f out/data-desk/index.html
+          if grep -RIlE 'agknxlowackphvwyvxge\.supabase\.co|psoopubvdpwztzkdyifa\.supabase\.co' out; then
+            echo 'Production backend references found; candidate rejected.'
+            exit 1
+          fi
+      - name: Record build scope
+        run: |
+          echo 'Source/build validation only; no hosting, installer distribution, live requests, or database writes.'
+          echo 'Registry and photo-library integrations remain gated pending staging backend parity.'
