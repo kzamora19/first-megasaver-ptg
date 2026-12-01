@@ -30,6 +30,7 @@ async function projectAccess(key:string,value?:SavedProject|null){const db=await
 type CloudProject={id:string;title:string;revision:number;updated_at:string;can_edit:boolean};
 type CatalogProduct={barcode:string;description:string;brand:string|null;category:string|null;sub_category:string|null};
 type CloudPhoto={id:string;barcode:string;description:string;source:string;created_at:string};
+type PromotionScope="active"|"upcoming"|"expired";
 type OfficialPhoto={title:string;barcode:string;match:string;source:string;original:string;preview:string};
 // Same public, fixed-destination catalog used by MegaFlyer. Never send PTG credentials.
 const flyerCatalog="https://tzklsscoiwnmeantcefw.supabase.co/functions/v1/flyer-catalog";
@@ -251,7 +252,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
    fillPart(x+srpWidth,ww-srpWidth,p.promoMode,p.promoBackground,p.promoGradient);ctx.restore();
    if(p.borderWidth>0){ctx.save();ctx.strokeStyle=p.borderColor;ctx.lineWidth=Math.min(p.borderWidth*w/1080,hh/3);const inset=ctx.lineWidth/2;ctx.beginPath();ctx.roundRect(x+inset,y+inset,ww-2*inset,hh-2*inset,Math.max(0,radius-inset));ctx.stroke();ctx.restore();}
    if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.08,srpWidth-18,hh*.84,Math.min(w*.037,hh*.34)*p.srpSize/100,contrast(p.srpMode,p.srpBackground,p.srpGradient,p.srpText),900,g.font);
-   const amount=selectedPromoPrice(d.offer,philippineToday());
+   const amount=selectedPromoPrice(d.offer,philippineToday())??(draftOnly&&d.offer.valid_from?selectedPromoPrice(d.offer,d.offer.valid_from):null);
    const price=amount!==null?"PROMO PRICE: "+fmt(amount):d.offer.valid_from?"PRICE AWAITING VERIFICATION":"NO PROMOTION PRICE";
    text(ctx,price,x+srpWidth+10,y+hh*.08,ww-srpWidth-20,hh*.84,Math.min(w*.065,hh*.63)*p.promoSize/100,contrast(p.promoMode,p.promoBackground,p.promoGradient,p.promoText),900,g.font);
   },
@@ -340,6 +341,7 @@ export default function MegaPostStudio(){
   const timer=window.setInterval(check,1000);
   return()=>{window.removeEventListener("storage",check);window.removeEventListener("focus",check);window.clearInterval(timer);};
  },[account]);
+ const [promotionScope,setPromotionScope]=useState<PromotionScope>("active");
  const [lookupMode,setLookupMode]=useState<"barcode"|"catalog"|"advanced">("barcode");
  const [catalogField,setCatalogField]=useState<"brand"|"description"|"category"|"sub_category">("category");
  const [memoFilter,setMemoFilter]=useState("");
@@ -409,12 +411,12 @@ export default function MegaPostStudio(){
  },[account]);
  const invalidate=()=>{setSavedHint("Unsaved changes");setConfirmed(false);setPreview("");setPreviewCaption("");};
  const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!allowed(response.account)||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
- async function candidates(code:string,branchCode:string){
+ async function candidates(code:string,branchCode:string,scope:PromotionScope|"all"="active"){
   const input=code.trim();
   const variants=/^\d+$/.test(input)?[...new Set([input,input.replace(/^0+(?=\d)/,""),input.padStart(8,"0")])]:[input];
   const results=new Map<string,ArtworkOffer>();
   for(const candidate of variants){
-   const data=await invokePtgData("ptg-products",{action:"megapost-candidates",barcode:candidate,branchCode},AbortSignal.timeout(20000));
+   const data=await invokePtgData("ptg-products",{action:"megapost-candidates",barcode:candidate,branchCode,...(scope==="active"?{}:{scope})},AbortSignal.timeout(20000));
    if(!Array.isArray(data.offers)||data.preview!==true||data.branchCode!==branchCode)throw Error("Registry branch or approval could not be verified.");
    for(const row of data.offers as ArtworkOffer[])results.set(row.offer_id,row);
    if(results.size)break;
@@ -431,7 +433,7 @@ export default function MegaPostStudio(){
    const v=p??await projectAccess(draftScope);
    if(!v)throw Error("No saved project for this branch and account.");
    validateProject(v);
-   const rows=await candidates(v.barcode,v.branch).catch(error=>{if(!restoreLocalUi)throw error;return [] as ArtworkOffer[];});
+   const rows=await candidates(v.barcode,v.branch,"all").catch(error=>{if(!restoreLocalUi)throw error;return [] as ArtworkOffer[];});
    if(session.current!==getPtgAppSessionId())throw Error("Session changed during project recovery.");
    const active=rows.some(o=>o.offer_id===v.offerId);
    if(v.photo)await image(v.photo);
@@ -550,16 +552,16 @@ export default function MegaPostStudio(){
     setCloudCurrent(undefined);setCloudSelection("");resetLibrary();
    }
    setBarcode(code);setMemoFilter("");invalidate();
-   const rows=await candidates(code,branch.trim());
+   const rows=await candidates(code,branch.trim(),promotionScope);
    setOffers(rows);
    if(historical&&rows.some(row=>row.offer_id===historical.offer_id))setHistorical(undefined);
-   if(rows.length){setMessage("Choose the applicable PTG promotion and confirm the memo terms before export.");return;}
+   if(rows.length){setMessage(promotionScope==="active"?"Choose the applicable PTG promotion and confirm the memo terms before export.":"Choose a memo to prepare a draft. Export remains restricted to currently valid promotions.");return;}
    const catalog=await invokePtgData("ptg-products",{action:"master-search",q:code,field:"barcode",exact:true},AbortSignal.timeout(20000));
    const product=Array.isArray(catalog.products)?(catalog.products as CatalogProduct[]).find(item=>item.barcode===code):undefined;
    if(!product){setMessage("No catalog record or active promotion matches this barcode.");return;}
    setHistorical({...templateProduct,offer_id:"catalog-only",barcode:product.barcode,description:product.description,brand:product.brand??"",source_file:"PTG product catalog"});
    setSelected("catalog-only");setPhotoModel(product.description);
-   setMessage("Product found in the PTG catalog. This branch has no active offer for this barcode, so the artwork is draft only.");
+   setMessage("Product found in the PTG catalog. No "+promotionScope+" registry offer for this branch and barcode. Try another promotion period or check the imported memo in Data Desk.");
   });
  }
  async function searchCatalog(){
@@ -709,9 +711,10 @@ export default function MegaPostStudio(){
    {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value,branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value);setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>}
    {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchListError&&<small>Branch list unavailable. Enter the exact PTG branch code, for example STG for Santiago.</small>}
    <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button><button type="button" aria-pressed={lookupMode==="advanced"} onClick={()=>{setLookupMode("advanced");setCatalogProducts([]);}}>Advanced</button></div>
+   <label>Promotion availability <select aria-label="Promotion availability" value={promotionScope} disabled={busy} onChange={e=>{setPromotionScope(e.target.value as PromotionScope);setOffers([]);setSelected("");setHistorical(undefined);resetLibrary();invalidate();}}><option value="active">Active promotions</option><option value="upcoming">Upcoming promotions (draft)</option><option value="expired">Previous promotions (draft)</option></select></label>
    {lookupMode==="barcode"?<>
    <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
-   <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>Find active offers</button></>:<>
+   <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>{promotionScope==="active"?"Find active offers":promotionScope==="upcoming"?"Find upcoming offers":"Find previous offers"}</button></>:<>
     {lookupMode==="advanced"&&<label>Catalog field <select value={catalogField} disabled={busy} onChange={e=>{setCatalogField(e.target.value as typeof catalogField);setCatalogProducts([]);}}><option value="category">Category</option><option value="sub_category">Subcategory</option><option value="brand">Brand</option><option value="description">Model or description</option></select></label>}
     <label>{lookupMode==="advanced"?"Search term":"Brand, model or description"} <input value={catalogQuery} maxLength={200} disabled={busy} onChange={e=>{setCatalogQuery(e.target.value);setCatalogProducts([]);}}/></label>
     <button type="button" disabled={busy||catalogQuery.trim().length<2} onClick={()=>void searchCatalog()}>Search product catalog</button>
@@ -723,11 +726,11 @@ export default function MegaPostStudio(){
     {brandLogo&&<img className="mp-brand-art" src={brandLogo} alt={(offer.brand||logoKey)+" PTG brand logo"}/>}
     <strong>{offer.brand||offer.description}</strong>
     <p>{offer.product_description||offer.description}</p>
-    <p>{historical?.offer_id==="catalog-only"?"Catalog draft":historical?"Historical draft":eligible?(offer.price_conflict?"Active promotion — multiple applicable offers":"Active promotion"):"Requires verification"}</p>
+    <p>{historical?.offer_id==="catalog-only"?"Catalog draft":historical?"Historical draft":offer.valid_from>philippineToday()?"Upcoming promotion — draft only":offer.valid_to<philippineToday()?"Expired promotion — draft only":eligible?(offer.price_conflict?"Active promotion — multiple applicable offers":"Active promotion"):"Requires verification"}</p>
     <dl><dt>Memo</dt><dd>{offer.source_file} · page {offer.source_page}</dd><dt>Promo period</dt><dd>{period(offer)}</dd>{typeof srp==="number"&&srp>0&&<><dt>SRP</dt><dd>{money.format(srp)}</dd></>}{typeof offer.tag_price==="number"&&offer.tag_price>0&&<><dt>PTG tagged price</dt><dd>{money.format(offer.tag_price)}</dd></>}{savings>0&&srp&&<><dt>Savings</dt><dd>{money.format(savings)} · {Math.round(100*savings/srp)}%</dd></>}</dl>
-    <p>{eligible?<>{offer.tag_price===amount?"Selected promotion price: ":"Authorized advertising amount: "}<strong>{money.format(amount!)}</strong></>:historical?.offer_id==="catalog-only"?"No active promotion price for this branch.": offer.price_conflict?"Draft only. Resolve conflicting source prices before advertising approval.":"Draft only. Advertising authorization is required."}</p>
+    <p>{eligible?<>{offer.tag_price===amount?"Selected promotion price: ":"Authorized advertising amount: "}<strong>{money.format(amount!)}</strong></>:historical?.offer_id==="catalog-only"?"No active promotion price for this branch.": offer.price_conflict?"Draft only. Resolve conflicting source prices before advertising approval.":offer.valid_from>philippineToday()?"Draft only. The promotion has not started.":offer.valid_to<philippineToday()?"Draft only. The promotion has ended.":"Draft only. Advertising authorization is required."}</p>
     {eligible&&offer.price_conflict&&<p>Multiple active offers: verify the exact selected memo, price column, effective dates, bundle contents and payment method. Do not combine prices or terms across memos.</p>}
-    {account.role==="SYSTEM_ADMIN"&&!eligible&&!historical&&!offer.price_conflict&&<details key={offer.offer_id}>
+    {account.role==="SYSTEM_ADMIN"&&!eligible&&!historical&&!offer.price_conflict&&offer.valid_from<=philippineToday()&&philippineToday()<=offer.valid_to&&<details key={offer.offer_id}>
      <summary>Approve advertising price</summary>
      <form className="mp-controls" onSubmit={event=>{event.preventDefault();void authorizeAdvertising(new FormData(event.currentTarget));}}>
       <label>Verified customer-facing price (PHP) <input name="price" type="number" min="0.01" max="9999999999.99" step="0.01" required disabled={busy}/></label>
