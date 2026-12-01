@@ -158,6 +158,7 @@ export default function LoginPage() {
           <img src={withBasePath("/legacy-ptg/login-logo.png")} alt="1st Megasaver · Appliance · Gadgets · Furniture" />
         </div>
         <div className="legacy-login-body">
+          {process.env.NEXT_PUBLIC_R6_TEST_MODE === "true" && <p role="status" className="legacy-recovery-notice"><strong>R6 test environment.</strong> Use a dedicated staging account for protected studios and Data Desk. Do not use official credentials. Sample PTG needs no sign-in.</p>}
           <form onSubmit={submit} className="legacy-login-form">
             <label htmlFor="username">USERNAME</label>
             <input id="username" autoComplete="username" value={username}
