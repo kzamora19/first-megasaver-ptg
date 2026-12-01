@@ -1,0 +1,98 @@
+const {chromium}=require("playwright");
+const assert=require("node:assert/strict");
+const {setTimeout:delay}=require("node:timers/promises");
+const host="http://127.0.0.1:4173",staging="https://rlfdvmiqkbitetatxkju.supabase.co",url=host+"/first-megasaver-ptg/studios/megapost/?staging=1";
+(async()=>{
+ const browser=await chromium.launch();
+ try{
+  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});
+  const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"SYNTHETIC PRODUCT",brand:"DEMO",product_description:"Sample appliance",campaign:"TEST ONLY",category:"TV",memo_srp:32999,display_srp:32999,valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false,approval_id:null,advertised_price:null};
+  let username="qa-recovery",role="BRANCH_ADMIN",branch="STG",remoteDenied=false,sessionCalls=0;
+  const calls=[],blocked=[];
+  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
+  await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-recovery-session"));
+  await ctx.route("**/*",async route=>{
+   const u=new URL(route.request().url());
+   if(u.origin===host)return route.continue();
+   if(u.origin!==staging){blocked.push(u.hostname);return route.abort();}
+   if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
+   const body=route.request().postDataJSON()||{},action=body.action;
+   calls.push({path:u.pathname,action});
+   let payload={ok:true};
+   if(u.pathname.endsWith("/ptg-auth")){
+    sessionCalls++;
+    payload.account={username,displayName:"Synthetic recovery tester",role,legacyRole:role==="BRANCH_ADMIN"?"BRANCH MANAGER":"SALES STAFF",branchCode:branch,branchName:"Test Branch",mustChangePassword:false};
+   }else if(u.pathname.endsWith("/ptg-logos"))payload.logos={};
+   else if(action==="megapost-candidates"){if(remoteDenied)return route.fulfill({status:503,headers:cors,body:JSON.stringify({ok:false,message:"Synthetic unavailable"})});assert.equal(body.branchCode,branch);payload={ok:true,branchCode:branch,preview:true,offers:[offer]};}
+   else if(action==="megapost-template"||action==="megapost-project"||action==="megapost-shared-photo"){assert.ok(!["save","delete"].includes(body.operation),"Unexpected cloud write");payload.result=[];}
+   else if(action==="registry-branches")payload.branches=[{branch_code:branch,branch_name:"Test Branch"}];
+   return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});
+  });
+  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));page.on("dialog",d=>d.accept());
+  const studio=page.getByRole("navigation",{name:"MegaPost tools"});
+  const tool=name=>studio.getByRole("button",{name,exact:true}).click();
+  const key=()=>username+"::"+branch;
+  async function store(key,value,write=false){
+   return page.evaluate(({key,value,write})=>new Promise((resolve,reject)=>{
+    const r=indexedDB.open("megapost-projects-v1",1);
+    r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains("drafts"))r.result.createObjectStore("drafts");};
+    r.onerror=()=>reject(r.error);
+    r.onsuccess=()=>{const db=r.result,tx=db.transaction("drafts",write?"readwrite":"readonly"),s=tx.objectStore("drafts"),q=write?s.put(value,key):s.get(key);let result;
+     q.onsuccess=()=>{result=q.result;};tx.oncomplete=()=>{db.close();resolve(result);};tx.onabort=()=>{db.close();reject(tx.error);};tx.onerror=()=>{db.close();reject(tx.error);};
+    };
+   }),{key,value,write});
+  }
+  await page.goto(url);await studio.waitFor();
+  await tool("Product Lookup");
+  await page.getByLabel("Exact product barcode").fill(offer.barcode);
+  await page.getByRole("button",{name:"Find active offers"}).click();
+  await page.locator('input[name="offer"]').check();
+  await page.getByLabel("Project name").fill("Protected recovery fixture");
+  await tool("Projects");
+  await page.getByRole("button",{name:"Save project",exact:true}).click();
+  await page.getByText("Saved on this device.",{exact:true}).first().waitFor();
+  let original=await store(key());
+  assert.equal(original.localUi.title,"Protected recovery fixture");
+  assert.equal(original.branch,"STG");
+  await page.reload();await studio.waitFor();
+  assert.equal(await page.getByLabel("Project name").inputValue(),"Protected recovery fixture");
+  await tool("Export Artwork");
+  assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false);
+  // Unauthorized account must not see the previous account's saved project.
+  username="qa-other";await page.reload();await studio.waitFor();
+  assert.equal(await page.getByLabel("Project name").inputValue(),"");
+  assert.equal(await store(key()),undefined);
+  username="qa-recovery";await page.reload();await studio.waitFor();
+  await tool("Projects");
+  // Corrupt the stored record only after all normal editor operations settle.
+  await delay(900);original=await store(key());
+  const malformed={...original,design:null};
+  await store(key(),malformed,true);await page.reload();await studio.waitFor();
+  await tool("Projects");
+  await page.getByRole("alert").filter({hasText:"Original local draft preserved"}).waitFor();
+  await page.getByRole("button",{name:"New Project",exact:true}).click();
+  await page.getByText(/Local recovery is unresolved. Original draft preserved/).waitFor();
+  assert.deepEqual(await store(key()),malformed);
+  await tool("Product Lookup");
+  await page.getByLabel("Exact product barcode").fill(offer.barcode);
+  await page.getByRole("button",{name:"Find active offers"}).click();
+  await page.locator('input[name="offer"]').check();
+  await tool("Projects");
+  assert.equal(await page.getByRole("button",{name:"Save project",exact:true}).isEnabled(),false);
+  await delay(800);assert.deepEqual(await store(key()),malformed);
+  // Restore the valid test fixture, then explicitly retrieve it through the editor.
+  await store(key(),original,true);
+  await page.getByRole("button",{name:"Retrieve saved project",exact:true}).click();
+  await page.getByText("Previous local project recovered. Reconfirm the offer before export.",{exact:true}).first().waitFor();
+  assert.equal(await page.getByLabel("Project name").inputValue(),"Protected recovery fixture");
+  assert.ok(sessionCalls>=4);
+  // Simulate changed role in the existing session. Recovery/save must reject.
+  role="BRANCH_USER";await tool("Projects");await page.getByRole("button",{name:"Retrieve saved project",exact:true}).click();
+  await page.getByText("Studio authorization changed. Reopen the workspace.",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Project name").inputValue(),"Protected recovery fixture");
+  assert.deepEqual(errors,[]);
+  assert.ok(calls.some(c=>c.action==="megapost-candidates"));
+  console.log("PASS: protected MegaPost mock-session recovery, account separation, invalid-history overwrite prevention and changed-role rejection. No real backend requests.");
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

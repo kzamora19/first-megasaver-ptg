@@ -64,6 +64,7 @@ jobs:
           python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/r6-web" >/tmp/r6-web.log 2>&1 &
           node tests/r6-recovery-browser.cjs
           node tests/r6-local-draft-browser.cjs
+          node tests/r6-protected-recovery-browser.cjs
       - name: Record build scope
         run: |
           echo 'Source/build validation only; no hosting, installer distribution, live requests, or database writes.'
