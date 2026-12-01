@@ -1,21 +1,27 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import ClientSessionGate from "@/components/client-session-gate";
+import WorkspaceLoader from "@/components/workspace-loader";
 import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
-import BatchImport from "./batch-import";
-import PromotionPdfConverter from "./promotion-pdf-converter";
-import PromotionRegistryConverter from "./promotion-registry-converter";
-import SubdealerMemoImporter from "@/app/price-memos/subdealer/subdealer-memo-importer";
-import UnifiedInvitations from "./unified-invitations";
-import WorkspaceInvitations from "./workspace-invitations";
-import SecurityWorkspace from "@/app/admin/accounts/security-workspace";
 import { deskSalesTools } from "@/lib/ptg/batch-import";
 import { combineCatalogs, destinations, publishCatalog, readCatalog, pilotLimit, workbookLimit, reviewRowLimit, type CatalogRow, type Destination, type ImportResults } from "@/lib/ptg/catalog-pilot";
+
+const BatchImport = lazy(() => import("./batch-import"));
+const PromotionPdfConverter = lazy(() => import("./promotion-pdf-converter"));
+const PromotionRegistryConverter = lazy(() => import("./promotion-registry-converter"));
+const SubdealerMemoImporter = lazy(() => import("@/app/price-memos/subdealer/subdealer-memo-importer"));
+const UnifiedInvitations = lazy(() => import("./unified-invitations"));
+const WorkspaceInvitations = lazy(() => import("./workspace-invitations"));
+const SecurityWorkspace = lazy(() => import("@/app/admin/accounts/security-workspace"));
+
+function DeskToolLoading() {
+  return <WorkspaceLoader message="Loading Data Desk tool…" />;
+}
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES === "true";
 const names = { sales: "Sales Tracker", ptg: "PTG" };
@@ -260,7 +266,7 @@ function DataDeskView() {
   const unifiedInvites = query.get("mode") === "invitations";
   const invitationDrafts = query.get("mode") === "invitation-drafts";
   const tool = deskSalesTools.find(item => item.id === query.get("tool"));
-  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
+  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => <Suspense fallback={<DeskToolLoading />}>{srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
     unifiedInvites ? <WorkspaceInvitations /> :
     invitationDrafts ? <UnifiedInvitations verifyPtg={verifyPtg} verifySales={verifySales} /> :
     centralPromotion && centralAvailable ? <>
@@ -280,11 +286,11 @@ function DataDeskView() {
       </section>
       <SubdealerMemoImporter />
     </main> :
-    <BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} />}</ClientSessionGate>;
+    <BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} />}</Suspense>}</ClientSessionGate>;
 }
 
 export default function DataDeskPage() {
-  return <Suspense fallback={null}><DataDeskView /></Suspense>;
+  return <Suspense fallback={<DeskToolLoading />}><DataDeskView /></Suspense>;
 }
 
 
