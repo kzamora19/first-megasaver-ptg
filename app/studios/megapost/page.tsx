@@ -482,7 +482,9 @@ function ProtectedMegaPostStudio(){
  const [photoURL,setPhotoURL]=useState(""),[savedHint,setSavedHint]=useState(""),[photoModel,setPhotoModel]=useState(""),[sitePhotos,setSitePhotos]=useState<OfficialPhoto[]>([]),[siteSelected,setSiteSelected]=useState(""),[siteConfirmed,setSiteConfirmed]=useState(false);
  const draftScope=account&&branch?account.username+"::"+branch.trim():"";
  const [recoveredScope,setRecoveredScope]=useState("");
- const autoRecoverScope=account?.branchCode&&account.branchCode===branch?draftScope:"";
+ const [blockedRecoveryScope,setBlockedRecoveryScope]=useState("");
+ const recoveryBlocked=useRef(new Set<string>());
+ const autoRecoverScope=draftScope;
  const leaving=useRef(false),draftGeneration=useRef(0);
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
  function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang,...(historical?.offer_id==="catalog-only"?{catalogLabel:historical.description,catalogBrand:historical.brand??""}:{})};}
@@ -496,15 +498,15 @@ function ProtectedMegaPostStudio(){
  function localSnapshot():SavedProject{return {...snapshot(),slides:currentDeck().map(({project,thumbnail,label})=>({project,thumbnail,label})),activeSlide,localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
  function validateProject(p:SavedProject,allowBlank=false){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||typeof p.barcode!=="string"||p.barcode.length>80||typeof p.offerId!=="string"||(!allowBlank&&(!p.barcode||!p.offerId))||(!!p.offerId&&!p.barcode)||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
  useEffect(()=>{
-  if(!draftScope||(!offer&&!slides.length)||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
+  if(!draftScope||(!offer&&!slides.length)||!validDesign(design)||recoveryBlocked.current.has(draftScope)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
   let current=true;const generation=draftGeneration.current;
   const timer=window.setTimeout(()=>{
-   if(generation!==draftGeneration.current||session.current!==getPtgAppSessionId())return;
+   if(generation!==draftGeneration.current||session.current!==getPtgAppSessionId()||recoveryBlocked.current.has(draftScope))return;
    setSavedHint("Saving on this device…");
    void writeLocalProject(draftScope,localSnapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
   },300);
   return()=>{current=false;window.clearTimeout(timer);};
- },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality,slides,activeSlide]);
+ },[draftScope,autoRecoverScope,recoveredScope,blockedRecoveryScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality,slides,activeSlide]);
  useEffect(()=>{
   if(!account)return;
   let current=true;
@@ -540,7 +542,7 @@ function ProtectedMegaPostStudio(){
   return()=>{current=false;};
  },[account]);
  const invalidate=()=>{setSavedHint("Unsaved changes");setConfirmed(false);setPreview("");setPreviewCaption("");};
- const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!allowed(response.account)||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
+ const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!account||!allowed(response.account)||response.account?.username!==account.username||response.account?.role!==account.role||response.account?.branchCode!==account.branchCode||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
  async function candidates(code:string,branchCode:string,scope:PromotionScope|"all"="active"){
   const input=code.trim();
   const variants=/^\d+$/.test(input)?[...new Set([input,input.replace(/^0+(?=\d)/,""),input.padStart(8,"0")])]:[input];
@@ -571,6 +573,7 @@ function ProtectedMegaPostStudio(){
    const active=rows.some(o=>o.offer_id===v.offerId);
    setPromotionScope(v.offerId.startsWith("srp:")?"regular":"active");
    if(v.photo)await image(v.photo);
+   if(session.current!==getPtgAppSessionId())throw Error("Session changed during project recovery.");
    setHistorical(active||!v.offerId?undefined:{
     offer_id:v.offerId,memo_id:"",barcode:v.barcode,description:v.offerId==="catalog-only"&&typeof v.catalogLabel==="string"?v.catalogLabel.slice(0,300):"Saved product "+v.barcode,brand:v.offerId==="catalog-only"&&typeof v.catalogBrand==="string"?v.catalogBrand.slice(0,100):undefined,
     campaign:"",valid_from:"",valid_to:"",source_file:"Original offer unavailable",
@@ -592,6 +595,7 @@ function ProtectedMegaPostStudio(){
    }
    setMessage(!v.offerId?"Blank slide ready.":active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
    restored=true;
+   if(!p&&!slideSwitch&&draftScope){recoveryBlocked.current.delete(draftScope);setBlockedRecoveryScope("");setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
   });
   return restored;
  }
@@ -605,9 +609,13 @@ function ProtectedMegaPostStudio(){
     const saved=await projectAccess(autoRecoverScope);
     if(!active||session.current!==getPtgAppSessionId())return;
     if(saved){
-     if(await retrieveProject(saved,true)){if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
+     if(!await retrieveProject(saved,true))throw Error("Saved local project could not be restored.");
+     if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");
     }
-   }catch{if(active)setSavedHint("Local recovery unavailable. Use Projects to retrieve a backup.");}
+    if(active){recoveryBlocked.current.delete(autoRecoverScope);setBlockedRecoveryScope("");}
+   }catch{
+    if(active){recoveryBlocked.current.add(autoRecoverScope);setBlockedRecoveryScope(autoRecoverScope);setSavedHint("Local recovery failed. Original draft preserved; local saves are blocked. Use Projects to retry retrieval or download a backup of current edits.");}
+   }
    finally{if(active)setRecoveredScope(autoRecoverScope);}
   })();
   return()=>{active=false;};
@@ -682,6 +690,7 @@ function ProtectedMegaPostStudio(){
  }
  async function newProject(){
   if(busy||lock.current)return;
+  if(recoveryBlocked.current.has(draftScope)){setMessage("Local recovery is unresolved. Original draft preserved. Retry retrieval from Projects before starting a new project.");return;}
   if((offer||photo||projectTitle.trim()||queue.length||slides.length>1)&&!window.confirm("Start a new project and discard the current local draft? Saved cloud projects are kept."))return;
   lock.current=true;setBusy(true);draftGeneration.current++;
   try{
@@ -698,7 +707,8 @@ function ProtectedMegaPostStudio(){
  async function persistBeforeLeaving(){
   if(!draftScope||(!offer&&!slides.length)||!validDesign(design))return true;
   try{
-   if(session.current!==getPtgAppSessionId())return true;
+   if(session.current!==getPtgAppSessionId())return window.confirm("Your session changed. Current edits cannot be saved. Leave MegaPost anyway?");
+   if(recoveryBlocked.current.has(draftScope))throw Error("Original local draft is protected.");
    await writeLocalProject(draftScope,localSnapshot());
    return true;
   }catch{return window.confirm("Your current project could not be saved. Leave MegaPost anyway?");}
@@ -1031,7 +1041,7 @@ function ProtectedMegaPostStudio(){
     <button className="admin-button" type="button" disabled={hasUnverifiedText(design,offer)||!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()||queue.length>=20} onClick={()=>void previewDraft(true)}>Add to batch</button>
    </section>
   {preview&&<section className="mp-controls" hidden={panel!=="Export Artwork"}><h3>Artwork preview</h3><img src={preview} alt="Approved promotion artwork preview" style={{width:"100%",maxWidth:500,height:"auto"}}/><textarea readOnly rows={9} value={previewCaption}/><button disabled={busy} onClick={()=>void navigator.clipboard.writeText(previewCaption).then(()=>setMessage("Caption copied.")).catch(()=>setMessage("Select caption text to copy."))}>Copy caption</button></section>}
-  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts and backups include all slides for this account and branch. Cloud Save stores the current slide only. Price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||(!offer&&!slides.length)||!draftScope} onClick={()=>void task(async()=>{await writeLocalProject(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||(!offer&&!slides.length)} onClick={()=>download(new Blob([JSON.stringify(localSnapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
+  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts and backups include all slides for this account and branch. Cloud Save stores the current slide only. Price approval is always checked again.</p><p role="status">{savedHint}</p>{blockedRecoveryScope===draftScope&&draftScope&&<p role="alert">Original local draft preserved. Retry Retrieve saved project; export current edits as a separate backup before replacing them.</p>}<div className="mp-row"><button disabled={busy||(!offer&&!slides.length)||!draftScope||blockedRecoveryScope===draftScope} onClick={()=>void task(async()=>{if(recoveryBlocked.current.has(draftScope))throw Error("Local recovery is unresolved; original draft preserved.");await writeLocalProject(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||(!offer&&!slides.length)} onClick={()=>download(new Blob([JSON.stringify(localSnapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
   <section className="mp-controls" id="mp-export" hidden={panel!=="Export Artwork"}><h3>Export queue ({queue.length}/20)</h3><p>Every export checks the live selected memo, price and dates. Changed or expired promotions are blocked.</p>
    <label>File format <select disabled={busy} value={format} onChange={e=>setFormat(e.target.value as ExportFormat)}><option value="png">PNG</option><option value="jpg">JPEG</option><option value="pdf">PDF</option></select></label>
    {format==="jpg"&&(design.backgroundMode==="transparent"||queue.some(item=>item.design.backgroundMode==="transparent"))&&<p>Choose PNG or PDF to export artwork with a transparent background.</p>}
