@@ -11,7 +11,7 @@ const copyLimit=8;
 export type PriceStyle={srpBackground:string;promoBackground:string;srpText:string;promoText:string;srpMode:BackgroundMode;promoMode:BackgroundMode;srpGradient:string;promoGradient:string;borderColor:string;borderWidth:number;radius:number;srpSize:number;promoSize:number;autoContrast:boolean};
 export type PhotoBackdrop="cutout"|"blend"|"matched"|"spotlight";
 export type LogoTreatment="auto"|"original"|"light"|"dark";
-export type Design={photoBackdrop?:PhotoBackdrop;logoTreatment?:LogoTreatment;priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+export type Design={backgroundArtwork?:string;customTemplateId?:string;photoBackdrop?:PhotoBackdrop;logoTreatment?:LogoTreatment;priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export function priceStyleOf(d:Design):PriceStyle{
  return d.priceStyle??{srpBackground:"#ffffff",promoBackground:d.accent,srpText:"#111111",promoText:"#ffffff",srpMode:"solid",promoMode:"solid",srpGradient:"#eeeeee",promoGradient:d.accent,borderColor:"#ffffff",borderWidth:0,radius:100,srpSize:100,promoSize:100,autoContrast:false};
@@ -24,6 +24,8 @@ export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGE
 const names:Record<LayerKey,string>={logo:"Logo",headline:"Campaign title",subtitle:"Subtitle",period:"Promo period",photo:"Product photo",details:"Product details",price:"Price box",footer:"Footer / terms"};
 export function validDesign(d:unknown):d is Design{
  const v=d as Design;
+ if(v?.backgroundArtwork!==undefined&&(typeof v.backgroundArtwork!=="string"||v.backgroundArtwork.length>2800000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v.backgroundArtwork)))return false;
+ if(v?.customTemplateId!==undefined&&(typeof v.customTemplateId!=="string"||!/^[-a-f0-9]{36}$/.test(v.customTemplateId)))return false;
  if(v?.copies!==undefined){
   if(!Array.isArray(v.copies)||v.copies.length>copyLimit)return false;
   const ids=new Set<string>();

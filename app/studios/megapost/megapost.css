@@ -138,3 +138,5 @@ body:has(.mp-shell)>.bl-startup-host{display:none}
 .mp-template-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;overflow:visible;padding:12px 0 0}
 .mp-template-grid button{display:grid;gap:5px;min-width:0;padding:6px;align-content:start}.mp-template-grid .mp-artwork-thumb{height:100px}
 .mp-slide-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100px;display:block}
+
+.mp-custom-templates{margin-top:16px;padding-top:12px;border-top:1px solid var(--mp-line);display:grid;gap:8px}.mp-custom-templates p{font-size:12px;margin:0}.mp-custom-templates small{font-size:11px;color:#4c6078}.mp-custom-templates .mp-row{display:flex;flex-wrap:wrap;gap:4px}.mp-custom-template-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px}.mp-custom-template-card{display:grid;align-content:start;gap:5px;border:1px solid #d5e0ee;border-radius:6px;padding:5px;min-width:0}.mp-custom-template-card>button{display:grid;gap:4px;overflow-wrap:anywhere}.mp-custom-template-card .mp-artwork-thumb{height:100px}.mp-custom-template-card .mp-row button{font-size:11px;padding:4px}
