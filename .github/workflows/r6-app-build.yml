@@ -32,8 +32,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install locked dependencies
-        run: npm ci
+      - name: Resolve lockfile for this validation build, then install
+        run: |
+          if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
+          npm ci
       - name: Verify R6 price timeline
         run: node --test lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs
       - name: Build static application candidate without publishing
