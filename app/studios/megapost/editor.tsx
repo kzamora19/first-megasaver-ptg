@@ -1,5 +1,6 @@
 "use client";
 import {createPortal} from "react-dom";
+import {textFonts,FontOptions,FontSample} from "./font-library";
 import {validTextEditing,wordartsOf,newWordart,wordartLimit,WordartProperties,TextProperties,type TextEditing,type WordArt,type TextSource,type FooterKey} from "./text-editing";
 import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
 import {clampLayer,resizeLayer,layerKeys,layerDefaults,smartProductLayout,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
@@ -20,7 +21,7 @@ export function priceStyleOf(d:Design):PriceStyle{
 function validPriceStyle(p:PriceStyle){
  return !!p&&typeof p==="object"&&[p.srpBackground,p.promoBackground,p.srpText,p.promoText,p.srpGradient,p.promoGradient,p.borderColor].every(c=>typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c))&&["solid","gradient","transparent"].includes(p.srpMode)&&["solid","gradient","transparent"].includes(p.promoMode)&&[p.borderWidth,p.radius,p.srpSize,p.promoSize].every(Number.isFinite)&&p.borderWidth>=0&&p.borderWidth<=12&&p.radius>=0&&p.radius<=100&&p.srpSize>=50&&p.srpSize<=150&&p.promoSize>=50&&p.promoSize<=150&&typeof p.autoContrast==="boolean";
 }
-export const fonts=["Arial Black","Arial","Impact","Georgia","Trebuchet MS","Verdana","Tahoma","Times New Roman","Courier New","Segoe UI","sans-serif","serif","cursive"];
+export const fonts=textFonts;
 export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGER & BRIGHTER HOLIDAYS","CHRISTMAS SPECIALS","NEW ARRIVAL","PRICE DROP","GRAB IT NOW","LAST DAY SALE"];
 const names:Record<LayerKey,string>={logo:"Logo",headline:"Campaign title",subtitle:"Subtitle",period:"Promo period",photo:"Product photo",details:"Product details",price:"Price box",footer:"Footer / terms"};
 export function validDesign(d:unknown):d is Design{
@@ -291,8 +292,8 @@ export default function Editor({source,changeFooter,design,change,preview,ratio,
  {textTarget&&createPortal(<div className="mp-text-controls">
  <label>Campaign headline <textarea value={design.headline} maxLength={180} onChange={e=>patch({headline:e.target.value})}/></label>
  <label>Subtitle <input value={design.subtitle} maxLength={180} onChange={e=>patch({subtitle:e.target.value})}/></label>
- <label>Font family <select value={design.font} onChange={e=>patch({font:e.target.value})}>{fonts.map(f=><option key={f} style={{fontFamily:f}}>{f}</option>)}</select></label>
- <p style={{fontFamily:design.font,fontWeight:900}}>MegaPost Studio</p>
+ <label>Font family <select value={design.font} onChange={e=>patch({font:e.target.value})}><FontOptions/></select></label>
+ <FontSample font={design.font} weight={900}/>
  <div className="mp-grid">{(["ink","accent","wordartColor"] as const).map(k=><label key={k}>{({ink:"Text",accent:"Template price panel",wordartColor:"WordArt"})[k]}<input type="color" value={design[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>
  <label>Headline effect <select value={design.effect} onChange={e=>patch({effect:e.target.value as Design["effect"]})}><option value="flat">Flat</option><option value="shadow">Shadow</option><option value="outline">Outline</option></select></label>
  <h3>WordArt</h3>
