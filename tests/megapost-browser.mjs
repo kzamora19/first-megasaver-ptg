@@ -444,7 +444,7 @@ try{
  assert.equal(await page.getByLabel("Branch name",{exact:true}).inputValue(),"1st Megasaver Santiago");
  assert.equal(await page.getByLabel("Public contact details").inputValue(),"0919-081-7993 / 0919-079-5426");
  await tool("Product Lookup");
- await page.getByText("Catalog fixture",{exact:true}).waitFor();
+ await page.getByRole("complementary",{name:"Editing panel"}).getByText("Catalog fixture",{exact:true}).waitFor();
  await page.getByAltText("DEMO PTG brand logo",{exact:true}).waitFor();
  await tool("Export Artwork");
  assert.equal(await page.getByRole("button",{name:"Export current artwork"}).isEnabled(),false);
