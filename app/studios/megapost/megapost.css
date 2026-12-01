@@ -129,3 +129,14 @@ body:has(.mp-shell)>.bl-startup-host{display:none}
  .mp-context{top:46px}
 }
 @media(max-width:560px){.mp-context{top:auto;max-height:min(75%,calc(100% - 46px))}}
+
+/* Photo tools: common workflow first, specialist controls only on demand. */
+#mp-photo-tools .mp-photo{display:block;margin:2px auto;max-height:155px;max-width:100%}
+#mp-photo-tools .mp-photo-drop{padding:7px 6px;font-size:11px}
+#mp-photo-tools .mp-photo-advanced,#mp-photo-tools .mp-photo-adjust{padding:7px;background:#f8fafc}
+#mp-photo-tools .mp-photo-advanced summary,#mp-photo-tools .mp-photo-adjust summary{font-weight:600;color:#183c65}
+#mp-photo-tools details[open]>summary{margin-bottom:7px}
+#mp-photo-tools .mp-photo-adjust label{display:block;margin:5px 0}
+#mp-photo-tools .mp-photo-adjust input[type=range]{width:100%;display:block;margin:4px 0;accent-color:var(--mp-blue)}
+#mp-photo-tools .mp-photo-adjust output{float:right;font-variant-numeric:tabular-nums;color:#435c76}
+#mp-photo-tools .mp-row>button{flex:1 1 auto}
