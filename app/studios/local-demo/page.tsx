@@ -2,6 +2,7 @@
 import {Suspense,useEffect,useMemo,useRef,useState} from "react";
 import {useSearchParams} from "next/navigation";
 import Link from "next/link";
+import LocalRecoveryPanel from "@/components/r6-local-recovery-panel";
 import {useLocalLabDraft,isLocalDraftImage} from "@/lib/ptg/r6-local-draft";
 
 type Photo={src:string;name:string};
@@ -17,7 +18,11 @@ function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number
  ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih);ctx.restore();
 }
 function LocalStudio(){
- const query=useSearchParams(),flyer=query.get("studio")==="flyer",name=flyer?"MegaFlyer":"MegaFrame";
+ const query=useSearchParams(),flyer=query.get("studio")==="flyer";
+ return <LocalWorkshop key={flyer?"megaflyer":"megaframe"} flyer={flyer}/>;
+}
+function LocalWorkshop({flyer}:{flyer:boolean}){
+ const name=flyer?"MegaFlyer":"MegaFrame";
  const [photos,setPhotos]=useState<Photo[]>([]),[title,setTitle]=useState(flyer?"SAMPLE SAVINGS":"SAMPLE MEMORIES"),[background,setBackground]=useState("#0b367a"),[accent,setAccent]=useState("#e8bd41"),[fill,setFill]=useState(true),[columns,setColumns]=useState(2),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const canvas=useRef<HTMLCanvasElement>(null);
  const snapshot=useMemo<WorkshopDraft>(()=>({photos,title,background,accent,fill,columns}),[photos,title,background,accent,fill,columns]);
@@ -59,7 +64,7 @@ function LocalStudio(){
  if(process.env.NEXT_PUBLIC_R6_TEST_MODE!=="true")return <main className="shell"><p>Local test tools are unavailable in this build.</p><Link href="/studios/">Return to studios</Link></main>;
  return <main className="ptg-main shell"><section className="hero"><h1>{name} Studio · Local sample workshop</h1><p><strong>R6 TEST ONLY.</strong> No login, network requests or shared assets. This lightweight workshop is not the protected editor and does not reproduce all of its features.</p><Link href={"/studios/?studio="+(flyer?"flyer":"megaframe")}>Open full authorized staging editor</Link></section>
  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(270px,1fr))",gap:16,alignItems:"start"}}>
- <section className="admin-card" style={{display:"grid",gap:12}}><section aria-label="Local project recovery"><h2>Local project</h2><p role="status">{localDraft.status}</p><button disabled={!localDraft.ready||localDraft.saving} onClick={()=>void localDraft.save()}>Save project</button> <button disabled={!localDraft.hasCurrent||localDraft.saving} onClick={()=>localDraft.restore()}>Restore saved draft</button> <button disabled={!localDraft.hasPrevious||localDraft.saving} onClick={()=>localDraft.restore(true)}>Restore previous version</button> <button disabled={localDraft.saving} onClick={()=>void localDraft.retrieveLatest()}>Retrieve latest</button>{!localDraft.ready&&localDraft.hasCurrent&&<button onClick={localDraft.startNew}>Start new draft</button>}</section><label>Title <input maxLength={60} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+ <section className="admin-card" style={{display:"grid",gap:12}}><LocalRecoveryPanel draft={localDraft}/><label>Title <input maxLength={60} value={title} onChange={e=>setTitle(e.target.value)}/></label>
  <label>Import local sample photos <input type="file" multiple accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>{void add(e.target.files);e.target.value="";}}/></label>
  <label>Columns <select value={columns} onChange={e=>setColumns(+e.target.value)}><option value={1}>One</option><option value={2}>Two</option></select></label>
  <label>Image fit <select value={fill?"fill":"fit"} onChange={e=>setFill(e.target.value==="fill")}><option value="fill">Fill</option><option value="fit">Fit</option></select></label>
