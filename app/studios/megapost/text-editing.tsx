@@ -1,7 +1,8 @@
 "use client";
 import type {Design} from "./editor";
+import {textFonts,FontOptions,FontSample,fontStack} from "./font-library";
 import {clampLayer,type LayerRect} from "@/lib/ptg/megapost-editor.mjs";
-export const textFonts=["Arial Black","Arial","Impact","Georgia","Trebuchet MS","Verdana","Tahoma","Times New Roman","Courier New","Segoe UI","sans-serif","serif","cursive"];
+export {textFonts} from "./font-library";
 export const textSlots=["headline","subtitle","details","period","srp","promo","terms","branch"] as const;
 export type TextSlot=(typeof textSlots)[number];
 export type TextStyle={font?:string;size?:number;color?:string;secondary?:string;effect?:"flat"|"outline"|"shadow"|"3d"|"gradient";bold?:boolean;italic?:boolean;align?:"left"|"center"|"right"};
@@ -33,7 +34,8 @@ export function Appearance({prefix,value,fallback,change}:{prefix:string;value:T
  const current={...fallback,...Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined))};
  const set=(p:Partial<TextStyle>)=>change({...value,...p});
  return <div className="mp-controls">
- <label>{prefix} font<select value={value.font??""} onChange={e=>set({font:e.target.value||undefined})}><option value="">Default ({fallback.font??"Arial"})</option>{textFonts.map(f=><option key={f} style={{fontFamily:f}}>{f}</option>)}</select></label>
+ <label>{prefix} font<select value={value.font??""} onChange={e=>set({font:e.target.value||undefined})}><option value="">Default ({fallback.font??"Arial"})</option><FontOptions/></select></label>
+ <FontSample font={current.font??"Arial"} weight={current.bold===false?400:900} italic={!!current.italic}/>
  <label>{prefix} font size (px)<input type="number" min={8} max={300} placeholder="Auto" value={value.size??""} onChange={e=>set({size:e.target.value===""?undefined:Math.max(8,Math.min(300,Number(e.target.value)))})}/></label>
  <div className="mp-grid"><label>{prefix} color<input type="color" value={current.color??"#111111"} onChange={e=>set({color:e.target.value})}/></label><label>{prefix} effect color<input type="color" value={current.secondary??"#03163f"} onChange={e=>set({secondary:e.target.value})}/></label></div>
  <label>{prefix} effect<select value={value.effect??""} onChange={e=>set({effect:(e.target.value||undefined) as TextStyle["effect"]})}><option value="">Default</option><option value="flat">Solid</option><option value="outline">Outline</option><option value="shadow">Shadow</option><option value="3d">3D</option><option value="gradient">Gradient</option></select></label>
@@ -72,7 +74,7 @@ export function drawWordarts(ctx:CanvasRenderingContext2D,d:Design,w:number,h:nu
  if(a.hidden||!a.value.trim()||a.opacity===0)continue;
  const {x,y,w:ww,h:hh}=a.rect,width=ww*w,height=hh*h,s=a.style,lines=a.value.split("\n"),size=Math.max(1,Math.min(s.size??48,height/(lines.length*1.22))),step=size*1.15;
  ctx.save();ctx.translate((x+ww/2)*w,(y+hh/2)*h);ctx.rotate(a.rotation*Math.PI/180);ctx.globalAlpha=a.opacity;
- ctx.font=(s.italic?"italic ":"")+(s.bold===false?"400 ":"900 ")+size+"px "+JSON.stringify(s.font??"Arial Black")+", Arial, sans-serif";ctx.textAlign=s.align??"center";ctx.textBaseline="middle";
+ ctx.font=(s.italic?"italic ":"")+(s.bold===false?"400 ":"900 ")+size+"px "+fontStack(s.font??"Arial Black");ctx.textAlign=s.align??"center";ctx.textBaseline="middle";
  const tx=s.align==="left"?-width/2+4:s.align==="right"?width/2-4:0,maxWidth=Math.max(1,width-8);
  const effect=s.effect??"outline",secondary=s.secondary??"#ffffff";
  if(effect==="gradient"){const g=ctx.createLinearGradient(0,-height/2,0,height/2);g.addColorStop(0,s.color??"#e61721");g.addColorStop(1,secondary);ctx.fillStyle=g;}else ctx.fillStyle=s.color??"#e61721";
