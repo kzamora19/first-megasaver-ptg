@@ -3,6 +3,7 @@ import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
 import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
+import TemplateManager,{type CustomTemplate} from "./template-manager";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
 import {invokePtgAuth,type EdgeAuthResponse,getPtgAppSessionId} from "@/lib/ptg/auth-client";
@@ -169,6 +170,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
   ctx.fillStyle=mixColor(g.background,[255,255,255],.24);ctx.globalAlpha=.24;ctx.beginPath();ctx.moveTo(0,h*.54);ctx.lineTo(w,0);ctx.lineTo(w,h*.075);ctx.lineTo(0,h*.64);ctx.fill();ctx.globalAlpha=1;
   ctx.fillStyle=mixColor(g.background,[0,0,0],.4);ctx.globalAlpha=.4;ctx.beginPath();ctx.ellipse(w*.55,h*.94,w*.75,h*.14,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
  }
+ if(g.backgroundArtwork)fit(ctx,await image(g.backgroundArtwork),0,0,w,h,true);
  const layers:Record<keyof Design["layers"],()=>void>={
   logo:()=>{
    const [lx,ly,lw,lh]=rect("logo");fit(ctx,logo,lx,ly,lw,lh);
@@ -655,12 +657,16 @@ export default function MegaPostStudio(){
   await task(async()=>{invalidate();const src=await getMegaPostPhoto(librarySelection);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance,protectWhite):src);setMessage("Shared product photo selected. Confirm the artwork and source terms before export.");});
  }
  function applyTemplate(key:Template){
-  if(key===template)return;
+  if(key===template&&!design.customTemplateId&&!design.backgroundArtwork)return;
   setTemplate(key);
-  setDesign(d=>({...d,background:templates[key].background,accent:templates[key].accent,
-   headline:!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
-   subtitle:!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
+  setDesign(d=>({...d,customTemplateId:undefined,backgroundArtwork:undefined,background:templates[key].background,accent:templates[key].accent,
+   headline:!!d.customTemplateId||!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
+   subtitle:!!d.customTemplateId||!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
   invalidate();
+ }
+ function applyCustomTemplate(record:CustomTemplate){
+  setTemplate(record.baseTemplate);setLayout(record.layout);setCustomSize(record.customSize??defaultCustomSize);setDesign(structuredClone({...record.design,customTemplateId:record.id}));
+  invalidate();templateDialog.current?.close();setMessage("Custom template applied to the current slide.");
  }
  function buildDraft():Draft{
   if(!canShowRequiredLayers(design))throw Error("Show the product photo, details, price, promotion period and footer before exporting.");
@@ -773,7 +779,7 @@ export default function MegaPostStudio(){
     {catalogProducts.map(product=><button type="button" disabled={busy||!branch.trim()} key={product.barcode} onClick={()=>void lookup(product.barcode)}>{[product.brand,product.description,product.barcode].filter(Boolean).join(" · ")}</button>)}
    </>}
    {lookupMode==="advanced"&&offers.length>1&&<label>Filter matching memos <input value={memoFilter} onChange={e=>setMemoFilter(e.target.value)}/></label>}
-   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();setHistorical(undefined);setPhoto("");setOriginal("");setTerms(o.offer_terms&&/^(UNIT\s+ONLY|FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION)/i.test(o.offer_terms)?o.offer_terms.split("/")[0].trim()+". Subject to availability and applicable terms.":"Subject to product availability and applicable promotion terms.");setDesign(d=>({...d,headline:o.source_kind==="srp"?"REGULAR PRICE":o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}{o.source_page>0?", page "+o.source_page:" (imported row)"} · {o.offer_terms?o.offer_terms+" · ":""} {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{selectedArtworkPrice(o,philippineToday())!==null?"Selectable promo price "+money.format(selectedArtworkPrice(o,philippineToday())!)+(o.price_conflict?" · Multiple active offers; confirm applicable memo":""):"Advertising authorization required"}</small></label>)}
+   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();setHistorical(undefined);setPhoto("");setOriginal("");setTerms(o.offer_terms&&/^(UNIT\s+ONLY|FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION)/i.test(o.offer_terms)?o.offer_terms.split("/")[0].trim()+". Subject to availability and applicable terms.":"Subject to product availability and applicable promotion terms.");setDesign(d=>d.customTemplateId?d:({...d,headline:o.source_kind==="srp"?"REGULAR PRICE":o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}{o.source_page>0?", page "+o.source_page:" (imported row)"} · {o.offer_terms?o.offer_terms+" · ":""} {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{selectedArtworkPrice(o,philippineToday())!==null?"Selectable promo price "+money.format(selectedArtworkPrice(o,philippineToday())!)+(o.price_conflict?" · Multiple active offers; confirm applicable memo":""):"Advertising authorization required"}</small></label>)}
    {offer&&<div className="mp-product-record">
     {brandLogo&&<img className="mp-brand-art" src={brandLogo} alt={(offer.brand||logoKey)+" PTG brand logo"}/>}
     <strong>{offer.brand||offer.description}</strong>
@@ -887,6 +893,7 @@ export default function MegaPostStudio(){
     <div className="mp-template-dialog-header"><h2 id="mp-template-dialog-title">Choose a template</h2><button type="button" aria-label="Close templates" onClick={()=>templateDialog.current?.close()}>✕</button></div>
     <label>Search templates <input value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)}/></label>
     <div className="mp-template-strip mp-template-grid">{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>{applyTemplate(key as Template);templateDialog.current?.close();}}>{templatePreviews[key as Template]?<img className="mp-artwork-thumb" src={templatePreviews[key as Template]} alt=""/>:<span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>}{t.label}</button>)}</div>
+    <TemplateManager scope={draftScope} baseTemplate={template} design={design} layout={layout} customSize={customSize} canPublishCompany={account.role==="SYSTEM_ADMIN"} cloud={(operation,fields)=>resources("megapost-template",operation,fields)} onApply={applyCustomTemplate} onPreview={record=>render({id:"custom-template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:record.baseTemplate,layout:record.layout,customSize:record.customSize,caption:"",terms:"",freebie:"",design:record.design},true,.15).then(canvas=>canvas.toDataURL("image/png"))}/>
    </dialog>
    <div className="mp-status-bar"><label>Canvas size <select value={layout} onChange={e=>{setLayout(e.target.value as Layout);invalidate();}}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{({square:"Square",portrait:"Portrait",story:"Facebook Story",instagramStory:"Instagram Story",landscape:"Landscape",highResolutionSquare:"High-resolution square"} as const)[key as PresetLayout]} · {dim.join(" × ")}</option>)}<option value="custom">Custom</option></select></label>{layout==="custom"&&<form className="mp-custom-size" onSubmit={event=>{event.preventDefault();const fields=new FormData(event.currentTarget);const size=[Number(fields.get("width")),Number(fields.get("height"))];if(!isCustomSize(size))return;setCustomSize(size);invalidate();}} key={customSize.join("x")}><label>Width (px) <input name="width" type="number" min={480} max={2160} required defaultValue={customSize[0]}/></label><label>Height (px) <input name="height" type="number" min={480} max={2160} required defaultValue={customSize[1]}/></label><button>Apply size</button></form>}<label>Zoom <input type="range" min={40} max={160} value={zoom} onChange={e=>setZoom(+e.target.value)}/></label><output>{zoom}%</output><button onClick={()=>setZoom(100)}>Fit to screen</button></div>
  </div></main>;
