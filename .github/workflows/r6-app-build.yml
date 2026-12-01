@@ -37,7 +37,7 @@ jobs:
           if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
           npm ci
       - name: Verify R6 price timeline
-        run: node --test lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs
+        run: node --test lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-editor.test.mjs
       - name: Build static application candidate without publishing
         run: npm run build
       - name: Verify required routes and reject known production backend references
