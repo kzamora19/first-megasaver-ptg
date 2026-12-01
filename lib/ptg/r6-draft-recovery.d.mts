@@ -8,3 +8,5 @@ export function inspectDraft<T>(record:unknown,validate:(v:unknown)=>v is T):{cu
 export function nextDraft<T>(record:unknown,value:T,expected:number,validate:(v:unknown)=>v is T,now?:string):DraftRecord<T>;
 export function encodeDraftBackup<T>(key:string,value:T,validate:(v:unknown)=>v is T):string;
 export function decodeDraftBackup<T>(key:string,encoded:string,validate:(v:unknown)=>v is T):T;
+
+export function repairDraft<T>(record:unknown,value:T,validate:(v:unknown)=>v is T,now?:string):DraftRecord<T>;
