@@ -330,11 +330,11 @@ try{
  assert.equal(await page.locator(".mp-layer").filter({hasText:/^Campaign title$/}).count(),0);
  await inspector.getByRole("button",{name:"Show Campaign title"}).click();
  await inspector.getByRole("button",{name:"Bring to front",exact:true}).click();
- assert.match(await inspector.locator(".mp-layer-row").first().innerText(),/Campaign title/);
+ assert.match(await inspector.locator(".mp-layer-row").filter({has:page.locator("button[draggable=true]")}).first().innerText(),/Campaign title/);
  await inspector.getByRole("button",{name:"Send to back",exact:true}).click();
- assert.match(await inspector.locator(".mp-layer-row").last().innerText(),/Campaign title/);
- await inspector.getByRole("button",{name:"Drag Campaign title to reorder"}).dragTo(inspector.locator(".mp-layer-row").first());
- assert.match(await inspector.locator(".mp-layer-row").first().innerText(),/Campaign title/);
+ assert.match(await inspector.locator(".mp-layer-row").filter({has:page.locator("button[draggable=true]")}).last().innerText(),/Campaign title/);
+ await inspector.getByRole("button",{name:"Drag Campaign title to reorder"}).dragTo(inspector.locator(".mp-layer-row").filter({has:page.locator("button[draggable=true]")}).first());
+ assert.match(await inspector.locator(".mp-layer-row").filter({has:page.locator("button[draggable=true]")}).first().innerText(),/Campaign title/);
  const headlineLayer=page.locator(".mp-layer").filter({hasText:/^Campaign title$/});
  await headlineLayer.press("ArrowRight");
  await inspector.getByRole("button",{name:"Properties",exact:true}).click();
