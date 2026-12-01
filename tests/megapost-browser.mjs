@@ -282,6 +282,9 @@ try{
  await page.getByRole("button",{name:"Retrieve cloud project"}).click();
  await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
  assert.equal(await page.getByLabel("Canvas size").inputValue(),"custom");
+ await page.getByRole("button",{name:"Layers",exact:true}).click();
+ await page.getByRole("complementary",{name:"Layer inspector"}).getByRole("button",{name:"Price box",exact:true}).click();
+ await page.getByRole("button",{name:"Properties",exact:true}).click();
  assert.equal(await page.getByLabel("Promo price background",{exact:true}).inputValue(),"#168849");
  await tool("Export Artwork");
  assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false);
