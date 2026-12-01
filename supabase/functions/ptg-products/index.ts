@@ -248,7 +248,12 @@ async function registryCandidates(origin: string, session: ActiveSession, body: 
   if(marketing){
     const {data,error}=await admin.rpc("promotion_registry_marketing_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
     if(error||!Array.isArray(data))return respond(origin,fail("Marketing approval lookup unavailable."),503);
-    return respond(origin,{ok:true,branchCode:branch.branch_code,offers:data,preview:true});
+    const scope=body.scope??"active";
+    if(!["active","upcoming","expired","all"].includes(String(scope)))return respond(origin,fail("Invalid promotion scope."),400);
+    if(scope==="active")return respond(origin,{ok:true,branchCode:branch.branch_code,offers:data,preview:true});
+    const dated=await admin.rpc("promotion_registry_megapost_dated_candidates",{p_branch:branch.branch_code,p_barcode:barcode,p_scope:scope==="all"?"all":scope});
+    if(dated.error||!Array.isArray(dated.data))return respond(origin,fail("Dated promotion lookup unavailable."),503);
+    return respond(origin,{ok:true,branchCode:branch.branch_code,offers:scope==="all"?[...data,...dated.data]:dated.data,preview:true});
   }
   const {data,error}=await admin.rpc("promotion_registry_active_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
   if(error||!Array.isArray(data)) return respond(origin,fail("Central promotion offers unavailable."),503);
