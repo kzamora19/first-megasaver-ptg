@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p bundle/branchline bundle/first-megasaver-ptg bundle/megaframe-studio bundle/flyer-studio
-          rsync -a --exclude='.git*' --exclude='.*' --exclude='supabase/' --exclude='docs/' --exclude='tests/' --exclude='qa/' --exclude='scripts/' --exclude='*.test.*' sales/ bundle/branchline/
+          rsync -a --exclude='.git*' --exclude='.*' --exclude='supabase/' --exclude='docs/' --exclude='tests/' --exclude='qa/' --exclude='scripts/' --exclude='*.test.*' --exclude='README.md' sales/ bundle/branchline/
           cp -a ptg/out/. bundle/first-megasaver-ptg/
           cp -a protected-launchers/megaframe-studio/studio bundle/megaframe-studio/
           cp -a protected-launchers/flyer-studio/studio bundle/flyer-studio/
@@ -77,7 +77,7 @@ jobs:
           for p in root.rglob("*"):
               if p.is_file() and p.suffix in {".html",".js",".mjs",".json",".txt",".css"} and "vendor" not in p.parts:
                   s=p.read_text(encoding="utf-8",errors="strict")
-                  t=s.replace("https://kzamora19.github.io/","https://branchline-staging.github.io/").replace("https://branchline-staging.github.io/sales-tracker/","https://branchline-staging.github.io/branchline/")
+                  t=s.replace("kzamora19.github.io","branchline-staging.github.io").replace("https://branchline-staging.github.io/sales-tracker/","https://branchline-staging.github.io/branchline/")
                   if s!=t:p.write_text(t,encoding="utf-8")
           PY
           for f in branchline/apps/persistent/index.html branchline/index.html first-megasaver-ptg/index.html first-megasaver-ptg/studios/index.html first-megasaver-ptg/studios/megapost/index.html first-megasaver-ptg/data-desk/index.html megaframe-studio/studio/index.html flyer-studio/studio/index.html; do test -s "bundle/$f" || exit 1; done
