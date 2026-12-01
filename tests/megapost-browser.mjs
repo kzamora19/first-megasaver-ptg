@@ -466,6 +466,9 @@ try{
  await page.reload();
  await studio.waitFor();
  await tool("Product Lookup");
+ // The saved regular-price draft may legitimately restore its own lookup scope.
+ // Select Active explicitly before starting a different product lookup.
+ await page.getByLabel("Promotion availability").selectOption("active");
  await page.getByLabel("Exact product barcode").fill("00000528");
  await page.getByRole("button",{name:"Find active offers"}).click();
  await page.locator("input[name=offer]").check();
