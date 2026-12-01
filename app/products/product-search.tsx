@@ -811,7 +811,7 @@ export default function ProductSearch({
 
   const [reviewDay,setReviewDay]=useState(()=>philippineToday());
   useEffect(()=>{const update=()=>setReviewDay(philippineToday());const timer=window.setInterval(update,30000);window.addEventListener("focus",update);return()=>{window.clearInterval(timer);window.removeEventListener("focus",update);};},[]);
-  const auditScope=JSON.stringify([branchCode,username,systemRole,legacyRole,lastSearchKey,reviewDay]);
+  const auditScope=JSON.stringify([branchCode,username,systemRole,legacyRole,lastSearchKey,searchRequest.current,reviewDay]);
   const auditScopeRef=useRef(auditScope);auditScopeRef.current=auditScope;
   const auditAbort=useRef<AbortController|null>(null);
   const [audit,setAudit]=useState<{scope:string;offers:Product[];total:number;pages:number;completeSearch:boolean;checkedAt:string}>();
@@ -837,7 +837,7 @@ export default function ProductSearch({
         if(!valid())throw Error("Search scope or session changed. Start a new review.");
         return data as {ok:boolean;page:number;total:number;products:Product[]};
       },{signal:controller.signal,maxPages:10,onProgress:p=>{if(valid())setAuditMessage("Reviewed "+p.loaded+" of "+p.total+" matching offers…");}});
-      if(valid()){setAudit({...result,scope,checkedAt:new Date().toISOString()});setAuditMessage("Review complete for loaded matching records. Source search coverage is not full memo history.");}
+      if(valid()){setAudit({...result,scope,checkedAt:new Date().toISOString()});setAuditMessage("Review complete for loaded matching records. Source search coverage is not full memo history.");}else if(!controller.signal.aborted&&auditScopeRef.current===scope)setAuditMessage("Session changed. Sign in again before reviewing prices.");
     }catch(error){if(valid())setAuditMessage(error instanceof Error?error.message:"Review unavailable.");}
     finally{if(auditAbort.current===controller){auditAbort.current=null;setAuditBusy(false);}}
   }
