@@ -1,0 +1,35 @@
+name: R6 Windows Installer Validation (NO DEPLOY)
+on:
+  push:
+    branches: [r6-windows-installer-20261201]
+    paths: ['windows/**', '.github/workflows/r6-windows-installer.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify R6 navigation and installation identity
+        shell: pwsh
+        run: |
+          dotnet run --project windows/Branchline.Workspace.PolicyTests/Branchline.Workspace.PolicyTests.csproj
+          if ($LASTEXITCODE -ne 0) { throw "Navigation policy test failed." }
+          $installer = Get-Content windows/installer/Branchline.Workspace.Preview.iss -Raw
+          $form = Get-Content windows/Branchline.Workspace/WorkspaceForm.cs -Raw
+          if (!$installer.Contains("A146DB5B-5117-45A5-A962-E9E1C9CDBB64") -or !$installer.Contains("Branchline-Workspace-R6-Setup-x64") -or !$form.Contains("WorkspaceR6Lab")) { throw "R6 identity drift." }
+          if ($installer.Contains("DD67574D-6DB8-4F31-AD3F-F519C17A2215")) { throw "Old preview installation identity forbidden." }
+      - name: Compile desktop wrapper (no installer distribution)
+        shell: pwsh
+        run: |
+          dotnet build windows/Branchline.Workspace/Branchline.Workspace.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "R6 desktop wrapper compilation failed." }
+      - name: Report packaging gate
+        shell: pwsh
+        run: |
+          Write-Host "Wrapper validation only. No setup.exe is uploaded."
+          Write-Host "The six-app isolated candidate must be verified before packaging."
