@@ -11,3 +11,11 @@ export function memoEntriesForOffer(product: {
 } | null | undefined): any[];
 
 export function visiblePriceTimeline(offers: readonly (VisibleOffer & {selling_starts_on?:string|null;selling_ends_on?:string|null;tag_this?:number;early_print_only?:boolean})[],today:string):{id:string;campaign:string;start:string|null;end:string|null;status:string;price:number|null;early:boolean}[];
+
+export function visibleDailyPriceChanges<T extends VisibleOffer & {selling_starts_on?:string|null;selling_ends_on?:string|null;tag_this?:number;early_print_only?:boolean}>(offers:readonly T[],today:string):{
+  newToday:{barcode:string;offers:T[]}[];
+  expiringTomorrow:{barcode:string;offers:T[]}[];
+  conflicts:{barcode:string;offers:T[]}[];
+  replacements:null;
+  tomorrow:string;
+}|null;
