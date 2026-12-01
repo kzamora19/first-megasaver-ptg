@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/branchline
-          ref: 641171b32b014940ef040720a09063c0503f1daa
+          ref: 2175bdee9ceba1921bbfd74a68300895a77f138c
           path: sales
       - uses: actions/checkout@v4
         with:
@@ -119,4 +119,13 @@ jobs:
           $setup=Join-Path $out "Branchline-Workspace-R6-Setup-x64.exe"
           if (!(Test-Path $setup)) { throw "Setup missing" }
           Get-FileHash $setup -Algorithm SHA256
-          Write-Host "Integrated compile validation only. Distribution withheld until six-app runtime acceptance."
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          Set-Content -Path (Join-Path $out "SHA256SUMS.txt") -Value "$hash  Branchline-Workspace-R6-Setup-x64.exe" -Encoding ascii
+          Copy-Item r6-web/R6-TEST-SCOPE.txt $out
+          Write-Host "Integrated local test candidate; NOT full feature acceptance or production release."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: branchline-r6-local-test-candidate-windows-x64
+          path: ${{ runner.temp }}/r6-setup/*
+          retention-days: 14
+          if-no-files-found: error
