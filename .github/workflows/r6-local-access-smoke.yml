@@ -1,0 +1,26 @@
+name: R6 No-login Bundle Smoke (NO DEPLOY)
+on:
+  push:
+    branches: [r6-windows-installer-20261201]
+    paths: ['.github/workflows/r6-local-access-smoke.yml', 'windows/tests/r6-local-access-smoke.cjs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: r6-local-bundle-build-validation
+          run-id: 46655647019
+          github-token: ${{ github.token }}
+          path: bundle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.57.0
+      - run: npx playwright install --with-deps chromium
+      - run: node windows/tests/r6-local-access-smoke.cjs
