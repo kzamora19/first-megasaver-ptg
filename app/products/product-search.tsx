@@ -1320,7 +1320,7 @@ export default function ProductSearch({
         .legacy-branch-tools nav{display:flex;gap:6px;flex-wrap:wrap}
         .legacy-branch-tools a,.legacy-branch-tools button{display:inline-flex;align-items:center;min-height:24px;padding:0 9px;border:1px solid #2465c3;border-radius:4px;background:#fff;color:#124a9c;font-size:9px;font-weight:700;text-decoration:none}
         .legacy-branch-tools button:disabled{border-color:#d5dae2;color:#999;background:#f6f7f9}
-        .legacy-search-workflow{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);grid-template-areas:"search print" "results results" "queue queue";gap:10px}
+        .legacy-search-workflow{--ptg-results-header-blue:#0647a7;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);grid-template-areas:"search print" "results results" "queue queue";gap:10px}
         .legacy-search-card{grid-area:search}
         .legacy-results-panel{grid-area:results}
         .legacy-queue-panel{grid-area:queue}
@@ -1332,7 +1332,7 @@ export default function ProductSearch({
         .legacy-search-form>div{display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:5px}
         .legacy-search-form input{min-width:0;height:25px;padding:0 8px;border:1px solid #d3d8e0;border-radius:4px;background:#eaf4ff;color:#123b72;font:inherit;font-size:15px;font-weight:600}
         .legacy-search-form input::placeholder{color:#607b9e;font-size:13px;font-weight:400}
-        .legacy-search-form button{height:27px;border:1px solid #2465c3;border-radius:4px;background:#fff;color:#124a9c;font-size:9px;font-weight:800}
+        .legacy-search-form button{height:27px;border:1px solid var(--ptg-results-header-blue);border-radius:4px;background:var(--ptg-results-header-blue);color:#fff;font-size:9px;font-weight:800}
         .legacy-format-controls>div{display:flex;gap:4px;flex-wrap:wrap}
         .legacy-format-controls button{min-width:62px;height:23px;padding:0 9px;border:1px solid #2465c3;border-radius:4px;background:#fff;color:#124a9c;font-size:9px;font-weight:800;cursor:pointer}
         .legacy-format-controls button.active{background:#0647a7;color:#fff}
@@ -1346,8 +1346,8 @@ export default function ProductSearch({
         .legacy-status-message{min-height:0;margin:0;padding:0 2px 5px;color:#536781;font-size:9px}
         .legacy-table-frame{border:1px solid #d6d6d6;overflow-x:auto}
         .legacy-products-table{font-size:9px;table-layout:fixed;width:100%;min-width:640px}
-        .legacy-products-table thead{background:#0647a7;color:#fff}
-        .legacy-products-table th{height:28px;padding:4px 6px;background:#0647a7;color:#fff;text-align:left;font-size:9px;font-weight:700;white-space:nowrap}
+        .legacy-products-table thead{background:var(--ptg-results-header-blue);color:#fff}
+        .legacy-products-table th{height:28px;padding:4px 6px;background:var(--ptg-results-header-blue);color:#fff;text-align:left;font-size:9px;font-weight:700;white-space:nowrap}
         .legacy-products-table th:first-child,.legacy-products-table td:first-child{width:36px;text-align:center}
         /* Queue uses its own explicit widths; original column indices assumed a Remarks column. */
         .legacy-queue-panel .legacy-products-table{min-width:1020px;table-layout:fixed}
