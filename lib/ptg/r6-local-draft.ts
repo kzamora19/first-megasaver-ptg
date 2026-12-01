@@ -16,7 +16,9 @@ async function readRecord<T>(key:string):Promise<DraftRecord<T>|undefined>{
  const db=await database();
  try{return await new Promise((resolve,reject)=>{
   const tx=db.transaction("drafts","readonly"),req=tx.objectStore("drafts").get(key);
-  req.onsuccess=()=>resolve(req.result as DraftRecord<T>|undefined);
+  let result:DraftRecord<T>|undefined;
+  req.onsuccess=()=>{result=req.result as DraftRecord<T>|undefined;};
+  tx.oncomplete=()=>resolve(result);
   req.onerror=()=>reject(Error("Local draft could not be read."));
   tx.onabort=()=>reject(Error("Local draft read interrupted."));
  });}finally{db.close();}
@@ -78,6 +80,7 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
   return()=>window.clearTimeout(timer);
  },[snapshot,ready,saving,save,restoreEpoch]);
  function restore(previous=false){
+  if(!previous){void retrieveLatest();return;}
   if(pending.current)return;
   const selected=previous?record?.previous:record?.current;
   if(!selected||selected.version!==1||!validateRef.current(selected.value)){setStatus("Saved version is unavailable or invalid.");return;}
@@ -93,7 +96,7 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
   if(pending.current)return;
   try{
    const latest=await readRecord<T>(key);
-   if(!latest||latest.current.version!==1||!validateRef.current(latest.current.value))throw Error("No valid saved project found.");
+   if(!latest||!Number.isSafeInteger(latest.current?.revision)||latest.current.revision<1||latest.current.version!==1||!validateRef.current(latest.current.value))throw Error("No valid saved project found.");
    if(ready&&!window.confirm("Replace current edits with the latest saved project?"))return;
    revision.current=latest.current.revision;setRecord(latest);skipNext.current=true;applyRef.current(latest.current.value);setRestoreEpoch(n=>n+1);blocked.current=false;setReady(true);setStatus("Latest saved project restored.");
   }catch(e){setStatus(e instanceof Error?e.message:"Retrieval failed.");}
