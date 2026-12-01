@@ -33,12 +33,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/branchline
-          ref: 9d0ec0188131c86d7fe512a620a5db1023576fe9
+          ref: f38de3e8175bf564d143a992a03ced869725d409
           path: sales
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/first-megasaver-ptg
-          ref: 9d31b09224d513dd6912a487b0bf45d18328059c
+          ref: b9cd4b842f98b1cf137267b24a5717ef2fd4d235
           path: ptg
       - uses: actions/checkout@v4
         with:
@@ -81,7 +81,7 @@ jobs:
                   t=s.replace("kzamora19.github.io","branchline-staging.github.io").replace("https://branchline-staging.github.io/sales-tracker/","https://branchline-staging.github.io/branchline/")
                   if s!=t:p.write_text(t,encoding="utf-8")
           PY
-          for f in branchline/apps/persistent/index.html branchline/index.html first-megasaver-ptg/index.html first-megasaver-ptg/demo/index.html first-megasaver-ptg/studios/local-demo/index.html first-megasaver-ptg/studios/index.html first-megasaver-ptg/studios/megapost/index.html first-megasaver-ptg/data-desk/index.html megaframe-studio/studio/index.html flyer-studio/studio/index.html; do test -s "bundle/$f" || exit 1; done
+          for f in branchline/apps/persistent/index.html branchline/index.html first-megasaver-ptg/index.html first-megasaver-ptg/demo/index.html first-megasaver-ptg/studios/local-demo/index.html first-megasaver-ptg/studios/index.html first-megasaver-ptg/studios/megapost/index.html first-megasaver-ptg/data-desk/index.html first-megasaver-ptg/data-desk/local-demo/index.html megaframe-studio/studio/index.html flyer-studio/studio/index.html; do test -s "bundle/$f" || exit 1; done
           if grep -RIlE 'agknxlowackphvwyvxge\.supabase\.co|psoopubvdpwztzkdyifa\.supabase\.co' bundle; then echo 'Production backend references found'; exit 1; fi
           echo 'Sales Tracker opens local fictional data as a demo administrator. PTG opens a fictional sample catalog without login. MegaPost reuses the local layer editor with watermarked exports; Data Desk validates sample workbooks offline. MegaFrame and MegaFlyer have lightweight local workshops, not the full protected editors. Protected application actions still use isolated staging authorization. Protected studios require staging tickets and existing staging editor delivery; no editor authorization bypass.' > bundle/R6-TEST-SCOPE.txt
       - uses: actions/upload-artifact@v4
