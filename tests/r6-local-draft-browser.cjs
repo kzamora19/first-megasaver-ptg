@@ -37,8 +37,10 @@ const assert=require("node:assert/strict");
    await page.reload();
    await recovery.getByText(/Saved project found/).waitFor();
    await recovery.getByRole("button",{name:"Restore saved draft",exact:true}).click();
+   await page.waitForFunction(({field,value})=>[...document.querySelectorAll("label")].some(l=>l.textContent.trim()===field&&l.querySelector("input")?.value===value),{field:item.field,value:item.second});
    assert.equal(await input.inputValue(),item.second);
    await recovery.getByRole("button",{name:"Restore previous version",exact:true}).click();
+   await page.waitForFunction(({field,value})=>[...document.querySelectorAll("label")].some(l=>l.textContent.trim()===field&&l.querySelector("input")?.value===value),{field:item.field,value:item.first});
    assert.equal(await input.inputValue(),item.first);
    await waitValue(item.first);
   }
