@@ -9,3 +9,5 @@ export function visibleOffersForBarcode<T extends VisibleOffer>(
 export function memoEntriesForOffer(product: {
  price_memos?: any | any[] | null
 } | null | undefined): any[];
+
+export function visiblePriceTimeline(offers: readonly (VisibleOffer & {selling_starts_on?:string|null;selling_ends_on?:string|null;tag_this?:number;early_print_only?:boolean})[],today:string):{id:string;campaign:string;start:string|null;end:string|null;status:string;price:number|null;early:boolean}[];
