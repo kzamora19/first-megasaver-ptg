@@ -15,7 +15,7 @@ function validRecord(value:unknown):value is CustomTemplate{
 }
 function sanitize(v:CustomTemplate):CustomTemplate{
  // Store only reusable design data. Never store a product, offer, branch contact or memo.
- return {version:1,id:v.id,name:v.name.trim(),baseTemplate:v.baseTemplate,layout:v.layout,customSize:v.customSize,design:structuredClone(v.design)};
+ return {version:1,id:v.id,name:v.name.trim(),baseTemplate:v.baseTemplate,layout:v.layout,customSize:v.customSize,design:structuredClone({...v.design,textEditing:v.design.textEditing?{...v.design.textEditing,offer:undefined}:undefined})};
 }
 function database(){return new Promise<IDBDatabase>((resolve,reject)=>{const request=indexedDB.open("megapost-custom-templates-v1",1);request.onupgradeneeded=()=>request.result.createObjectStore("libraries");request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(Error("Template storage unavailable."));});}
 async function access(scope:string,records?:CustomTemplate[]){
