@@ -81,7 +81,7 @@ try{
  await page.getByRole("button",{name:"Use selected official photo"}).click();
  await page.getByAltText("Selected product photo").waitFor();
  assert.equal(ctx.pages().length,1,"Photo search stays inside editor");
- await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByLabel("Product photo (manual upload)",{exact:true}).setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  const photo=page.getByAltText("Selected product photo");await photo.waitFor();
  const readAlpha=()=>photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [[0,0],[110,80],[27,80]].map(([px,py])=>x.getImageData(px,py,1,1).data[3]);});
  assert.deepEqual(await readAlpha(),[0,255,255],"Default safe cutout preserves white and near-white product details");
@@ -183,7 +183,7 @@ try{
  await page.locator('input[name="offer"]').check();
  await page.getByText("Authorized advertising amount:",{exact:false}).waitFor();
  await tool("Product Photos");
- await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic-reselected.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByLabel("Product photo (manual upload)",{exact:true}).setInputFiles({name:"synthetic-reselected.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  try{await page.getByAltText("Selected product photo").waitFor();}catch(e){console.error("Photo upload diagnostic:",(await page.locator("[role=status]").allTextContents()).join(" | "),errors);throw e;}
  await tool("Export Artwork");
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
@@ -397,7 +397,7 @@ try{
  await page.locator("input[name=offer]").check();
  await page.getByLabel("Canvas size").selectOption("square");
  await tool("Product Photos");
- await page.locator("input[type=file][accept=\"image/png,image/jpeg,image/webp\"]").setInputFiles({name:"second-product.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByLabel("Product photo (manual upload)",{exact:true}).setInputFiles({name:"second-product.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  await page.getByAltText("Selected product photo").waitFor();
  await tool("Export Artwork");
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
@@ -434,7 +434,7 @@ try{
  await page.getByText("PTG tagged price",{exact:true}).waitFor();
  assert.equal(await page.getByText("Approve advertising price",{exact:true}).count(),0);
  await tool("Product Photos");
- await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"bundle.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByLabel("Product photo (manual upload)",{exact:true}).setInputFiles({name:"bundle.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  await page.getByAltText("Selected product photo").waitFor();
  await tool("Export Artwork");
  assert.equal(await page.getByRole("button",{name:"Export current artwork"}).isEnabled(),false,"Selected tag alone does not authorize export");
@@ -498,7 +498,7 @@ try{
  await page.getByText("Regular SRP",{exact:true}).waitFor();
  await page.getByText("Regular selling price",{exact:true}).waitFor();
  await tool("Product Photos");
- await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"regular.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByLabel("Product photo (manual upload)",{exact:true}).setInputFiles({name:"regular.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  await page.getByAltText("Selected product photo").waitFor();
  await tool("Export Artwork");
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
@@ -519,7 +519,7 @@ try{
  await page.locator("input[name=offer]").check();
  await page.getByLabel("Project name").fill("Recovery regression");
  await tool("Product Photos");
- await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"recovery.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByLabel("Product photo (manual upload)",{exact:true}).setInputFiles({name:"recovery.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  await page.getByAltText("Selected product photo").waitFor();
  await tool("Projects");
  await page.getByRole("button",{name:"Save project",exact:true}).click();
