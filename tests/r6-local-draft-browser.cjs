@@ -16,6 +16,7 @@ const assert=require("node:assert/strict");
    {url:"/studios/local-demo/?studio=flyer",field:"Title",first:"Flyer revision one",second:"Flyer revision two"},
    {url:"/studios/megapost/",field:"Sample description",first:"Post revision one",second:"Post revision two"}
   ]){
+   console.log("Checking recovery:",item.url);
    await page.goto(base+item.url);
    const recovery=page.getByRole("region",{name:"Local project recovery"});
    const input=page.getByLabel(item.field,{exact:true});
@@ -37,10 +38,12 @@ const assert=require("node:assert/strict");
    await page.reload();
    await recovery.getByText(/Saved project found/).waitFor();
    await recovery.getByRole("button",{name:"Restore saved draft",exact:true}).click();
-   await page.waitForFunction(({field,value})=>[...document.querySelectorAll("label")].some(l=>l.textContent.trim()===field&&l.querySelector("input")?.value===value),{field:item.field,value:item.second});
+   await recovery.getByRole("status").filter({hasText:"Latest saved project restored."}).waitFor();
+   await input.evaluate((element,value)=>{if(element.value!==value)throw Error("Latest draft value mismatch: "+element.value);},item.second);
    assert.equal(await input.inputValue(),item.second);
    await recovery.getByRole("button",{name:"Restore previous version",exact:true}).click();
-   await page.waitForFunction(({field,value})=>[...document.querySelectorAll("label")].some(l=>l.textContent.trim()===field&&l.querySelector("input")?.value===value),{field:item.field,value:item.first});
+   await recovery.getByRole("status").filter({hasText:/Saved version restored|Saved locally/}).waitFor();
+   await input.evaluate((element,value)=>{if(element.value!==value)throw Error("Previous draft value mismatch: "+element.value);},item.first);
    assert.equal(await input.inputValue(),item.first);
    await waitValue(item.first);
   }
