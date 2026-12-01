@@ -141,6 +141,12 @@ try{
  await page.getByLabel("Campaign headline").fill("PAYDAY\nSULIT BUYS");
  await page.getByLabel("Ready-made WordArt").selectOption("SUPER SAVINGS");
  assert.equal(await page.getByLabel("WordArt text",{exact:true}).inputValue(),"SUPER SAVINGS");
+ const wordartFont=page.getByLabel("WordArt font",{exact:true});
+ assert.equal(await wordartFont.locator("optgroup").count(),4);
+ assert.equal(await wordartFont.locator("option").count(),31,"30 font choices plus default");
+ await wordartFont.selectOption("Anton");
+ await page.waitForFunction(()=>Array.from(document.fonts).some(f=>f.family.replace(/["']/g,"")==="Anton"&&f.status==="loaded"));
+ assert.ok(await page.evaluate(()=>document.fonts.check('900 32px "Anton"',"MEGA SALE")));
  await page.getByLabel("WordArt font size (px)",{exact:true}).fill("64");
  await page.getByLabel("WordArt effect",{exact:true}).selectOption("gradient");
  await page.getByLabel("WordArt color",{exact:true}).fill("#0055aa");
@@ -152,6 +158,7 @@ try{
  await page.getByRole("button",{name:"Delete WordArt",exact:true}).click();
  await page.getByRole("button",{name:"Layers",exact:true}).click();
  await page.getByRole("complementary",{name:"Layer inspector"}).getByRole("button",{name:"T SUPER SAVINGS",exact:true}).click();
+ assert.equal(await page.getByLabel("WordArt font",{exact:true}).inputValue(),"Anton");
  assert.equal(await page.getByLabel("WordArt font size (px)",{exact:true}).inputValue(),"64");
  assert.equal(await page.getByLabel("WordArt effect",{exact:true}).inputValue(),"gradient");
  assert.equal(await page.getByLabel("Left (%)",{exact:true}).inputValue(),"15");
@@ -173,6 +180,8 @@ try{
  const originalDescription=await editableDescription.inputValue();
  await editableDescription.fill("CUSTOM PRODUCT DESCRIPTION");
  assert.equal(await editableDescription.inputValue(),"CUSTOM PRODUCT DESCRIPTION");
+ await page.getByLabel("Description font",{exact:true}).selectOption("Poppins");
+ await page.waitForFunction(()=>Array.from(document.fonts).some(f=>f.family.replace(/["']/g,"")==="Poppins"&&f.status==="loaded"));
  await page.getByLabel("Description font size (px)",{exact:true}).fill("38");
  assert.equal(await page.getByLabel("Description font size (px)",{exact:true}).inputValue(),"38");
  await page.getByRole("button",{name:"Use source product description / model",exact:true}).click();
