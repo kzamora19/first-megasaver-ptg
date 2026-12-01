@@ -1,60 +1,12 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
-import {DraftRecoveryError,inspectDraft,nextDraft,repairDraft,encodeDraftBackup,decodeDraftBackup,MAX_BACKUP_BYTES,type DraftRecord,type DraftRevision} from "./r6-draft-recovery.mjs";
+import {DraftRecoveryError,inspectDraft,encodeDraftBackup,decodeDraftBackup,MAX_BACKUP_BYTES,type DraftRevision} from "./r6-draft-recovery.mjs";
 
-const dbName="branchline-r6-local-drafts-v1";
+import {readRecord,saveRecord,repairRecord} from "./r6-draft-storage.mjs";
+
 const enabled=process.env.NEXT_PUBLIC_R6_TEST_MODE==="true";
 type Failure="storage"|"conflict"|"damaged"|"invalid";
 type Inspection<T>={current?:DraftRevision<T>;previous?:DraftRevision<T>;damaged:boolean};
-function database():Promise<IDBDatabase>{
- return new Promise((resolve,reject)=>{
-  let failed=false;
-  const request=indexedDB.open(dbName,1);
-  request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains("drafts"))request.result.createObjectStore("drafts");};
-  request.onsuccess=()=>{const db=request.result;if(failed){db.close();return;}db.onversionchange=()=>db.close();resolve(db);};
-  request.onerror=()=>{failed=true;reject(Error("Local draft storage could not be opened."));};
-  request.onblocked=()=>{failed=true;reject(Error("Storage upgrade blocked by another window. Close it and retry."));};
- });
-}
-async function readRecord(key:string):Promise<unknown>{
- const db=await database();
- try{return await new Promise((resolve,reject)=>{
-  const tx=db.transaction("drafts","readonly"),req=tx.objectStore("drafts").get(key);
-  let result:unknown;req.onsuccess=()=>{result=req.result;};
-  tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(Error("Local draft could not be read."));tx.onabort=()=>reject(Error("Local draft read interrupted."));
- });}finally{db.close();}
-}
-async function saveRecord<T>(key:string,value:T,expected:number,validate:(v:unknown)=>v is T):Promise<DraftRecord<T>>{
- const db=await database();
- try{return await new Promise((resolve,reject)=>{
-  const tx=db.transaction("drafts","readwrite"),store=tx.objectStore("drafts"),req=store.get(key);
-  let next:DraftRecord<T>|undefined,problem:Error=Error("Local draft save failed. Check available storage.");
-  req.onsuccess=()=>{
-   try{next=nextDraft(req.result,value,expected,validate);store.put(next,key);}
-   catch(error){problem=error instanceof Error?error:problem;tx.abort();}
-  };
-  tx.oncomplete=()=>next?resolve(next):reject(problem);
-  tx.onabort=()=>reject(problem);tx.onerror=()=>reject(problem);
- });}finally{db.close();}
-}
-async function repairRecord<T>(key:string,value:T,validate:(v:unknown)=>v is T):Promise<DraftRecord<T>>{
- const db=await database();
- try{return await new Promise((resolve,reject)=>{
-  const tx=db.transaction("drafts","readwrite"),store=tx.objectStore("drafts"),req=store.get(key);
-  let next:DraftRecord<T>|undefined,problem:Error=Error("Repair failed. Original storage was preserved; check available space.");
-  req.onsuccess=()=>{
-   try{
-    next=repairDraft(req.result,value,validate);
-    // add, not put: a second repair cannot overwrite the first quarantined original.
-    const archived=store.add({quarantinedAt:new Date().toISOString(),original:req.result},"quarantine:"+key);
-    archived.onerror=()=>{problem=Error("Could not quarantine original history. No repair was committed.");};
-    store.put(next,key);
-   }catch(error){problem=error instanceof Error?error:problem;tx.abort();}
-  };
-  tx.oncomplete=()=>next?resolve(next):reject(problem);
-  tx.onabort=()=>reject(problem);tx.onerror=()=>reject(problem);
- });}finally{db.close();}
-}
 export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknown)=>value is T,apply:(value:T)=>void){
  const [ready,setReady]=useState(false),[record,setRecord]=useState<Inspection<T>>({damaged:false}),[status,setStatus]=useState("Checking saved project…"),[saving,setSaving]=useState(false);
  const [failure,setFailure]=useState<Failure|null>(null),[savedSnapshot,setSavedSnapshot]=useState<T|undefined>();
