@@ -75,6 +75,26 @@ try{
  const photo=page.getByAltText("Selected product photo");await photo.waitFor();
  const readAlpha=()=>photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [[0,0],[110,80],[27,80]].map(([px,py])=>x.getImageData(px,py,1,1).data[3]);});
  assert.deepEqual(await readAlpha(),[0,255,255],"Default safe cutout preserves white and near-white product details");
+ assert.equal(await page.getByLabel("Official image URL").isVisible(),false,"Advanced source fields are hidden by default");
+ assert.equal(await page.getByRole("button",{name:"Precise product outline",exact:true}).isVisible(),false,"Advanced mask tools are hidden by default");
+ const baselinePhoto=await photo.getAttribute("src");
+ const artwork=page.getByAltText("Last generated artwork");
+ await artwork.waitFor();
+ // Wait for the newly imported photo to appear in the live artwork before comparing.
+ await page.waitForTimeout(450);
+ const baselineArtwork=await artwork.getAttribute("src");
+ await page.getByRole("button",{name:"Auto Enhance",exact:true}).click();
+ await page.getByText("Adjust photo",{exact:true}).click();
+ assert.equal(await page.getByLabel("Sharpness",{exact:true}).inputValue(),"55");
+ assert.equal(await page.getByLabel("Clarity",{exact:true}).inputValue(),"25");
+ await page.waitForFunction(before=>document.querySelector('img[alt="Last generated artwork"]')?.getAttribute("src")!==before,baselineArtwork);
+ assert.equal(await photo.getAttribute("src"),baselinePhoto,"Enhancement does not replace the source cutout");
+ assert.deepEqual(await readAlpha(),[0,255,255]);
+ await page.getByRole("button",{name:"Reset enhancement",exact:true}).click();
+ assert.equal(await page.getByLabel("Sharpness",{exact:true}).inputValue(),"0");
+ assert.equal(await page.getByLabel("Clarity",{exact:true}).inputValue(),"0");
+ await page.getByText("Adjust photo",{exact:true}).click();
+ await page.getByText("Advanced photo tools",{exact:true}).click();
  await page.getByText("Compare with original photo",{exact:true}).waitFor();
  const originalSource=await page.getByAltText("Original product photo",{exact:true}).getAttribute("src");
  await page.getByRole("button",{name:"Restore original"}).click();
