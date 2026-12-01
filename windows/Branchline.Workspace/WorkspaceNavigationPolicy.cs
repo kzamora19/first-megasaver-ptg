@@ -9,12 +9,12 @@ namespace Branchline.Workspace;
 /// </summary>
 public static class WorkspaceNavigationPolicy
 {
-    public const string HomeUrl = "https://branchline-staging.github.io/";
+    public const string HomeUrl = "https://branchline-staging.github.io/branchline/apps/persistent/";
     private const string StagingHost = "branchline-staging.github.io";
 
     private static readonly string[] AllowedAppPaths =
     {
-        "/sales-tracker/",
+        "/branchline/",
         "/first-megasaver-ptg/",
         "/megaframe-studio/studio/",
         "/flyer-studio/studio/"
@@ -30,7 +30,6 @@ public static class WorkspaceNavigationPolicy
             destination.UserInfo.Length != 0)
             return false;
 
-        if (destination.AbsolutePath == "/") return true;
 
         foreach (var prefix in AllowedAppPaths)
             if (destination.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal))
