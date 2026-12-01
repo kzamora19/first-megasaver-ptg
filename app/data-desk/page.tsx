@@ -249,8 +249,62 @@ function CatalogPilot() {
   </main>;
 }
 
+type HealthResult = { service: string; status: "Not checked" | "Verified" | "Unavailable" | "Not configured"; detail: string; checkedAt?: string; durationMs?: number };
+const salesConfigured = !!(process.env.NEXT_PUBLIC_SALES_TRACKER_SUPABASE_URL && process.env.NEXT_PUBLIC_SALES_TRACKER_SUPABASE_PUBLISHABLE_KEY);
+const ptgConfigured = !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
+
+function DataDeskHealth() {
+  const [sessionId] = useState(getPtgAppSessionId);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const generation = useRef(0);
+  const [results, setResults] = useState<HealthResult[]>([
+    { service: "PTG administrator authorization", status: "Not checked", detail: "Read-only authenticated session verification." },
+    { service: "Sales Tracker catalog access", status: salesConfigured ? "Not checked" : "Not configured", detail: salesConfigured ? "Administrator and branch-scope verification." : "No separate Sales Tracker backend configured; local demo is not a connected backend." },
+  ]);
+  useEffect(() => () => { generation.current++; }, []);
+  async function check() {
+    if (running.current) return;
+    running.current = true;
+    const run = ++generation.current;
+    setBusy(true);
+    const probe = async (service: string, enabled: boolean, operation: () => Promise<unknown>, detail: string): Promise<HealthResult> => {
+      if (!enabled) return { service, status: "Not configured", detail: "Backend connection not configured in this build." };
+      const start = performance.now();
+      const checkedAt = new Date().toISOString();
+      try {
+        await operation();
+        return { service, status: "Verified", detail, checkedAt, durationMs: Math.round(performance.now()-start) };
+      } catch {
+        return { service, status: "Unavailable", detail: "Connection or required authorization could not be verified. Sign in again or review the test configuration.", checkedAt, durationMs: Math.round(performance.now()-start) };
+      }
+    };
+    try {
+      const ptg = await probe("PTG administrator authorization", ptgConfigured, () => verifyPtg(sessionId), "Active System Admin authorization verified.");
+      const sales = ptg.status === "Verified"
+        ? await probe("Sales Tracker catalog access", salesConfigured, verifySales, "Active administrator, catalog capability and permitted branches verified.")
+        : { service: "Sales Tracker catalog access", status: "Not checked" as const, detail: "PTG administrator verification is required first." };
+      if (run === generation.current && getPtgAppSessionId() === sessionId) setResults([ptg,sales]);
+    } finally {
+      running.current = false;
+      if (run === generation.current) setBusy(false);
+    }
+  }
+  return <main className="ptg-main shell admin-shell">
+    <section className="hero admin-hero"><p className="eyebrow">DATA DESK · R6</p><h1>System Health &amp; Access Review</h1><p>Read-only connection and authorization checks for the current test session.</p></section>
+    <section className="admin-card"><Link href="/data-desk/">Return to Data Desk</Link><p>Checks do not save records or report a service as healthy without a successful request. A failed check may reflect an expired session rather than an outage.</p>
+      <button type="button" className="admin-button" disabled={busy} onClick={() => void check()}>{busy ? "Checking…" : "Run connection checks"}</button>
+      <div className="admin-table-wrap" aria-live="polite"><table className="admin-table"><thead><tr><th>Service / check</th><th>Status</th><th>Last attempt</th><th>Response time</th><th>Details</th></tr></thead>
+        <tbody>{results.map(result => <tr key={result.service}><td>{result.service}</td><td>{result.status}</td><td>{result.checkedAt ? new Date(result.checkedAt).toLocaleString() : "—"}</td><td>{result.durationMs == null ? "—" : result.durationMs + " ms"}</td><td>{result.detail}</td></tr>)}</tbody>
+      </table></div>
+    </section>
+    <section className="admin-card"><h2>Build configuration</h2><p>Catalog saves: {writes ? "Enabled (authorization still required)" : "Disabled"}. Batch import writes: {process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true" ? "Enabled (authorization still required)" : "Disabled"}.</p><p>Import freshness, backup verification, editor delivery and queued synchronization are not monitored by this panel yet. No status is inferred for them.</p></section>
+  </main>;
+}
+
 function DataDeskView() {
   const query = useSearchParams();
+  const health = query.get("mode") === "health";
   const catalog = query.get("mode") === "catalog";
   const srp = query.get("mode") === "srp";
   const promotionPdf = query.get("mode") === "promotion-pdf";
@@ -260,7 +314,7 @@ function DataDeskView() {
   const unifiedInvites = query.get("mode") === "invitations";
   const invitationDrafts = query.get("mode") === "invitation-drafts";
   const tool = deskSalesTools.find(item => item.id === query.get("tool"));
-  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
+  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => health ? <DataDeskHealth /> : srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
     unifiedInvites ? <WorkspaceInvitations /> :
     invitationDrafts ? <UnifiedInvitations verifyPtg={verifyPtg} verifySales={verifySales} /> :
     centralPromotion && centralAvailable ? <>
@@ -280,7 +334,7 @@ function DataDeskView() {
       </section>
       <SubdealerMemoImporter />
     </main> :
-    <BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} />}</ClientSessionGate>;
+    <><section className="admin-card"><Link href="/data-desk/?mode=health">System Health &amp; Access Review</Link></section><BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /></>}</ClientSessionGate>;
 }
 
 export default function DataDeskPage() {
