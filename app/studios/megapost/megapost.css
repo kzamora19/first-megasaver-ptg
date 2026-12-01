@@ -143,3 +143,12 @@ body:has(.mp-shell)>.bl-startup-host{display:none}
 
 /* Slide thumbnails: independent instant close controls and explicit export readiness. */
 .mp-slide-card{position:relative;flex:0 0 108px;min-width:0}.mp-template-strip .mp-slide-select{width:100%;height:100%;padding-top:10px}.mp-template-strip .mp-slide-delete{position:absolute;top:3px;right:3px;display:flex;align-items:center;justify-content:center;width:23px;height:23px;min-width:23px;min-height:23px;padding:0;border-radius:50%;font-size:19px;line-height:1;z-index:2;background:#fff;color:#a52222;border:1px solid #d5a3a3}.mp-slide-delete:hover{background:#b91c1c;color:white}.mp-export-readiness{display:grid;gap:6px;border:1px solid #cad9ed;border-radius:6px;padding:8px;background:#f7faff}.mp-export-readiness p,.mp-export-readiness ul{margin:0;font-size:12px}.mp-export-readiness ul{padding-left:17px}.mp-export-readiness label{font-size:12px}
+
+/* Local sample editor: distinct grid from the protected studio shell. */
+.mp-shell.mp-local-shell{display:block;min-width:0;padding:8px;box-sizing:border-box}
+.mp-local-layout{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);align-items:start;gap:12px;min-width:0}
+.mp-local-controls{min-width:0;overflow-wrap:anywhere;position:relative;z-index:1}
+.mp-local-controls input,.mp-local-controls select{max-width:100%;min-width:0;box-sizing:border-box}
+.mp-local-layout>.mp-editor{min-width:0;position:relative;isolation:isolate}
+.mp-local-controls .mp-row>button{max-width:100%;white-space:normal}
+@media(max-width:760px){.mp-local-layout{grid-template-columns:minmax(0,1fr)}}
