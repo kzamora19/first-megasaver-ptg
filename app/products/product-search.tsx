@@ -6,12 +6,13 @@ import AppDialog from "@/components/app-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requestPtgLogos, usesEdgeAssets } from "@/lib/ptg/edge-assets";
 import { invokePtgData, usesEdgeData } from "@/lib/ptg/edge-api";
+import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { withBasePath } from "@/lib/base-path";
 import { checkProductPrice, philippineToday } from "@/lib/ptg/price-validation.mjs";
 import { formatPromotionPeriod } from "@/lib/ptg/price-validation.mjs";
 import { reviewOfferConflicts, reviewInstallments } from "@/lib/ptg/price-conflicts.mjs";
 import { summarizePrintQueue } from "@/lib/ptg/print-queue-checks.mjs";
-import { visibleOffersForBarcode, memoEntriesForOffer } from "@/lib/ptg/offer-comparison.mjs";
+import { visibleOffersForBarcode, memoEntriesForOffer, visiblePriceTimeline, visibleDailyPriceChanges, collectVisibleOfferPages } from "@/lib/ptg/offer-comparison.mjs";
 import { reviewPrintQueue } from "@/lib/ptg/print-preflight.mjs";
 import { appendVisibleBrandOffers } from "@/lib/ptg/queue-selection.mjs";
 import { groupedPrintPlan, expandedPrintBatch, normalizePrintCopies } from "@/lib/ptg/print-batches.mjs";
@@ -267,6 +268,7 @@ export default function ProductSearch({
   const [batchDefaultFormat, setBatchDefaultFormat] = useState<FormatKey>("ONE");
   const [printPreferences, setPrintPreferences] = useState<Record<string, { format: FormatKey; copies: number }>>({});
   const [bulkBrand, setBulkBrand] = useState("");
+  const [priceChangeView,setPriceChangeView]=useState<"newToday"|"expiringTomorrow"|"conflicts"|"replacements">("newToday");
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [registryOffers,setRegistryOffers]=useState<{offer_id:string;campaign:string;source_file:string;source_page:number;tag_price:number|null;cash_price?:number|null;valid_from:string;valid_to:string;price_conflict:boolean}[]>([]);
   const [registryMessage,setRegistryMessage]=useState("");
@@ -807,8 +809,55 @@ export default function ProductSearch({
   const visibleBrands = [...new Set(results.map(item => String(item.brand || "").trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
 
+  const [reviewDay,setReviewDay]=useState(()=>philippineToday());
+  useEffect(()=>{const update=()=>setReviewDay(philippineToday());const timer=window.setInterval(update,30000);window.addEventListener("focus",update);return()=>{window.clearInterval(timer);window.removeEventListener("focus",update);};},[]);
+  const auditScope=JSON.stringify([branchCode,username,systemRole,legacyRole,lastSearchKey,searchRequest.current,reviewDay]);
+  const auditScopeRef=useRef(auditScope);auditScopeRef.current=auditScope;
+  const auditAbort=useRef<AbortController|null>(null);
+  const [audit,setAudit]=useState<{scope:string;offers:Product[];total:number;pages:number;completeSearch:boolean;checkedAt:string}>();
+  const [auditBusy,setAuditBusy]=useState(false),[auditMessage,setAuditMessage]=useState("");
+  const auditSession=useRef("");
+  useEffect(()=>{
+    if(demo)return;
+    const check=()=>{
+      if(auditSession.current&&getPtgAppSessionId()!==auditSession.current){
+        auditSession.current="";auditAbort.current?.abort();auditAbort.current=null;setAudit(undefined);setAuditBusy(false);setAuditMessage("Session changed. Sign in again before reviewing prices.");
+      }
+    };
+    window.addEventListener("storage",check);window.addEventListener("focus",check);return()=>{window.removeEventListener("storage",check);window.removeEventListener("focus",check);};
+  },[demo]);
+  useEffect(()=>{auditAbort.current?.abort();auditAbort.current=null;setAudit(undefined);setAuditBusy(false);setAuditMessage("");return()=>{auditAbort.current?.abort();auditAbort.current=null;};},[auditScope]);
+  // Use the already authorized search endpoint. No new RPC, role grant or automatic polling.
+  async function reviewMatchingOffers(){
+    if(auditAbort.current||loading||searchFailed||(!demoProducts&&!usesEdgeData))return;
+    const controller=new AbortController();auditAbort.current=controller;
+    const scope=auditScope,session=demo?"":getPtgAppSessionId();
+    auditSession.current=session;
+    if(!demo&&!session){auditAbort.current=null;setAuditMessage("Sign in again before reviewing prices.");return;}
+    setAudit(undefined);setAuditBusy(true);setAuditMessage("Reviewing matching search results…");
+    const valid=()=>!controller.signal.aborted&&auditScopeRef.current===scope&&(demo||getPtgAppSessionId()===session);
+    try{
+      const result=await collectVisibleOfferPages<Product>(async(page,signal)=>{
+        if(!valid())throw Error("Search scope or session changed. Start a new review.");
+        if(demoProducts){
+          const q=searchQuery.trim().toLowerCase();
+          const matches=demoProducts.filter(p=>[p.brand,p.model,p.barcode,p.description].some(v=>v.toLowerCase().includes(q)));
+          return {ok:true,page,total:matches.length,products:matches.slice((page-1)*5,page*5)};
+        }
+        const data=await invokePtgData("ptg-products",{action:"search",q:searchQuery.trim(),page,in_stock:inStock,regular_only:memoFilter==="regular",promotions_only:memoFilter==="promotion",campaign,include_subdealer:showSubdealer},signal);
+        if(!valid())throw Error("Search scope or session changed. Start a new review.");
+        return data as {ok:boolean;page:number;total:number;products:Product[]};
+      },{signal:controller.signal,maxPages:10,onProgress:p=>{if(valid())setAuditMessage("Reviewed "+p.loaded+" of "+p.total+" matching offers…");}});
+      if(valid()){setAudit({...result,scope,checkedAt:new Date().toISOString()});setAuditMessage("Review complete for loaded matching records. Source search coverage is not full memo history.");}else if(!controller.signal.aborted&&auditScopeRef.current===scope)setAuditMessage("Session changed. Sign in again before reviewing prices.");
+    }catch(error){if(valid())setAuditMessage(error instanceof Error?error.message:"Review unavailable.");}
+    finally{if(auditAbort.current===controller){auditAbort.current=null;setAuditBusy(false);}}
+  }
+  const currentAudit=audit?.scope===auditScope&&!loading&&!searchFailed?audit:undefined;
+  const dailyChanges=useMemo(()=>loading||searchFailed?null:visibleDailyPriceChanges(currentAudit?.offers??results,reviewDay),[currentAudit,results,loading,searchFailed,reviewDay]);
+  const priceChangeCards=[["newToday","New prices today"],["expiringTomorrow","Expiring tomorrow"],["conflicts","Conflicting prices"],["replacements","Tags for replacement"]] as const;
   return (
     <main className="ptg-main legacy-ptg-main" data-demo={demo || undefined}>
+
       {demo ? <section className="legacy-branch-tools ptg-print-hide" aria-label="Demo workspace">
         <div className="legacy-tools-heading"><strong>DEMO · SAMPLE PRODUCTS ONLY</strong><a href={withBasePath("/login/")}>Exit demo</a></div>
         <p>Search fictional products, try the print formats, and print or save sample tags as PDF.</p>
@@ -871,6 +920,21 @@ export default function ProductSearch({
         </section>
 
       <section className="legacy-results-panel ptg-print-hide">
+        {process.env.NEXT_PUBLIC_PTG_ENABLE_DAILY_PRICE_CENTER === "true" && <section className="ptg-price-checks" aria-label="Daily Price Change Center">
+          <h3>Daily Price Change Center</h3>
+          <p>{currentAudit?"Reviewed matching search records":"Current search page only"} · {demo?"Fictional sample data":currentBranchLabel||"Authorized search scope"} · {reviewDay}. Counts are unique barcodes from loaded results, not a complete branch price audit. A new selling date does not certify a changed or approved price.</p>
+          <p><button type="button" disabled={auditBusy||loading||searchFailed||(!demo&&!usesEdgeData)} onClick={()=>void reviewMatchingOffers()}>{auditBusy?"Reviewing…":"Review matching offers (up to 50)"}</button>{" "}{auditBusy&&<button type="button" onClick={()=>{auditAbort.current?.abort();auditAbort.current=null;setAuditBusy(false);setAuditMessage("Review cancelled.");}}>Cancel review</button>}{currentAudit&&<button type="button" onClick={()=>{setAudit(undefined);setAuditMessage("");}}>Return to current page</button>}</p>
+          {auditMessage&&<p role="status">{auditMessage}</p>}
+          {currentAudit&&<p><strong>{currentAudit.completeSearch?"All matching search rows loaded":"Partial matching search coverage"}</strong> · {currentAudit.offers.length} of {currentAudit.total} offer rows · {currentAudit.pages} page(s) · checked {new Date(currentAudit.checkedAt).toLocaleTimeString()}. Current searchable offers only, not all imported or future memo revisions. No price or queue changes.</p>}
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(135px,1fr))",gap:8}}>
+            {priceChangeCards.map(([key,label])=><button key={key} type="button" aria-pressed={priceChangeView===key} onClick={()=>setPriceChangeView(key)} style={{padding:12,textAlign:"left",border:"1px solid #94a3b8",borderRadius:8,background:priceChangeView===key?"#e0ecff":"#fff",color:"#172b4d"}}>
+              <span style={{display:"block",fontSize:12}}>{label}</span><strong style={{display:"block",fontSize:20}}>{key==="replacements"||!dailyChanges?"Unavailable":dailyChanges[key].length}</strong>
+            </button>)}
+          </div>
+          {priceChangeView==="replacements"?<p>Verified last-printed branch tag history and current approved offer identity are required. No automatic replacement queue is created from dates alone.</p>:!dailyChanges?<p>Search results are loading or unavailable.</p>:dailyChanges[priceChangeView].length?<div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Barcode</th><th>Product / offer</th><th>Memo</th><th>Period</th><th>Tag price</th></tr></thead><tbody>
+            {dailyChanges[priceChangeView].flatMap(group=>group.offers.map((p,i)=><tr key={group.barcode+":"+p.id+":"+i}><td>{p.barcode}</td><td><button type="button" className="legacy-product-detail-link" onClick={()=>openProductDetails(p)}>{p.brand} {p.model} · {p.campaign||"Regular"}</button></td><td>{memoLabel(memoInfo(p),p)}</td><td>{p.selling_starts_on||"—"} to {p.selling_ends_on||"—"}</td><td>{Number(p.tag_this)>0?peso(p.tag_this):"Unavailable"}</td></tr>))}
+          </tbody></table></div>:<p>No matching barcodes in the loaded review scope.</p>}
+        </section>}
         {message && <p className="legacy-status-message" role="status">{message}</p>}
         {!!visibleBrands.length && <div className="ptg-bulk-brand">
           <label htmlFor="ptg-bulk-brand-select" title="Add matching offers from the current search results page to your print queue. Other pages are not selected.">Add visible brand offers</label>
@@ -1174,6 +1238,16 @@ export default function ProductSearch({
             comparisonPartial ? "Only the first 50 searchable offer rows were checked; results may be incomplete." :
             "Currently searchable same-barcode offers checked. Older replaced memo prices are not included."}
         </p>}
+        {(() => {
+          const visible=visibleOffersForBarcode(detailProduct,[...results,...comparableOffers],queue,{includeSubdealer:canSeeSubdealer&&showSubdealer});
+          const timeline=visiblePriceTimeline(visible,philippineToday());
+          return <details className="ptg-price-checks"><summary>Visible price timeline</summary>
+            <p>Currently loaded authorized offers only. Dates do not establish priority, approval or a complete price history. Prices in the queue are unchanged.</p>
+            <div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Offer</th><th>Starts</th><th>Ends</th><th>Date status</th><th>Tag price</th></tr></thead><tbody>
+              {timeline.map((row,index)=><tr key={row.id+":"+index}><td>{row.campaign}</td><td>{row.start||"—"}</td><td>{row.end||"—"}</td><td>{row.status}{row.early?" · Early print only":""}</td><td>{row.price===null?"Unavailable":peso(row.price)}</td></tr>)}
+            </tbody></table></div>
+          </details>;
+        })()}
         {registryPreview&&<section className="ptg-price-checks" aria-label="Central promotion registry preview"><strong>Central promotion registry</strong>
           <p role="status">{registryMessage}</p>
           {registryOffers.map(o=><div key={o.offer_id}><strong>{o.campaign||"Promotion"} · {o.tag_price===null?"Tag price not available":peso(o.tag_price)}</strong>

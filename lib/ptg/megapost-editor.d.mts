@@ -11,3 +11,5 @@ export function preserveWhiteCutout(data:Uint8ClampedArray,w:number,h:number,tol
 export function prepareProductCutout(data:Uint8ClampedArray,w:number,h:number,tolerance?:number,protect?:boolean):Uint8ClampedArray;
 export function cutoutStatus(data:Uint8ClampedArray,w:number,h:number):"clean"|"review";
 export function smartProductLayout(layers:Record<LayerKey,LayerRect>,canvasRatio?:number,photoRatio?:number):Record<LayerKey,LayerRect>|null;
+
+export function sharpenOpaque(data:Uint8ClampedArray,w:number,h:number,strength?:number):Uint8ClampedArray;

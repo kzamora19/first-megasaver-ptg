@@ -1,0 +1,75 @@
+name: Official PTG and MegaPost Candidate (NO DEPLOY)
+on:
+  push:
+    branches: [official-improvements-candidate-20261202]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GITHUB_PAGES: "true"
+      NEXT_PUBLIC_BASE_PATH: /first-megasaver-ptg
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: synthetic-test-key
+      NEXT_PUBLIC_SALES_TRACKER_SUPABASE_URL: https://sales-test.supabase.co
+      NEXT_PUBLIC_SALES_TRACKER_SUPABASE_PUBLISHABLE_KEY: synthetic-test-key
+      NEXT_PUBLIC_PTG_USE_EDGE_AUTH: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_ASSETS: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_ACCOUNTS: "true"
+      NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES: "false"
+      NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES: "false"
+      NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY: "true"
+      NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "true"
+      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "true"
+      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_REVERSION: "false"
+      NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
+      NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_PHOTO_LIBRARY: "true"
+      NEXT_PUBLIC_PTG_ENABLE_DAILY_PRICE_CENTER: "true"
+      NEXT_PUBLIC_STUDIO_MEGAFRAME_LAUNCH_URL: https://kzamora19.github.io/megaframe-studio/studio/
+      NEXT_PUBLIC_STUDIO_FLYER_LAUNCH_URL: https://kzamora19.github.io/flyer-studio/studio/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: |
+          if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
+          npm ci
+      - name: Source and pricing regression
+        run: |
+          node --experimental-strip-types --test lib/ptg/promotion-pdf-layout.test.mjs lib/ptg/promotion-pdf-import.test.mjs
+          node --test lib/ptg/subdealer-layout.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/pwa-cache.test.cjs tests/r6-web-updates.test.cjs lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-editor.test.mjs
+      - name: Build official sign-in and protected UI with synthetic service endpoints
+        run: npm run build
+      - name: Reject sample-only routes and production database endpoints
+        run: |
+          test -f out/products/index.html
+          test -f out/studios/megapost/index.html
+          test -f out/data-desk/index.html
+          test ! -d out/studios/local-demo
+          test ! -d out/data-desk/local-demo
+          if grep -RIlE 'agknxlowackphvwyvxge\.supabase\.co|psoopubvdpwztzkdyifa\.supabase\.co' out; then
+            echo "Production DB references detected; do not run browser tests"
+            exit 1
+          fi
+      - name: Install isolated browser
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Protected MegaPost recovery with synthetic authorized session
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidate-web"
+          ln -s "$GITHUB_WORKSPACE/out" "$RUNNER_TEMP/candidate-web/first-megasaver-ptg"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/candidate-web" >/tmp/candidate-web.log 2>&1 &
+          node tests/official-protected-recovery-browser.cjs
+      - name: Full official MegaPost browser regression
+        run: |
+          CHROME_PATH="$(node -p 'require("playwright").chromium.executablePath()')" node tests/megapost-browser.mjs
+      - name: Mobile workspace regression
+        run: node tests/mobile-workspace-browser.mjs

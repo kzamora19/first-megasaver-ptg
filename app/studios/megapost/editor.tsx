@@ -13,7 +13,7 @@ const copyLimit=8;
 export type PriceStyle={srpBackground:string;promoBackground:string;srpText:string;promoText:string;srpMode:BackgroundMode;promoMode:BackgroundMode;srpGradient:string;promoGradient:string;borderColor:string;borderWidth:number;radius:number;srpSize:number;promoSize:number;autoContrast:boolean};
 export type PhotoBackdrop="cutout"|"blend"|"matched"|"spotlight";
 export type LogoTreatment="auto"|"original"|"light"|"dark";
-export type Design={textEditing?:TextEditing;backgroundArtwork?:string;customTemplateId?:string;photoBackdrop?:PhotoBackdrop;logoTreatment?:LogoTreatment;priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+export type Design={textEditing?:TextEditing;photoSharpness?:number;backgroundArtwork?:string;customTemplateId?:string;photoBackdrop?:PhotoBackdrop;logoTreatment?:LogoTreatment;priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export function priceStyleOf(d:Design):PriceStyle{
  return d.priceStyle??{srpBackground:"#ffffff",promoBackground:d.accent,srpText:"#111111",promoText:"#ffffff",srpMode:"solid",promoMode:"solid",srpGradient:"#eeeeee",promoGradient:d.accent,borderColor:"#ffffff",borderWidth:0,radius:100,srpSize:100,promoSize:100,autoContrast:false};
@@ -50,6 +50,7 @@ export function validDesign(d:unknown):d is Design{
    }
   }
  }
+ if(v?.photoSharpness!==undefined&&(!Number.isFinite(v.photoSharpness)||v.photoSharpness<0||v.photoSharpness>100))return false;
  if(v?.photoBackdrop!==undefined&&!["cutout","blend","matched","spotlight"].includes(v.photoBackdrop))return false;
  if(v?.logoTreatment!==undefined&&!["auto","original","light","dark"].includes(v.logoTreatment))return false;
  if(v?.priceStyle!==undefined&&!validPriceStyle(v.priceStyle))return false;

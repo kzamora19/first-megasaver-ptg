@@ -1,9 +1,9 @@
 "use client";
-import {useEffect,useRef,useState,type MouseEvent} from "react";
+import {useEffect,useMemo,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
 import {fontStack,loadArtworkFonts} from "./font-library";
 import {offerFields,draftOverride,drawWordarts,type TextSource,type TextSlot,type TextStyle} from "./text-editing";
-import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
+import {sharpenOpaque,layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import TemplateManager,{type CustomTemplate} from "./template-manager";
 import Link from "next/link";
@@ -156,12 +156,12 @@ function visiblePhotoBounds(photo:HTMLImageElement){
  return {x:left,y:top,w:Math.min(w,Math.ceil((r+3)*w/c.width))-left,h:Math.min(h,Math.ceil((b+3)*h/c.height))-top};
 }
 // Sharpen only opaque interior pixels at the actual output size; do not alter cutout alpha.
-function sharpenedProduct(photo:HTMLImageElement,b:{x:number;y:number;w:number;h:number},width:number,height:number){
+function sharpenedProduct(photo:HTMLImageElement,b:{x:number;y:number;w:number;h:number},width:number,height:number,strength:number){
+ if(strength===0)return null;
  const c=document.createElement("canvas"),factor=Math.min(1,4096/Math.max(width,height),Math.sqrt(12000000/(width*height)));c.width=Math.max(1,Math.round(width*factor));c.height=Math.max(1,Math.round(height*factor));
  const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return null;
  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(photo,b.x,b.y,b.w,b.h,0,0,c.width,c.height);
- try{const px=ctx.getImageData(0,0,c.width,c.height),data=px.data,src=new Uint8ClampedArray(data),stride=c.width*4;
- for(let y=1;y<c.height-1;y++)for(let x=1;x<c.width-1;x++){const i=y*stride+x*4;if(src[i+3]<248||[i-4,i+4,i-stride,i+stride].some(k=>src[k+3]<248))continue;for(let channel=0;channel<3;channel++){const k=i+channel,delta=src[k]-(src[k-4]+src[k+4]+src[k-stride]+src[k+stride])/4;data[k]=src[k]+Math.max(-18,Math.min(18,delta*.42));}}
+ try{const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(sharpenOpaque(px.data,c.width,c.height,strength));
  ctx.putImageData(px,0,0);}catch{return null;}
  return c;
 }
@@ -231,7 +231,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
     const iw=b.w*f,ih=b.h*f;
     ctx.save();ctx.beginPath();ctx.rect(x,y,ww,cy-y+1);ctx.clip();
     if(mode!=="cutout"){ctx.shadowColor="#00000055";ctx.shadowBlur=Math.max(1,w*.006);ctx.shadowOffsetY=Math.max(1,w*.002);}
-    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";const sharp=sharpenedProduct(photo,b,iw*scale,ih*scale);if(sharp)ctx.drawImage(sharp,cx-iw/2,cy-ih,iw,ih);else ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";const sharp=sharpenedProduct(photo,b,iw*scale,ih*scale,g.photoSharpness??42);if(sharp)ctx.drawImage(sharp,cx-iw/2,cy-ih,iw,ih);else ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
     ctx.restore();
    }
    ctx.restore();
@@ -321,6 +321,36 @@ async function render(d:Draft,draftOnly=false,scale=1){
  if(draftOnly){ctx.save();ctx.translate(w/2,h/2);ctx.rotate(-Math.PI/7);ctx.globalAlpha=.8;ctx.fillStyle="#fff";ctx.font="900 "+Math.round(w*.078)+"px Arial";ctx.textAlign="center";ctx.strokeStyle="#a90000";ctx.lineWidth=6;ctx.strokeText("DRAFT — NOT FOR POSTING",0,0);ctx.fillText("DRAFT — NOT FOR POSTING",0,0);ctx.restore();}
  return c;
 }
+// Reuse the same editable project and renderer. These are watermarked draft
+// thumbnails, never an approved export and never a change to the active canvas.
+const previewFormats=[["square","Square"],["story","Story"],["landscape","Landscape"]] as const;
+function MultiFormatPreview({draft,disabled=false}:{draft:Draft;disabled?:boolean}){
+ const [items,setItems]=useState<{layout:PresetLayout;label:string;src:string;error?:string}[]>([]);
+ const [busy,setBusy]=useState(false);
+ const generation=useRef(0),lock=useRef(false),latest=useRef(draft);latest.current=draft;
+ useEffect(()=>{generation.current++;setItems([]);return()=>{generation.current++;};},[draft]);
+ async function generate(){
+  if(lock.current||disabled)return;
+  const source=latest.current,run=++generation.current;
+  lock.current=true;setBusy(true);setItems([]);
+  try{
+   const next:typeof items=[];
+   for(const [layout,label] of previewFormats){
+    if(generation.current!==run||latest.current!==source)return;
+    let canvas:HTMLCanvasElement|undefined;
+    try{
+     const [w,h]=layouts[layout],scale=Math.min(1,480/Math.max(w,h));
+     canvas=await render({...source,layout},true,scale);
+     next.push({layout,label,src:canvas.toDataURL("image/png")});
+    }catch(error){next.push({layout,label,src:"",error:error instanceof Error?error.message:"Preview unavailable."});}
+    finally{if(canvas){canvas.width=0;canvas.height=0;}}
+   }
+   if(generation.current===run&&latest.current===source)setItems(next);
+  }finally{lock.current=false;setBusy(false);}
+ }
+ return <section aria-label="Multi-format draft previews"><h3>Multi-format draft previews</h3><p>Compare square (1080 × 1080), story (1080 × 1920) and landscape (1200 × 628) using the same design and product. Previews are watermarked; check layout and text in each format before publishing.</p><button type="button" disabled={busy||disabled} onClick={()=>void generate()}>{busy?"Rendering previews…":"Compare three formats"}</button>
+ {items.length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(110px,1fr))",gap:8}}>{items.map(item=><figure key={item.layout} style={{margin:0,minWidth:0}}><figcaption><strong>{item.label}</strong> · {layouts[item.layout].join(" × ")}</figcaption>{item.src?<img src={item.src} alt={item.label+" watermarked draft preview"} style={{width:"100%",height:"auto",objectFit:"contain"}}/>:<p role="status">{item.error}</p>}</figure>)}</div>}</section>;
+}
 type ExportFormat = "png" | "jpg" | "pdf";
 async function encode(canvas: HTMLCanvasElement, format: ExportFormat, quality: number, scale: number) {
  if (format === "pdf") {
@@ -400,7 +430,9 @@ export default function MegaPostStudio(){
  const [photoURL,setPhotoURL]=useState(""),[savedHint,setSavedHint]=useState(""),[photoModel,setPhotoModel]=useState(""),[sitePhotos,setSitePhotos]=useState<OfficialPhoto[]>([]),[siteSelected,setSiteSelected]=useState(""),[siteConfirmed,setSiteConfirmed]=useState(false);
  const draftScope=account&&branch?account.username+"::"+branch.trim():"";
  const [recoveredScope,setRecoveredScope]=useState("");
- const autoRecoverScope=account?.branchCode&&account.branchCode===branch?draftScope:"";
+ const [blockedRecoveryScope,setBlockedRecoveryScope]=useState("");
+ const recoveryBlocked=useRef(new Set<string>());
+ const autoRecoverScope=draftScope;
  const leaving=useRef(false),draftGeneration=useRef(0);
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
  function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang,...(historical?.offer_id==="catalog-only"?{catalogLabel:historical.description,catalogBrand:historical.brand??""}:{})};}
@@ -414,15 +446,15 @@ export default function MegaPostStudio(){
  function localSnapshot():SavedProject{return {...snapshot(),slides:currentDeck().map(({project,thumbnail,label})=>({project,thumbnail,label})),activeSlide,localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
  function validateProject(p:SavedProject,allowBlank=false){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||typeof p.barcode!=="string"||p.barcode.length>80||typeof p.offerId!=="string"||(!allowBlank&&(!p.barcode||!p.offerId))||(!!p.offerId&&!p.barcode)||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
  useEffect(()=>{
-  if(!draftScope||(!offer&&!slides.length)||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
+  if(!draftScope||(!offer&&!slides.length)||!validDesign(design)||recoveryBlocked.current.has(draftScope)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
   let current=true;const generation=draftGeneration.current;
   const timer=window.setTimeout(()=>{
-   if(generation!==draftGeneration.current||session.current!==getPtgAppSessionId())return;
+   if(generation!==draftGeneration.current||session.current!==getPtgAppSessionId()||recoveryBlocked.current.has(draftScope))return;
    setSavedHint("Saving on this device…");
    void writeLocalProject(draftScope,localSnapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
   },300);
   return()=>{current=false;window.clearTimeout(timer);};
- },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality,slides,activeSlide]);
+ },[draftScope,autoRecoverScope,recoveredScope,blockedRecoveryScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality,slides,activeSlide]);
  useEffect(()=>{
   if(!account)return;
   let current=true;
@@ -444,7 +476,7 @@ export default function MegaPostStudio(){
  useEffect(()=>{
   if(!account)return;
   let current=true;
-  const timer=window.setTimeout(()=>{void render({id:"draft",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},!(offer&&!historical&&selectedArtworkPrice(offer,philippineToday())!==null&&confirmed&&photo&&branchName.trim()&&terms.trim()&&canShowRequiredLayers(design))).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},70);
+  const timer=window.setTimeout(()=>{void render({id:"draft",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},!(offer&&!historical&&selectedArtworkPrice(offer,philippineToday())!==null&&confirmed&&photo&&branchName.trim()&&terms.trim()&&canShowRequiredLayers(design))).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},180);
   return()=>{current=false;window.clearTimeout(timer);};
  },[account,offer,historical,confirmed,brandLogo,branch,branchName,contact,photo,template,layout,customSize,terms,freebie,design]);
  useEffect(()=>{
@@ -458,7 +490,7 @@ export default function MegaPostStudio(){
   return()=>{current=false;};
  },[account]);
  const invalidate=()=>{setSavedHint("Unsaved changes");setConfirmed(false);setPreview("");setPreviewCaption("");};
- const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!allowed(response.account)||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
+ const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!account||!allowed(response.account)||response.account?.username!==account.username||response.account?.role!==account.role||response.account?.branchCode!==account.branchCode||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
  async function candidates(code:string,branchCode:string,scope:PromotionScope|"all"="active"){
   const input=code.trim();
   const variants=/^\d+$/.test(input)?[...new Set([input,input.replace(/^0+(?=\d)/,""),input.padStart(8,"0")])]:[input];
@@ -489,6 +521,7 @@ export default function MegaPostStudio(){
    const active=rows.some(o=>o.offer_id===v.offerId);
    setPromotionScope(v.offerId.startsWith("srp:")?"regular":"active");
    if(v.photo)await image(v.photo);
+   if(session.current!==getPtgAppSessionId())throw Error("Session changed during project recovery.");
    setHistorical(active||!v.offerId?undefined:{
     offer_id:v.offerId,memo_id:"",barcode:v.barcode,description:v.offerId==="catalog-only"&&typeof v.catalogLabel==="string"?v.catalogLabel.slice(0,300):"Saved product "+v.barcode,brand:v.offerId==="catalog-only"&&typeof v.catalogBrand==="string"?v.catalogBrand.slice(0,100):undefined,
     campaign:"",valid_from:"",valid_to:"",source_file:"Original offer unavailable",
@@ -510,6 +543,7 @@ export default function MegaPostStudio(){
    }
    setMessage(!v.offerId?"Blank slide ready.":active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
    restored=true;
+   if(!p&&!slideSwitch&&draftScope){recoveryBlocked.current.delete(draftScope);setBlockedRecoveryScope("");setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
   });
   return restored;
  }
@@ -523,9 +557,13 @@ export default function MegaPostStudio(){
     const saved=await projectAccess(autoRecoverScope);
     if(!active||session.current!==getPtgAppSessionId())return;
     if(saved){
-     if(await retrieveProject(saved,true)){if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
+     if(!await retrieveProject(saved,true))throw Error("Saved local project could not be restored.");
+     if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");
     }
-   }catch{if(active)setSavedHint("Local recovery unavailable. Use Projects to retrieve a backup.");}
+    if(active){recoveryBlocked.current.delete(autoRecoverScope);setBlockedRecoveryScope("");}
+   }catch{
+    if(active){recoveryBlocked.current.add(autoRecoverScope);setBlockedRecoveryScope(autoRecoverScope);setSavedHint("Local recovery failed. Original draft preserved; local saves are blocked. Use Projects to retry retrieval or download a backup of current edits.");}
+   }
    finally{if(active)setRecoveredScope(autoRecoverScope);}
   })();
   return()=>{active=false;};
@@ -600,6 +638,7 @@ export default function MegaPostStudio(){
  }
  async function newProject(){
   if(busy||lock.current)return;
+  if(recoveryBlocked.current.has(draftScope)){setMessage("Local recovery is unresolved. Original draft preserved. Retry retrieval from Projects before starting a new project.");return;}
   if((offer||photo||projectTitle.trim()||queue.length||slides.length>1)&&!window.confirm("Start a new project and discard the current local draft? Saved cloud projects are kept."))return;
   lock.current=true;setBusy(true);draftGeneration.current++;
   try{
@@ -616,7 +655,8 @@ export default function MegaPostStudio(){
  async function persistBeforeLeaving(){
   if(!draftScope||(!offer&&!slides.length)||!validDesign(design))return true;
   try{
-   if(session.current!==getPtgAppSessionId())return true;
+   if(session.current!==getPtgAppSessionId())return window.confirm("Your session changed. Current edits cannot be saved. Leave MegaPost anyway?");
+   if(recoveryBlocked.current.has(draftScope))throw Error("Original local draft is protected.");
    await writeLocalProject(draftScope,localSnapshot());
    return true;
   }catch{return window.confirm("Your current project could not be saved. Leave MegaPost anyway?");}
@@ -905,6 +945,7 @@ export default function MegaPostStudio(){
     <small>For white-on-white photos, protection favors preserving the product. Turn it off only if you need stronger background removal.</small>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
     {photo&&<>
+     <label>Photo sharpness <select value={design.photoSharpness??42} onChange={e=>{setDesign(d=>({...d,photoSharpness:+e.target.value}));invalidate();}}><option value={0}>Off</option><option value={42}>Standard</option><option value={75}>Stronger</option></select></label><small>Non-destructive preview and export enhancement. Use a higher-resolution source if details are missing.</small>
      {photoInfo&&<p role="status" className="mp-cutout-status">{photoInfo.width} × {photoInfo.height} px · {Math.min(photoInfo.width,photoInfo.height)<400?"Low-resolution source: use a larger original for more detail. ":""} {photoInfo.status==="review"?"Cutout needs review — background may remain or product may touch the edges. Compare with the original or use Precise product outline.":"Transparent margins detected. Inspect the product edges before export."}</p>}
      <div className="mp-row"><button type="button" disabled={!original||busy} aria-pressed={outlineMode} onClick={()=>{setOutlineMode(v=>!v);setOutlinePoints([]);setGapMode(false);}}>{outlineMode?"Cancel outline":"Precise product outline"}</button></div>
      {outlineMode&&original&&<div className="mp-controls">
@@ -940,6 +981,7 @@ export default function MegaPostStudio(){
     <label>Public promotional restrictions / terms <textarea maxLength={200} value={terms} onChange={e=>{setTerms(e.target.value);invalidate();}}/></label>
    </section>
   <section className="mp-controls" id="mp-preflight" hidden={panel!=="Export Artwork"}>
+    {panel==="Export Artwork"&&<MultiFormatPreview draft={{id:"format-preview",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design}} disabled={busy}/>}
     {!requiredVisible&&<p>Show the product photo, details, price, promotion period and footer before exporting.</p>}
     <button type="button" onClick={()=>void designPreview()} disabled={!offer||busy}>Refresh draft preview</button>
 
@@ -947,7 +989,7 @@ export default function MegaPostStudio(){
     <button className="admin-button" type="button" disabled={hasUnverifiedText(design,offer)||!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()||queue.length>=20} onClick={()=>void previewDraft(true)}>Add to batch</button>
    </section>
   {preview&&<section className="mp-controls" hidden={panel!=="Export Artwork"}><h3>Artwork preview</h3><img src={preview} alt="Approved promotion artwork preview" style={{width:"100%",maxWidth:500,height:"auto"}}/><textarea readOnly rows={9} value={previewCaption}/><button disabled={busy} onClick={()=>void navigator.clipboard.writeText(previewCaption).then(()=>setMessage("Caption copied.")).catch(()=>setMessage("Select caption text to copy."))}>Copy caption</button></section>}
-  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts and backups include all slides for this account and branch. Cloud Save stores the current slide only. Price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||(!offer&&!slides.length)||!draftScope} onClick={()=>void task(async()=>{await writeLocalProject(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||(!offer&&!slides.length)} onClick={()=>download(new Blob([JSON.stringify(localSnapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
+  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts and backups include all slides for this account and branch. Cloud Save stores the current slide only. Price approval is always checked again.</p><p role="status">{savedHint}</p>{blockedRecoveryScope===draftScope&&draftScope&&<p role="alert">Original local draft preserved. Retry Retrieve saved project; export current edits as a separate backup before replacing them.</p>}<div className="mp-row"><button disabled={busy||(!offer&&!slides.length)||!draftScope||blockedRecoveryScope===draftScope} onClick={()=>void task(async()=>{if(recoveryBlocked.current.has(draftScope))throw Error("Local recovery is unresolved; original draft preserved.");await writeLocalProject(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||(!offer&&!slides.length)} onClick={()=>download(new Blob([JSON.stringify(localSnapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
   <section className="mp-controls" id="mp-export" hidden={panel!=="Export Artwork"}><h3>Export queue ({queue.length}/20)</h3><p>Every export checks the live selected memo, price and dates. Changed or expired promotions are blocked.</p>
    <label>File format <select disabled={busy} value={format} onChange={e=>setFormat(e.target.value as ExportFormat)}><option value="png">PNG</option><option value="jpg">JPEG</option><option value="pdf">PDF</option></select></label>
    {format==="jpg"&&(design.backgroundMode==="transparent"||queue.some(item=>item.design.backgroundMode==="transparent"))&&<p>Choose PNG or PDF to export artwork with a transparent background.</p>}
