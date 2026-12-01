@@ -296,6 +296,7 @@ export default function ProductSearch({
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
   const searchRequest = useRef(0);
+  const searchAbort = useRef<AbortController | null>(null);
   const [queuePage, setQueuePage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -345,6 +346,9 @@ export default function ProductSearch({
 
   const loadProducts = useCallback(async (query: string, requestedPage: number, onlyStock = false, filter: MemoFilter = "all", selectedCampaign = "", includeSubdealer = false) => {
     const request = ++searchRequest.current;
+    searchAbort.current?.abort();
+    const controller = new AbortController();
+    searchAbort.current = controller;
     setLoading(true);
     try {
       let payload: { ok: boolean; products: Product[]; total: number; page: number; campaigns?: string[] };
@@ -364,17 +368,17 @@ export default function ProductSearch({
           promotions_only: filter === "promotion",
           campaign: selectedCampaign,
           include_subdealer: includeSubdealer,
-        }) as typeof payload;
+        }, controller.signal) as typeof payload;
       } else {
         const params = new URLSearchParams({ page: String(requestedPage) });
         if (query.trim()) params.set("q", query.trim());
-        const response = await fetch("/api/products/search?" + params.toString(), { cache: "no-store" });
+        const response = await fetch("/api/products/search?" + params.toString(), { cache: "no-store", signal: controller.signal });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.message || "Search failed.");
         payload = result;
       }
       if (!payload.ok || !Array.isArray(payload.products)) throw new Error("Search failed.");
-      if (request !== searchRequest.current) return;
+      if (controller.signal.aborted || request !== searchRequest.current) return;
       setSearchQuery(query);
       setCampaigns(payload.campaigns ?? []);
       setResults(payload.products as Product[]);
@@ -388,18 +392,22 @@ export default function ProductSearch({
             ? (payload.total ? "Regular memo offers." : "No regular memo offers found.")
             : (payload.total ? "Memo and SRP products." : "No memo or SRP products found."));
     } catch (error) {
-      if (request === searchRequest.current) {
+      if (!controller.signal.aborted && request === searchRequest.current) {
         setResults([]);
         setTotal(0);
         setPage(1);
         setMessage(error instanceof Error ? error.message : "Search failed.");
       }
     } finally {
-      if (request === searchRequest.current) setLoading(false);
+      if (searchAbort.current === controller) searchAbort.current = null;
+      if (!controller.signal.aborted && request === searchRequest.current) setLoading(false);
     }
   }, [demoProducts]);
 
-  useEffect(() => { void loadProducts("", 1); }, [loadProducts]);
+  useEffect(() => {
+    void loadProducts("", 1);
+    return () => { ++searchRequest.current; searchAbort.current?.abort(); searchAbort.current = null; };
+  }, [loadProducts]);
 
   const detailBarcode = detailProduct?.barcode;
   useEffect(()=>{
@@ -802,7 +810,7 @@ export default function ProductSearch({
           <div className="legacy-search-fields">
             <form onSubmit={submitSearch} className="legacy-search-form">
               <label htmlFor="legacy-product-search">SEARCH PRODUCT</label>
-              <div><input id="legacy-product-search" value={term} onChange={event => setTerm(event.target.value)} placeholder="Search brand, model, barcode, description..." aria-label="Search brand, model, barcode, description" /><button type="submit" disabled={loading}>{loading ? "SEARCHING…" : "SEARCH"}</button></div>
+              <div><input id="legacy-product-search" value={term} onChange={event => setTerm(event.target.value)} placeholder="Search brand, model, barcode, description..." aria-label="Search brand, model, barcode, description" /><button type="submit" aria-busy={loading}>{loading ? "SEARCH AGAIN" : "SEARCH"}</button></div>
             </form>
             {inventoryEnabled && <div className="legacy-search-filters">
               <label className="legacy-stock-filter"><input type="checkbox" checked={inStock} onChange={event => {
