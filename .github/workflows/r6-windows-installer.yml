@@ -28,6 +28,21 @@ jobs:
         run: |
           dotnet build windows/Branchline.Workspace/Branchline.Workspace.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw "R6 desktop wrapper compilation failed." }
+      - name: Compile installer locally on CI (not distributed)
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\r6-setup-test"
+          $app = "$env:RUNNER_TEMP\r6-app-test"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          dotnet publish windows/Branchline.Workspace/Branchline.Workspace.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $app
+          if ($LASTEXITCODE -ne 0) { throw "R6 publish failed." }
+          if (!(Test-Path "$app\Branchline.Workspace.R6.exe")) { throw "R6 executable missing." }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppSource=$app" "/DOutputDir=$out" "windows/installer/Branchline.Workspace.Preview.iss"
+          if ($LASTEXITCODE -ne 0) { throw "R6 installer compilation failed." }
+          $setup = Join-Path $out "Branchline-Workspace-R6-Setup-x64.exe"
+          if (!(Test-Path $setup)) { throw "R6 setup missing." }
+          Get-FileHash $setup -Algorithm SHA256
       - name: Report packaging gate
         shell: pwsh
         run: |
