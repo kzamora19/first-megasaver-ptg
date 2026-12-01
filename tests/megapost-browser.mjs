@@ -446,8 +446,9 @@ try{
  await tool("Export Artwork");
  assert.equal(await page.getByRole("button",{name:"Export current artwork"}).isEnabled(),false);
  await tool("Templates");
- await page.locator(".mp-template-strip .mp-artwork-thumb").first().waitFor();
- await page.getByRole("complementary",{name:"Editing panel"}).getByRole("button",{name:"Appliance Promotion",exact:true}).click();
+ await page.getByRole("dialog",{name:"Choose a template"}).locator(".mp-artwork-thumb").first().waitFor();
+ await page.getByRole("dialog",{name:"Choose a template"}).getByRole("button",{name:"Appliance Promotion",exact:true}).click();
+ await page.getByRole("region",{name:"Promotion slides"}).getByRole("button",{name:"Slide 1",exact:true}).waitFor();
  await page.getByAltText("Last generated artwork").waitFor();
  await tool("Product Lookup");
  await page.getByLabel("Promotion availability").selectOption("upcoming");
