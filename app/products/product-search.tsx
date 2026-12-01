@@ -11,7 +11,7 @@ import { checkProductPrice, philippineToday } from "@/lib/ptg/price-validation.m
 import { formatPromotionPeriod } from "@/lib/ptg/price-validation.mjs";
 import { reviewOfferConflicts, reviewInstallments } from "@/lib/ptg/price-conflicts.mjs";
 import { summarizePrintQueue } from "@/lib/ptg/print-queue-checks.mjs";
-import { visibleOffersForBarcode, memoEntriesForOffer, visiblePriceTimeline } from "@/lib/ptg/offer-comparison.mjs";
+import { visibleOffersForBarcode, memoEntriesForOffer, visiblePriceTimeline, visibleDailyPriceChanges } from "@/lib/ptg/offer-comparison.mjs";
 import { reviewPrintQueue } from "@/lib/ptg/print-preflight.mjs";
 import { appendVisibleBrandOffers } from "@/lib/ptg/queue-selection.mjs";
 import { groupedPrintPlan, expandedPrintBatch, normalizePrintCopies } from "@/lib/ptg/print-batches.mjs";
@@ -267,6 +267,7 @@ export default function ProductSearch({
   const [batchDefaultFormat, setBatchDefaultFormat] = useState<FormatKey>("ONE");
   const [printPreferences, setPrintPreferences] = useState<Record<string, { format: FormatKey; copies: number }>>({});
   const [bulkBrand, setBulkBrand] = useState("");
+  const [priceChangeView,setPriceChangeView]=useState<"newToday"|"expiringTomorrow"|"conflicts"|"replacements">("newToday");
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [registryOffers,setRegistryOffers]=useState<{offer_id:string;campaign:string;source_file:string;source_page:number;tag_price:number|null;cash_price?:number|null;valid_from:string;valid_to:string;price_conflict:boolean}[]>([]);
   const [registryMessage,setRegistryMessage]=useState("");
@@ -807,6 +808,8 @@ export default function ProductSearch({
   const visibleBrands = [...new Set(results.map(item => String(item.brand || "").trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
 
+  const dailyChanges=useMemo(()=>loading||searchFailed?null:visibleDailyPriceChanges(results,philippineToday()),[results,loading,searchFailed]);
+  const priceChangeCards=[["newToday","New prices today"],["expiringTomorrow","Expiring tomorrow"],["conflicts","Conflicting prices"],["replacements","Tags for replacement"]] as const;
   return (
     <main className="ptg-main legacy-ptg-main" data-demo={demo || undefined}>
       {process.env.NEXT_PUBLIC_R6_TEST_MODE !== "true" && logos.appHeader && <div className="ptg-print-hide legacy-products-banner-pin">
@@ -875,6 +878,18 @@ export default function ProductSearch({
         </section>
 
       <section className="legacy-results-panel ptg-print-hide">
+        {process.env.NEXT_PUBLIC_R6_TEST_MODE === "true" && <section className="ptg-price-checks" aria-label="Daily Price Change Center">
+          <h3>Daily Price Change Center</h3>
+          <p>Current search page only · {demo?"Fictional sample data":currentBranchLabel||"Authorized search scope"} · {philippineToday()}. Counts are unique barcodes from the loaded page, not a complete branch price audit. A new selling date does not certify a changed or approved price.</p>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(135px,1fr))",gap:8}}>
+            {priceChangeCards.map(([key,label])=><button key={key} type="button" aria-pressed={priceChangeView===key} onClick={()=>setPriceChangeView(key)} style={{padding:12,textAlign:"left",border:"1px solid #94a3b8",borderRadius:8,background:priceChangeView===key?"#e0ecff":"#fff",color:"#172b4d"}}>
+              <span style={{display:"block",fontSize:12}}>{label}</span><strong style={{display:"block",fontSize:20}}>{key==="replacements"||!dailyChanges?"Unavailable":dailyChanges[key].length}</strong>
+            </button>)}
+          </div>
+          {priceChangeView==="replacements"?<p>Verified last-printed branch tag history and current approved offer identity are required. No automatic replacement queue is created from dates alone.</p>:!dailyChanges?<p>Search results are loading or unavailable.</p>:dailyChanges[priceChangeView].length?<div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Barcode</th><th>Product / offer</th><th>Memo</th><th>Period</th><th>Tag price</th></tr></thead><tbody>
+            {dailyChanges[priceChangeView].flatMap(group=>group.offers.map((p,i)=><tr key={group.barcode+":"+p.id+":"+i}><td>{p.barcode}</td><td><button type="button" className="legacy-product-detail-link" onClick={()=>openProductDetails(p)}>{p.brand} {p.model} · {p.campaign||"Regular"}</button></td><td>{memoLabel(memoInfo(p),p)}</td><td>{p.selling_starts_on||"—"} to {p.selling_ends_on||"—"}</td><td>{Number(p.tag_this)>0?peso(p.tag_this):"Unavailable"}</td></tr>))}
+          </tbody></table></div>:<p>No matching barcodes on this loaded page.</p>}
+        </section>}
         {message && <p className="legacy-status-message" role="status">{message}</p>}
         {!!visibleBrands.length && <div className="ptg-bulk-brand">
           <label htmlFor="ptg-bulk-brand-select" title="Add matching offers from the current search results page to your print queue. Other pages are not selected.">Add visible brand offers</label>
