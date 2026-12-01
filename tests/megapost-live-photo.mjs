@@ -23,7 +23,7 @@ const reports=[];
 try{
  const page=await browser.newPage({viewport:{width:1200,height:720}});
  await page.setContent('<style>body{background:#10234e;color:white;font:16px Arial}.pair{display:flex;gap:20px}img{width:560px;max-height:620px;object-fit:contain}</style><div class="pair"><div>Original<br><img id="original"></div><div>Safe cutout<br><img id="cutout"></div></div>');
- await page.addScriptTag({content:code+'\nwindow.maskTools={photoWorkingSize,prepareProductCutout,cutoutStatus};'});
+ await page.addScriptTag({content:code+'\nwindow.maskTools={photoWorkingSize,prepareProductCutout,cutoutStatus,enhanceProductPixels,autoPhotoAdjustments};'});
  for(let index=0;index<rows.length;index++){
   const r=await request({mode:'image',url:rows[index].original}),mime=r.headers.get('content-type').split(';')[0];
   assert.match(mime,/^image\/(png|jpeg|webp)$/);
@@ -59,6 +59,34 @@ try{
    if(matte==='native'&&stats.sourceClear>=stats.w*stats.h*.01)assert.equal(stats.sourceAlphaChanged,0,'Existing transparent artwork modified');
    if(stats.status==='clean')assert.ok(stats.clear>=stats.w*stats.h*.015);
   }
+ }
+ // The model from the reported blurry artwork, not a generic substitute.
+ const lg=await(await request({mode:'photos',sku:'00063471',model:'HSN09ISA'})).json();
+ const exact=lg.photos.filter(p=>p.sku==='00063471'&&p.match==='barcode');
+ if(!exact.length)console.log('LG HSN09ISA exact source unavailable; cannot verify this catalog photo.');
+ else{
+  const res=await request({mode:'image',url:exact[0].original});
+  const mime=res.headers.get('content-type').split(';')[0];assert.match(mime,/^image\/(png|jpeg|webp)$/);
+  const bytes=Buffer.from(await res.arrayBuffer());assert.ok(bytes.length&&bytes.length<=20*1024*1024);
+  const lgReport=await page.evaluate(async(src)=>{
+   const im=new Image();im.src=src;await im.decode();
+   const [w,h]=window.maskTools.photoWorkingSize(im.naturalWidth,im.naturalHeight);
+   const c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d',{willReadFrequently:true});
+   ctx.drawImage(im,0,0,w,h);const pixels=ctx.getImageData(0,0,w,h);
+   const base=window.maskTools.prepareProductCutout(pixels.data,w,h,8,true);
+   const adjusted=window.maskTools.enhanceProductPixels(base,w,h,window.maskTools.autoPhotoAdjustments);
+   let rgbChanged=0,alphaChanged=0,left=w,right=-1,top=h,bottom=-1;
+   for(let i=0;i<w*h;i++){const p=i*4,x=i%w,y=Math.floor(i/w);if(base[p+3]>12){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}if(base[p+3]!==adjusted[p+3])alphaChanged++;if(base[p]!==adjusted[p]||base[p+1]!==adjusted[p+1]||base[p+2]!==adjusted[p+2])rgbChanged++;}
+   pixels.data.set(base);ctx.putImageData(pixels,0,0);const before=c.toDataURL('image/png');
+   pixels.data.set(adjusted);ctx.putImageData(pixels,0,0);const after=c.toDataURL('image/png');
+   document.querySelector('.pair').innerHTML='<div>Original cutout<br><img id="original"></div><div>Auto Enhance<br><img id="cutout"></div>';
+   const a=document.getElementById('original'),b=document.getElementById('cutout');a.src=before;b.src=after;await Promise.all([a.decode(),b.decode()]);
+   return {w,h,visibleWidth:right-left+1,visibleHeight:bottom-top+1,rgbChanged,alphaChanged};
+  },'data:'+mime+';base64,'+bytes.toString('base64'));
+  console.log('LG HSN09ISA barcode 00063471:',JSON.stringify(lgReport));
+  assert.ok(lgReport.rgbChanged>0,'Real LG source has no enhancement effect');assert.equal(lgReport.alphaChanged,0,'Enhancement changes cutout alpha');
+  await page.screenshot({path:'megapost-live-photo-artifacts/LG-HSN09ISA-enhancement.png'});
+  await writeFile('megapost-live-photo-artifacts/LG-HSN09ISA-report.json',JSON.stringify(lgReport,null,2));
  }
  await writeFile('megapost-live-photo-artifacts/report.json',JSON.stringify(reports,null,2));
  console.log('Exact barcode 00063610',rows.length,'photo matches',JSON.stringify(reports));
