@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
+import {offerFields,draftOverride,drawWordarts,type TextSource,type TextSlot,type TextStyle} from "./text-editing";
 import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import TemplateManager,{type CustomTemplate} from "./template-manager";
@@ -57,6 +58,11 @@ const money=new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP",minim
 const allowed=(a:Account|undefined)=>!!a&&!a.mustChangePassword&&(a.role==="SYSTEM_ADMIN"||a.role==="BRANCH_ADMIN"||(a.role==="BRANCH_USER"&&a.legacyRole.trim().toUpperCase()==="TEAM LEADER"));
 const date=(s:string)=>{const d=new Date(s+"T00:00:00Z");return Number.isFinite(d.getTime())?d.toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}):"Verify period";};
 const period=(o:ArtworkOffer)=>o.source_kind==="srp"?"Regular selling price":o.valid_from&&o.valid_to?(o.valid_from===o.valid_to?date(o.valid_from):date(o.valid_from)+" to "+date(o.valid_to)):"No active promotion period";
+function sourceText(o:ArtworkOffer|undefined,draft=false):Pick<TextSource,"offerId"|"barcode"|"details"|"period"|"srp"|"promo">{
+ const p=o??templateProduct,amount=selectedArtworkPrice(o,philippineToday())??(draft&&o?.valid_from?selectedArtworkPrice(o,o.valid_from):null),srp=o?.display_srp??o?.memo_srp;
+ return {offerId:p.offer_id,barcode:p.barcode,details:p.product_description||p.description,period:period(p),srp:typeof srp==="number"?String(srp):"",promo:amount===null?"":String(amount)};
+}
+function hasUnverifiedText(d:Design,o:ArtworkOffer|undefined){const src=sourceText(o),over=offerFields(d,src.offerId,src.barcode);return draftOverride(d,src)||(over?.details!==undefined&&!over.details.trim());}
 const branchFooter=(code:string,name="")=>code.trim().toUpperCase()==="STG"?{name:"1st Megasaver Santiago",contact:"0919-081-7993 / 0919-079-5426"}:{name,contact:""};
 const requiredLayers={photo:"Product photo",details:"Product details",price:"Price box",period:"Promo period",footer:"Footer / terms"} as const;
 function missingRequiredLayers(design:Design){return (Object.keys(requiredLayers) as (keyof typeof requiredLayers)[]).filter(key=>{const options=design.layerOptions?.[key];return options?.hidden||options?.opacity===0;});}
@@ -73,10 +79,12 @@ function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number
  ctx.restore();
 }
 // Measure actual glyph widths; reject overflowing content instead of clipping public terms.
-function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number,height:number,size:number,color:string,weight=700,font="Arial",effect="flat",align:"left"|"center"|"right"="center",minSize=18){
+function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number,height:number,size:number,color:string,weight=700,font="Arial",effect="flat",align:"left"|"center"|"right"="center",minSize=18,appearance?:TextStyle){
+ if(!value.trim())return;
+ if(appearance){font=appearance.font??font;size=appearance.size??size;minSize=Math.min(minSize,size);color=appearance.color??color;weight=appearance.bold===undefined?weight:appearance.bold?900:400;effect=appearance.effect??effect;align=appearance.align??align;}
  let result:string[]=[];let fs=Math.max(size,minSize);
  for(;fs>=minSize;fs-=2){
-  ctx.font=weight+" "+fs+"px "+JSON.stringify(font)+", Arial, sans-serif";const words=value.trim().replace(/\n/g," \u0001 ").split(/\s+/),lines:string[]=[];let line="";
+  ctx.font=(appearance?.italic?"italic ":"")+weight+" "+fs+"px "+JSON.stringify(font)+", Arial, sans-serif";const words=value.trim().replace(/\n/g," \u0001 ").split(/\s+/),lines:string[]=[];let line="";
   for(const word of words){
    if(word==="\u0001"){if(line)lines.push(line);line="";continue;}
    if(ctx.measureText(word).width>width){if(line){lines.push(line);line="";}let piece="";for(const ch of word){if(piece&&ctx.measureText(piece+ch).width>width){lines.push(piece);piece=ch;}else piece+=ch;}line=piece;continue;}
@@ -87,11 +95,15 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
   if(lines.length*fs*1.18<=height)break;
  }
  if(fs<minSize)throw Error("Artwork text is too long; shorten it before export.");
- ctx.save();ctx.textBaseline="alphabetic";ctx.textAlign=align;ctx.fillStyle=color;if(effect==="shadow"){ctx.shadowColor="#03163f";ctx.shadowBlur=4;ctx.shadowOffsetX=3;ctx.shadowOffsetY=5;}if(effect==="outline"){ctx.lineWidth=3;ctx.strokeStyle="#03163f";}const step=fs*1.18;
+ ctx.save();ctx.textBaseline="alphabetic";ctx.textAlign=align;ctx.fillStyle=color;
+ const secondary=appearance?.secondary??"#03163f";
+ if(effect==="gradient"){const gradient=ctx.createLinearGradient(0,y,0,y+height);gradient.addColorStop(0,color);gradient.addColorStop(1,secondary);ctx.fillStyle=gradient;}
+ if(effect==="shadow"){ctx.shadowColor=secondary;ctx.shadowBlur=4;ctx.shadowOffsetX=3;ctx.shadowOffsetY=5;}
+ if(effect==="outline"){ctx.lineWidth=appearance?Math.max(2,fs*.08):3;ctx.strokeStyle=secondary;ctx.lineJoin="round";}const step=fs*1.18;
  const bounds=result.map((line,i)=>{const m=ctx.measureText(line);return {top:i*step-(m.actualBoundingBoxAscent||fs*.8),bottom:i*step+(m.actualBoundingBoxDescent||0)};});
  const top=Math.min(...bounds.map(v=>v.top)),bottom=Math.max(...bounds.map(v=>v.bottom));
  const baseline=y+(height-(bottom-top))/2-top;
- result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
+ result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="3d"){ctx.save();ctx.fillStyle=secondary;for(let j=Math.max(2,Math.round(fs*.1));j>=1;j--)ctx.fillText(line,xx+j,yy+j);ctx.restore();}if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
 }
 async function cleanPhoto(src:string,tolerance:number,protect=true){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(prepareProductCutout(px.data,c.width,c.height,tolerance,protect));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
 type OutlinePoint={x:number;y:number};
@@ -157,12 +169,15 @@ async function render(d:Draft,draftOnly=false,scale=1){
  const ctx=c.getContext("2d");if(!ctx)throw Error("Canvas is unavailable.");
  ctx.scale(scale,scale);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
  const g=d.design;if(!validDesign(g))throw Error("Invalid design settings.");
+ const source=sourceText(d.offer,draftOnly),over=offerFields(g,source.offerId,source.barcode);
+ if(hasUnverifiedText(g,d.offer))draftOnly=true;
  const logo=await image(withBasePath("/icons/r6/FirstMegasaverHeader.png"));const photo=d.photo?await image(d.photo):null;
  const brandArtwork=d.brandLogo?await image(d.brandLogo,true).catch(()=>null):null;
  const preparedBrand=brandArtwork?prepareBrand(brandArtwork):null;
  let activeRect:Design["layers"][keyof Design["layers"]]|undefined;
  const rect=(k:keyof Design["layers"])=>{const a=activeRect??g.layers[k];return [a.x*w,a.y*h,a.w*w,a.h*h] as const;};
- const label=(k:keyof Design["layers"],v:string,size:number,color=g.ink,weight=800,align:"left"|"center"|"right"="center",effect="flat")=>{const [x,y,ww,hh]=rect(k);text(ctx,v,x+8,y+3,ww-16,hh-6,size,color,weight,g.font,effect,align);};
+ const appearance=(k:TextSlot)=>g.textEditing?.styles?.[k];
+ const label=(k:keyof Design["layers"],v:string,size:number,color=g.ink,weight=800,align:"left"|"center"|"right"="center",effect="flat")=>{const [x,y,ww,hh]=rect(k);text(ctx,v,x+8,y+3,ww-16,hh-6,size,color,weight,g.font,effect,align,18,appearance(k as TextSlot));};
  if(g.backgroundMode==="solid"){
   ctx.fillStyle=g.background;ctx.fillRect(0,0,w,h);
  }else if(g.backgroundMode!=="transparent"){
@@ -183,7 +198,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
    if(g.subtitle)label("subtitle",g.subtitle,Math.min(w*.033,h*.039),g.ink,800);
   },
   period:()=>{
-   const [px,py,pw,ph]=rect("period");ctx.fillStyle="#fff";ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph/2);ctx.fill();label("period",period(d.offer),Math.min(w*.029,h*.032),"#06378e",900);
+   const [px,py,pw,ph]=rect("period");ctx.fillStyle="#fff";ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph/2);ctx.fill();label("period",over?.period??period(d.offer),Math.min(w*.029,h*.032),"#06378e",900);
   },
   photo:()=>{
    const [x,y,ww,hh]=rect("photo");
@@ -222,7 +237,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
 
   },
   details:()=>{
-   const description=d.offer.product_description||d.offer.description;
+   const description=over?.details??source.details;
    const size=Math.min(w*.04,h*.042);
    if(brandArtwork){
     const [x,y,width,height]=rect("details");
@@ -238,14 +253,14 @@ async function render(d:Draft,draftOnly=false,scale=1){
      if(tone!=="none"){ctx.fillStyle=tone==="light"?"#f7f9fc":"#182333";ctx.beginPath();ctx.roundRect(lx-6,ly-5,iw+12,ih+10,Math.min(12,ih*.18));ctx.fill();}
      ctx.drawImage(source,lx,ly,iw,ih);
     }
-    if(horizontal)text(ctx,description,x+logoWidth+8,y+3,width-logoWidth-16,height-6,size,g.ink,800,g.font,"flat","right",12);
-    else text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","right",12);
+    if(horizontal)text(ctx,description,x+logoWidth+8,y+3,width-logoWidth-16,height-6,size,g.ink,800,g.font,"flat","right",12,appearance("details"));
+    else text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","right",12,appearance("details"));
     ctx.restore();
    }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"right");
   },
   price:()=>{
    const [x,y,ww,hh]=rect("price");
-   const srp=d.offer.display_srp??d.offer.memo_srp;
+   const srp=over?.srp===undefined?d.offer.display_srp??d.offer.memo_srp:over.srp.trim()?Number(over.srp):undefined;
    const showSrp=d.offer.source_kind!=="srp"&&typeof srp==="number"&&srp>0;
    const srpWidth=showSrp?ww*.34:0;
    const fmt=(n:number)=>new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP",minimumFractionDigits:Number.isInteger(n)?0:2}).format(n);
@@ -268,21 +283,21 @@ async function render(d:Draft,draftOnly=false,scale=1){
    if(showSrp)fillPart(x,srpWidth,p.srpMode,p.srpBackground,p.srpGradient);
    fillPart(x+srpWidth,ww-srpWidth,p.promoMode,p.promoBackground,p.promoGradient);ctx.restore();
    if(p.borderWidth>0){ctx.save();ctx.strokeStyle=p.borderColor;ctx.lineWidth=Math.min(p.borderWidth*w/1080,hh/3);const inset=ctx.lineWidth/2;ctx.beginPath();ctx.roundRect(x+inset,y+inset,ww-2*inset,hh-2*inset,Math.max(0,radius-inset));ctx.stroke();ctx.restore();}
-   if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.08,srpWidth-18,hh*.84,Math.min(w*.037,hh*.34)*p.srpSize/100,contrast(p.srpMode,p.srpBackground,p.srpGradient,p.srpText),900,g.font);
-   const amount=selectedArtworkPrice(d.offer,philippineToday())??(draftOnly&&d.offer.valid_from?selectedArtworkPrice(d.offer,d.offer.valid_from):null);
+   if(showSrp)text(ctx,"SRP: "+fmt(srp),x+9,y+hh*.08,srpWidth-18,hh*.84,Math.min(w*.037,hh*.34)*p.srpSize/100,contrast(p.srpMode,p.srpBackground,p.srpGradient,p.srpText),900,g.font,"flat","center",18,appearance("srp"));
+   const amount=over?.promo===undefined?(source.promo===""?null:Number(source.promo)):over.promo.trim()?Number(over.promo):null;
    const price=amount!==null?(d.offer.source_kind==="srp"?"SRP: ":"PROMO PRICE: ")+fmt(amount):d.offer.valid_from?"PRICE AWAITING VERIFICATION":"NO PROMOTION PRICE";
-   text(ctx,price,x+srpWidth+10,y+hh*.08,ww-srpWidth-20,hh*.84,Math.min(w*.065,hh*.63)*p.promoSize/100,contrast(p.promoMode,p.promoBackground,p.promoGradient,p.promoText),900,g.font);
+   text(ctx,price,x+srpWidth+10,y+hh*.08,ww-srpWidth-20,hh*.84,Math.min(w*.065,hh*.63)*p.promoSize/100,contrast(p.promoMode,p.promoBackground,p.promoGradient,p.promoText),900,g.font,"flat","center",18,appearance("promo"));
   },
   footer:()=>{
    const [x,y,width,height]=rect("footer");
    const row1=[d.terms,d.freebie].filter(Boolean).join(" • "),row2=[d.branchName,d.contact].filter(Boolean).join(" • ");
    const rowHeight=(height-4)/2;
-   if(row1)text(ctx,row1,x+8,y+1,width-16,rowHeight,Math.min(w*.019,rowHeight*.8),g.ink,700,g.font,"flat","center",10);
-   if(row2)text(ctx,row2,x+8,y+rowHeight+3,width-16,rowHeight,Math.min(w*.023,rowHeight*.8),g.ink,800,g.font,"flat","center",10);
+   if(row1)text(ctx,row1,x+8,y+1,width-16,rowHeight,Math.min(w*.019,rowHeight*.8),g.ink,700,g.font,"flat","center",10,appearance("terms"));
+   if(row2)text(ctx,row2,x+8,y+rowHeight+3,width-16,rowHeight,Math.min(w*.023,rowHeight*.8),g.ink,800,g.font,"flat","center",10,appearance("branch"));
   },
  };
  for(const key of g.order??layerKeys){
-  if(key==="price"&&g.wordart){text(ctx,g.wordart,w*g.wordartX,h*g.wordartY,w*.19,h*.10,Math.min(w*.034,h*.038),g.wordartColor,900,g.font,"outline");}
+  if(key==="price"&&g.textEditing?.wordarts===undefined&&g.wordart){text(ctx,g.wordart,w*g.wordartX,h*g.wordartY,w*.19,h*.10,Math.min(w*.034,h*.038),g.wordartColor,900,g.font,"outline");}
   const options=g.layerOptions?.[key];
   if(options?.hidden)continue;
   const [x,y,width,height]=rect(key);
@@ -300,6 +315,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
   ctx.save();layers[copy.source]();ctx.restore();
  }
  activeRect=undefined;
+ drawWordarts(ctx,g,w,h);
  if(draftOnly){ctx.save();ctx.translate(w/2,h/2);ctx.rotate(-Math.PI/7);ctx.globalAlpha=.8;ctx.fillStyle="#fff";ctx.font="900 "+Math.round(w*.078)+"px Arial";ctx.textAlign="center";ctx.strokeStyle="#a90000";ctx.lineWidth=6;ctx.strokeText("DRAFT — NOT FOR POSTING",0,0);ctx.fillText("DRAFT — NOT FOR POSTING",0,0);ctx.restore();}
  return c;
 }
@@ -557,7 +573,7 @@ export default function MegaPostStudio(){
  function addSlide(duplicate=false){
   if(busy||lock.current||!branch.trim()||Math.max(1,slides.length)>=20)return;
   const deck=currentDeck(),current=deck[activeSlide];
-  const blank:SavedProject={...current.project,barcode:"",offerId:"",catalogLabel:undefined,catalogBrand:undefined,photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:structuredClone(current.project.design)};
+  const blank:SavedProject={...current.project,barcode:"",offerId:"",catalogLabel:undefined,catalogBrand:undefined,photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:structuredClone({...current.project.design,textEditing:{...current.project.design.textEditing,offer:undefined}})};
   const next=duplicate?{...current,project:structuredClone(current.project)}:{project:blank,label:templates[template].label,cachedOffers:[]};
   pendingSlideRef.current=undefined;setPendingSlide(undefined);setRemovedSlide(undefined);
   deck.push(next);setSlides(deck);setActiveSlide(deck.length-1);
@@ -716,8 +732,8 @@ export default function MegaPostStudio(){
   if(busy||lock.current)return false;
   // The template changes only artwork/layout. Product identity, source offer, photo,
   // original image, branch, freebie and memo terms remain independent on each slide.
-  const deck=currentDeck().map(slide=>({...slide,thumbnail:undefined,project:{...slide.project,template:nextTemplate,layout:nextLayout,customSize:nextSize,design:structuredClone(nextDesign)}}));
-  setSlides(deck);setTemplate(nextTemplate);setLayout(nextLayout);setCustomSize(nextSize);setDesign(structuredClone(nextDesign));
+  const deck=currentDeck().map(slide=>({...slide,thumbnail:undefined,project:{...slide.project,template:nextTemplate,layout:nextLayout,customSize:nextSize,design:structuredClone({...nextDesign,textEditing:{...nextDesign.textEditing,offer:slide.project.design.textEditing?.offer}})}}));
+  setSlides(deck);setTemplate(nextTemplate);setLayout(nextLayout);setCustomSize(nextSize);setDesign(structuredClone({...nextDesign,textEditing:{...nextDesign.textEditing,offer:design.textEditing?.offer}}));
   setLivePreview("");invalidate();
   return true;
  }
@@ -734,13 +750,14 @@ export default function MegaPostStudio(){
  function buildDraft():Draft{
   if(!canShowRequiredLayers(design))throw Error("Show the product photo, details, price, promotion period and footer before exporting.");
   const amount=selectedArtworkPrice(offer,philippineToday());
+  if(hasUnverifiedText(design,offer))throw Error("Restore verified memo amounts and dates and include a product description before public export.");
   if(!offer||historical||amount===null||!confirmed||!photo||!branchName.trim()||!terms.trim())throw Error("An active selected memo, valid promotion price, photo, branch name, terms and confirmation are required.");
   if(offer.source_kind==="legacy"&&/^UNIT\s+ONLY/i.test(offer.offer_terms??"")&&!/UNIT\s+ONLY/i.test(terms))throw Error("Include UNIT ONLY in the public terms for this selected memo.");
   if(offer.source_kind==="legacy"&&/^FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION/i.test(offer.offer_terms??"")&&!/FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION/i.test(terms))throw Error("Include the selected free installation condition in the public terms.");
-  const caption=[offer.source_kind==="srp"?"Available at our regular selling price.":captionLang==="Taglish"?"Sulit na deals, para sa iyo!":captionLang==="Filipino"?"Sulitin ang alok ngayong promo!":"Discover our latest promotional offer!",offer.campaign||templates[template].headline,offer.product_description||offer.description,money.format(amount),freebie.trim(),period(offer),branchName.trim(),contact.trim(),terms.trim()].filter(Boolean).join("\n\n");
+  const caption=[offer.source_kind==="srp"?"Available at our regular selling price.":captionLang==="Taglish"?"Sulit na deals, para sa iyo!":captionLang==="Filipino"?"Sulitin ang alok ngayong promo!":"Discover our latest promotional offer!",offer.campaign||templates[template].headline,offerFields(design,offer.offer_id,offer.barcode)?.details??(offer.product_description||offer.description),money.format(amount),freebie.trim(),period(offer),branchName.trim(),contact.trim(),terms.trim()].filter(Boolean).join("\n\n");
   return {id:crypto.randomUUID(),brandLogo,offer:{...offer},branch:branch.trim(),branchName:branchName.trim(),contact:contact.trim(),photo,template,layout,customSize,caption,terms:terms.trim(),freebie:freebie.trim(),design:structuredClone(design)};
  }
- async function verify(d:Draft){const rows=await candidates(d.offer.barcode,d.branch,d.offer.source_kind==="srp"?"regular":"active");if(!sameSelectedArtwork(d.offer,rows.find(o=>o.offer_id===d.offer.offer_id),philippineToday()))throw Error("Approval or price changed for "+d.offer.barcode+". Reopen the promotion and review it again.");}
+ async function verify(d:Draft){if(hasUnverifiedText(d.design,d.offer))throw Error("Manual price or date differs from the verified memo, or the description is empty.");const rows=await candidates(d.offer.barcode,d.branch,d.offer.source_kind==="srp"?"regular":"active");if(!sameSelectedArtwork(d.offer,rows.find(o=>o.offer_id===d.offer.offer_id),philippineToday()))throw Error("Approval or price changed for "+d.offer.barcode+". Reopen the promotion and review it again.");}
  async function designPreview(){await task(async()=>{if(!offer)throw Error("Select a promotion first.");const d:Draft={id:crypto.randomUUID(),brandLogo,offer,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design:structuredClone(design)};const c=await render(d,true);setPreview(c.toDataURL("image/png"));setPreviewCaption("");});}
  async function previewDraft(add:boolean){await task(async()=>{const d=buildDraft();if(add&&queue.length>=20)throw Error("Queue limit is 20 advertisements.");await verify(d);const c=await render(d);setPreview(c.toDataURL("image/png"));setPreviewCaption(d.caption);if(add)setQueue(q=>[...q,d]);});}
  async function exportItems(items:Draft[],zip:boolean){
@@ -797,7 +814,7 @@ export default function MegaPostStudio(){
  const eligible=!!offer&&!historical&&amount!==null;
  const hiddenRequired=missingRequiredLayers(design);
  const requiredVisible=hiddenRequired.length===0;
- const exportBlockers=[...(!eligible?[pendingSlide?"Checking promotion information…":"Select a valid, authorized current promotion or regular price."]:[]),...(!photo?["Add the product photo."]:[]),...(!requiredVisible?["Hidden or transparent required layers: "+hiddenRequired.map(key=>requiredLayers[key]).join(", ")+"."]:[]),...(!branchName.trim()?["Enter the branch name."]:[]),...(!terms.trim()?["Enter the public promotion terms."]:[]),...(!confirmed?["Review the selected memo and tick the confirmation below."]:[])];
+ const exportBlockers=[...(hasUnverifiedText(design,offer)?["Restore verified memo amounts and dates and include a product description."]:[]),...(!eligible?[pendingSlide?"Checking promotion information…":"Select a valid, authorized current promotion or regular price."]:[]),...(!photo?["Add the product photo."]:[]),...(!requiredVisible?["Hidden or transparent required layers: "+hiddenRequired.map(key=>requiredLayers[key]).join(", ")+"."]:[]),...(!branchName.trim()?["Enter the branch name."]:[]),...(!terms.trim()?["Enter the public promotion terms."]:[]),...(!confirmed?["Review the selected memo and tick the confirmation below."]:[])];
  function restoreRequiredLayers(){setDesign(d=>({...d,layerOptions:{...d.layerOptions,...Object.fromEntries(missingRequiredLayers(d).map(key=>[key,{...d.layerOptions?.[key],hidden:false,opacity:d.layerOptions?.[key]?.opacity===0?1:d.layerOptions?.[key]?.opacity}]))}}));invalidate();setMessage("Required layers restored. Review their placement and confirm the memo before export.");}
  const srp=offer?.display_srp??offer?.memo_srp;
  const savings=eligible&&srp&&amount!==null&&srp>amount?srp-amount:0;
@@ -949,7 +966,7 @@ export default function MegaPostStudio(){
   </section>
     </aside>
     {!contextOpen&&!focus&&<button className="mp-open-context" onClick={()=>setContextOpen(true)}>Editing panel</button>}
-    <Editor key={activeSlide} design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
+    <Editor key={activeSlide} source={{...sourceText(offer,true),terms,freebie,branchName,contact}} changeFooter={(k,v)=>{if(k==="terms")setTerms(v);else if(k==="freebie")setFreebie(v);else if(k==="branchName")setBranchName(v);else setContact(v);invalidate();}} design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
    </div>
    {!focus&&<section className="mp-tray" aria-label="Promotion slides">
     <div className="mp-tray-bar"><strong>Slides ({Math.max(1,slides.length)}/20)</strong><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide()}>+ Add slide</button><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide(true)}>Duplicate slide</button>{removedSlide&&<button disabled={busy||slides.length>=20} onClick={undoRemoveSlide}>Undo delete</button>}<button disabled={busy||slides.length<2} onClick={syncSlideLayout}>Apply layout to all slides</button><button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
