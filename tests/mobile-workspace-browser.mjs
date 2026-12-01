@@ -73,7 +73,9 @@ try{
   await page.waitForTimeout(1200);
   await page.evaluate(()=>localStorage.removeItem("ptg_app_session_id"));
   await page.locator(".mobile-workspace-home").waitFor({state:"visible"});
-  assert.equal(await page.locator(".mobile-workspace-content iframe").count(),0);
+  assert.equal(await page.locator(".mobile-workspace-content iframe").count(),1);
+  await page.locator(".mobile-workspace-home").getByRole("button",{name:/Sales Tracker/}).click();
+  assert.equal(await page.frameLocator('iframe[title="Sales Tracker"]').getByRole("textbox",{name:"Draft"}).inputValue(),"Sales Tracker draft");
   console.log("PASS actual exported mobile workspace",viewport.width,"six app choices, fixed header, retained drafts");
   await ctx.close();
  }

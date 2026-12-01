@@ -90,8 +90,8 @@ export default function MobileWorkspace() {
     const checkIdentity = () => {
       const next = getPtgAppSessionId();
       if (previous && previous !== next) {
-        setCurrent(null);
-        setOpened([]);
+        setCurrent(app => app === "sales" ? app : null);
+        setOpened(apps => apps.filter(app => app === "sales"));
         setListOpen(false);
       }
       previous = next;
