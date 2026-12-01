@@ -1,8 +1,9 @@
 "use client";
-import {useEffect,useRef,useState,type MouseEvent} from "react";
+import {useEffect,useMemo,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
 import {sharpenOpaque,layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
+import {useLocalLabDraft,isLocalDraftImage} from "@/lib/ptg/r6-local-draft";
 import TemplateManager,{type CustomTemplate} from "./template-manager";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
@@ -326,11 +327,18 @@ async function encode(canvas: HTMLCanvasElement, format: ExportFormat, quality: 
 function download(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 // Local sample rendering uses the real canvas renderer and editor but never creates a session,
 // issues approval, calls a backend, or permits unmarked promotional output.
+type LocalPostDraft={design:Design;template:Template;layout:PresetLayout;photo:string;original:string;description:string;zoom:number};
+function validLocalPost(v:unknown):v is LocalPostDraft {
+ const d=v as LocalPostDraft;
+ return !!d&&validDesign(d.design)&&Object.hasOwn(templates,d.template)&&Object.hasOwn(layouts,d.layout)&&isLocalDraftImage(d.photo)&&isLocalDraftImage(d.original)&&typeof d.description==="string"&&d.description.length<=100&&Number.isFinite(d.zoom)&&d.zoom>=40&&d.zoom<=160;
+}
 function MegaPostLocalDemo(){
  const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign));
  const [template,setTemplate]=useState<Template>("payday"),[layout,setLayout]=useState<PresetLayout>("square");
  const [photo,setPhoto]=useState(""),[original,setOriginal]=useState(""),[preview,setPreview]=useState(""),[zoom,setZoom]=useState(100),[status,setStatus]=useState(""),[busy,setBusy]=useState(false);
  const [description,setDescription]=useState("Sample Home · 1.8 L rice cooker");
+ const localSnapshot=useMemo<LocalPostDraft>(()=>({design,template,layout,photo,original,description,zoom}),[design,template,layout,photo,original,description,zoom]);
+ const localDraft=useLocalLabDraft("megapost",localSnapshot,validLocalPost,d=>{setDesign(d.design);setTemplate(d.template);setLayout(d.layout);setPhoto(d.photo);setOriginal(d.original);setDescription(d.description);setZoom(d.zoom);});
  const draft=():Draft=>({id:"r6-demo",offer:{...templateProduct,description,barcode:"DEMO-0006",campaign:"SAMPLE DEMO"},branch:"DEMO",branchName:"Fictional demo branch",contact:"",photo,template,layout,caption:"",terms:"TEST ONLY · NOT FOR PUBLICATION",freebie:"",design});
  async function markedCanvas(){
   const canvas=await render(draft(),true);
@@ -347,7 +355,7 @@ function MegaPostLocalDemo(){
  const size=layouts[layout];
  return <main className="mp-shell"><section className="admin-card"><h1>MegaPost Studio · Local sample editor</h1><p><strong>R6 TEST ONLY — no sign-in required.</strong> Uses the actual layer editor and renderer. No active offers, approved pricing, shared assets or publication access.</p><Link href="/studios/megapost/?staging=1">Open authorized staging editor</Link></section>
  <div style={{display:"grid",gridTemplateColumns:"minmax(180px,260px) minmax(0,1fr)",gap:12}}>
- <aside className="mp-controls"><label>Template <select value={template} onChange={e=>{const key=e.target.value as Template;setTemplate(key);const p=templates[key];setDesign({...structuredClone(initialDesign),headline:p.label.toUpperCase(),subtitle:p.headline,background:p.background,accent:p.accent});}}>{Object.entries(templates).map(([key,p])=><option key={key} value={key}>{p.label}</option>)}</select></label>
+ <aside className="mp-controls"><section aria-label="Local project recovery"><strong>Local project</strong><p role="status">{localDraft.status}</p><div className="mp-row"><button disabled={!localDraft.ready||localDraft.saving} onClick={()=>void localDraft.save()}>Save project</button><button disabled={!localDraft.hasCurrent||localDraft.saving} onClick={()=>localDraft.restore()}>Restore saved draft</button><button disabled={!localDraft.hasPrevious||localDraft.saving} onClick={()=>localDraft.restore(true)}>Restore previous version</button><button disabled={localDraft.saving} onClick={()=>void localDraft.retrieveLatest()}>Retrieve latest</button>{!localDraft.ready&&localDraft.hasCurrent&&<button onClick={localDraft.startNew}>Start new draft</button>}</div></section><label>Template <select value={template} onChange={e=>{const key=e.target.value as Template;setTemplate(key);const p=templates[key];setDesign({...structuredClone(initialDesign),headline:p.label.toUpperCase(),subtitle:p.headline,background:p.background,accent:p.accent});}}>{Object.entries(templates).map(([key,p])=><option key={key} value={key}>{p.label}</option>)}</select></label>
  <label>Canvas <select value={layout} onChange={e=>setLayout(e.target.value as PresetLayout)}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{key} · {dim.join(" × ")}</option>)}</select></label>
  <label>Sample description <input maxLength={100} value={description} onChange={e=>setDescription(e.target.value)}/></label>
  <label>Local photo <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>void importPhoto(e.target.files?.[0])}/></label>
