@@ -297,7 +297,7 @@ export default function Editor({source,changeFooter,design,change,preview,ratio,
  <label>Headline effect <select value={design.effect} onChange={e=>patch({effect:e.target.value as Design["effect"]})}><option value="flat">Flat</option><option value="shadow">Shadow</option><option value="outline">Outline</option></select></label>
  <h3>WordArt</h3>
  <button type="button" disabled={artworks.length>=wordartLimit} onClick={()=>addWordart()}>+ Add WordArt</button>
- <label>Ready-made WordArt <select value="" disabled={artworks.length>=wordartLimit} onChange={e=>{if(e.target.value)addWordart(e.target.value);}}>{[...wordarts,"CARAVAN SPECIAL!","KOTEN SPECIAL!","FREEBIES","LIMITED OFFER","SAVE BIG"].map(w=><option key={w} value={w}>{w||"Choose a preset"}</option>)}</select></label>
+ <label>Ready-made WordArt <select aria-label="Ready-made WordArt" defaultValue="" disabled={artworks.length>=wordartLimit} onChange={e=>{const value=e.currentTarget.value;e.currentTarget.value="";if(value)addWordart(value);}}>{[...wordarts,"CARAVAN SPECIAL!","KOTEN SPECIAL!","FREEBIES","LIMITED OFFER","SAVE BIG"].map(w=><option key={w} value={w}>{w||"Choose a preset"}</option>)}</select></label>
  <p>Select a text layer or WordArt on the canvas or in Layers, then edit its content and appearance in Properties. {artworks.length}/{wordartLimit} WordArt layers.</p>
  {(!inspector||focus)&&wordartProperties}
  </div>,textTarget)}
