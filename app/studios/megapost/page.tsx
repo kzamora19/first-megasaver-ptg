@@ -170,7 +170,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
   ctx.fillStyle=mixColor(g.background,[255,255,255],.24);ctx.globalAlpha=.24;ctx.beginPath();ctx.moveTo(0,h*.54);ctx.lineTo(w,0);ctx.lineTo(w,h*.075);ctx.lineTo(0,h*.64);ctx.fill();ctx.globalAlpha=1;
   ctx.fillStyle=mixColor(g.background,[0,0,0],.4);ctx.globalAlpha=.4;ctx.beginPath();ctx.ellipse(w*.55,h*.94,w*.75,h*.14,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
  }
- if(g.backgroundArtwork)fit(ctx,await image(g.backgroundArtwork),0,0,w,h,true);
+ if(g.backgroundArtwork)fit(ctx,await image(g.backgroundArtwork),0,0,w,h,false);
  const layers:Record<keyof Design["layers"],()=>void>={
   logo:()=>{
    const [lx,ly,lw,lh]=rect("logo");fit(ctx,logo,lx,ly,lw,lh);
@@ -659,14 +659,14 @@ export default function MegaPostStudio(){
  function applyTemplate(key:Template){
   if(key===template&&!design.customTemplateId&&!design.backgroundArtwork)return;
   setTemplate(key);
-  setDesign(d=>({...d,customTemplateId:undefined,backgroundArtwork:undefined,background:templates[key].background,accent:templates[key].accent,
+  setDesign(d=>({...d,customTemplateId:undefined,backgroundArtwork:undefined,layerOptions:d.backgroundArtwork?{...d.layerOptions,logo:{...d.layerOptions?.logo,hidden:false},headline:{...d.layerOptions?.headline,hidden:false},subtitle:{...d.layerOptions?.subtitle,hidden:false}}:d.layerOptions,background:templates[key].background,accent:templates[key].accent,
    headline:!!d.customTemplateId||!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
    subtitle:!!d.customTemplateId||!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
   invalidate();
  }
- function applyCustomTemplate(record:CustomTemplate){
+ function applyCustomTemplate(record:CustomTemplate,unsaved=false){
   setTemplate(record.baseTemplate);setLayout(record.layout);setCustomSize(record.customSize??defaultCustomSize);setDesign(structuredClone({...record.design,customTemplateId:record.id}));
-  invalidate();templateDialog.current?.close();setMessage("Custom template applied to the current slide.");
+  invalidate();templateDialog.current?.close();setMessage(unsaved?"Template opened. Adjust the layout, then reopen Templates and click Save template.":"Custom template applied to the current slide.");
  }
  function buildDraft():Draft{
   if(!canShowRequiredLayers(design))throw Error("Show the product photo, details, price, promotion period and footer before exporting.");
@@ -891,9 +891,9 @@ export default function MegaPostStudio(){
    </section>}
    <dialog className="mp-template-dialog" ref={templateDialog} aria-labelledby="mp-template-dialog-title" onClick={e=>{if(e.target===e.currentTarget){const b=e.currentTarget.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.currentTarget.close();}}}>
     <div className="mp-template-dialog-header"><h2 id="mp-template-dialog-title">Choose a template</h2><button type="button" aria-label="Close templates" onClick={()=>templateDialog.current?.close()}>✕</button></div>
+    <TemplateManager scope={JSON.stringify(["official","personal-templates",account.username])} legacyScope={draftScope} sharedBranch={branch.trim()} baseTemplate={template} design={design} layout={layout} customSize={customSize} canPublishCompany={account.role==="SYSTEM_ADMIN"} cloud={(operation,fields)=>resources("megapost-template",operation,fields)} onApply={applyCustomTemplate} onPreview={record=>render({id:"custom-template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:record.baseTemplate,layout:record.layout,customSize:record.customSize,caption:"",terms:"",freebie:"",design:record.design},true,.15).then(canvas=>canvas.toDataURL("image/png"))}/>
     <label>Search templates <input value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)}/></label>
     <div className="mp-template-strip mp-template-grid">{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>{applyTemplate(key as Template);templateDialog.current?.close();}}>{templatePreviews[key as Template]?<img className="mp-artwork-thumb" src={templatePreviews[key as Template]} alt=""/>:<span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>}{t.label}</button>)}</div>
-    <TemplateManager scope={account.role==="SYSTEM_ADMIN"?JSON.stringify(["official","personal-templates",account.username]):(draftScope)} legacyScope={account.role==="SYSTEM_ADMIN"?(draftScope):""} sharedBranch={branch.trim()} baseTemplate={template} design={design} layout={layout} customSize={customSize} canPublishCompany={account.role==="SYSTEM_ADMIN"} cloud={(operation,fields)=>resources("megapost-template",operation,fields)} onApply={applyCustomTemplate} onPreview={record=>render({id:"custom-template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:record.baseTemplate,layout:record.layout,customSize:record.customSize,caption:"",terms:"",freebie:"",design:record.design},true,.15).then(canvas=>canvas.toDataURL("image/png"))}/>
    </dialog>
    <div className="mp-status-bar"><label>Canvas size <select value={layout} onChange={e=>{setLayout(e.target.value as Layout);invalidate();}}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{({square:"Square",portrait:"Portrait",story:"Facebook Story",instagramStory:"Instagram Story",landscape:"Landscape",highResolutionSquare:"High-resolution square"} as const)[key as PresetLayout]} · {dim.join(" × ")}</option>)}<option value="custom">Custom</option></select></label>{layout==="custom"&&<form className="mp-custom-size" onSubmit={event=>{event.preventDefault();const fields=new FormData(event.currentTarget);const size=[Number(fields.get("width")),Number(fields.get("height"))];if(!isCustomSize(size))return;setCustomSize(size);invalidate();}} key={customSize.join("x")}><label>Width (px) <input name="width" type="number" min={480} max={2160} required defaultValue={customSize[0]}/></label><label>Height (px) <input name="height" type="number" min={480} max={2160} required defaultValue={customSize[1]}/></label><button>Apply size</button></form>}<label>Zoom <input type="range" min={40} max={160} value={zoom} onChange={e=>setZoom(+e.target.value)}/></label><output>{zoom}%</output><button onClick={()=>setZoom(100)}>Fit to screen</button></div>
  </div></main>;
