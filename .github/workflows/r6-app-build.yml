@@ -38,7 +38,7 @@ jobs:
           if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
           npm ci
       - name: Verify R6 price timeline
-        run: node --test lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-editor.test.mjs
+        run: node --test lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-editor.test.mjs lib/ptg/r6-draft-recovery.test.mjs
       - name: Build static application candidate without publishing
         run: npm run build
       - name: Verify required routes and reject known production backend references
@@ -62,6 +62,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/r6-web"
           ln -s "$GITHUB_WORKSPACE/out" "$RUNNER_TEMP/r6-web/first-megasaver-ptg"
           python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/r6-web" >/tmp/r6-web.log 2>&1 &
+          node tests/r6-recovery-browser.cjs
           node tests/r6-local-draft-browser.cjs
       - name: Record build scope
         run: |

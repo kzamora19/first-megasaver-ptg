@@ -6,7 +6,7 @@ type RecoveryControls={
  downloadRecovery:()=>void;importRecovery:(file?:File)=>Promise<void>;
 };
 export default function LocalRecoveryPanel({draft}:{draft:RecoveryControls}){
- return <section aria-label="Local project recovery">
+ return <section aria-label="Local project recovery" data-r6-revision={draft.revision} data-r6-dirty={String(draft.dirty)} data-r6-pending={String(draft.saving)} data-r6-failure={draft.failure??""}>
   <h3>Local project recovery</h3><p role="status">{draft.status}</p>
   <p><strong>{draft.saving?"Local storage operation in progress":draft.failure?"Local save requires attention":draft.dirty?"Unsaved edits":draft.ready?"Locally saved":"Awaiting recovery choice"}</strong>{draft.revision>0?" · committed revision "+draft.revision:""}. Local sample storage only; not synchronized to a server.</p>
   <div className="mp-row" style={{display:"flex",gap:6,flexWrap:"wrap"}}>

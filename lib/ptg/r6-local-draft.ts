@@ -72,7 +72,9 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
    const latest=inspectDraft(await readRecord(key),validateRef.current);
    const selected=previous?latest.previous:latest.current;
    if(!selected)throw Error("Saved version is unavailable or invalid.");
-   if(dirty&&!window.confirm("Replace current edits with this saved version? Download a recovery copy first if needed."))return;
+   if(!mounted.current)return;
+   const hasEdits=ready?lastSaved.current!==current.current:initialSnapshot.current!==current.current;
+   if(hasEdits&&!window.confirm("Replace current edits with this saved version? Download a recovery copy first if needed."))return;
    reflect(latest);
    skipNext.current=!previous||latest.damaged;
    applyRef.current(selected.value);setRestoreEpoch(n=>n+1);setReady(true);
@@ -108,6 +110,7 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
    if(file.size>MAX_BACKUP_BYTES)throw Error("Recovery copy exceeds the 96 MB limit.");
    const value=decodeDraftBackup(key,await file.text(),validateRef.current);
    const latest=inspectDraft(await readRecord(key),validateRef.current);
+   if(!mounted.current)return;
    if(latest.damaged){
     if(!window.confirm("Repair damaged sample history using this validated recovery copy? The original damaged record will be quarantined atomically. Existing quarantine is never overwritten."))return;
     const repaired=await repairRecord(key,value,validateRef.current);
