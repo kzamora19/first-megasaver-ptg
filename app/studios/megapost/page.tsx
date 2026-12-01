@@ -569,7 +569,7 @@ function ProtectedMegaPostStudio(){
  function addSlide(duplicate=false){
   if(busy||lock.current||!branch.trim()||Math.max(1,slides.length)>=20)return;
   const deck=currentDeck(),current=deck[activeSlide];
-  const blank:SavedProject={...current.project,barcode:"",offerId:"",catalogLabel:undefined,catalogBrand:undefined,photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:{...structuredClone(initialDesign),background:templates[template].background,accent:templates[template].accent,headline:templates[template].label.toUpperCase(),subtitle:templates[template].headline}};
+  const blank:SavedProject={...current.project,barcode:"",offerId:"",catalogLabel:undefined,catalogBrand:undefined,photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:structuredClone(current.project.design)};
   const next=duplicate?{...current,project:structuredClone(current.project)}:{project:blank,label:templates[template].label};
   deck.push(next);setSlides(deck);setActiveSlide(deck.length-1);
   setCloudCurrent(undefined);setCloudSelection("");setExportName("");resetLibrary();invalidate();
@@ -713,9 +713,24 @@ function ProtectedMegaPostStudio(){
    subtitle:!!d.customTemplateId||!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
   invalidate();
  }
+ function applyDeckDesign(nextTemplate:Template,nextLayout:Layout,nextSize:CanvasSize,nextDesign:Design){
+  if(busy||lock.current)return false;
+  // The template changes only artwork/layout. Product identity, source offer, photo,
+  // original image, branch, freebie and memo terms remain independent on each slide.
+  const deck=currentDeck().map(slide=>({...slide,thumbnail:undefined,project:{...slide.project,template:nextTemplate,layout:nextLayout,customSize:nextSize,design:structuredClone(nextDesign)}}));
+  setSlides(deck);setTemplate(nextTemplate);setLayout(nextLayout);setCustomSize(nextSize);setDesign(structuredClone(nextDesign));
+  setLivePreview("");invalidate();
+  return true;
+ }
  function applyCustomTemplate(record:CustomTemplate,unsaved=false){
-  setTemplate(record.baseTemplate);setLayout(record.layout);setCustomSize(record.customSize??defaultCustomSize);setDesign(structuredClone({...record.design,customTemplateId:record.id}));
-  invalidate();templateDialog.current?.close();setMessage(unsaved?"Template opened. Adjust the layout, then reopen Templates and click Save template.":"Custom template applied to the current slide.");
+  if(!applyDeckDesign(record.baseTemplate,record.layout,record.customSize??defaultCustomSize,{...record.design,customTemplateId:record.id}))return;
+  const count=Math.max(1,slides.length);
+  templateDialog.current?.close();
+  setMessage(count>1?"Template applied to all "+count+" slides. Each slide retains its own product and photo.":unsaved?"Template opened. Adjust the layout, then reopen Templates and click Save template.":"Custom template applied to the current slide.");
+ }
+ function syncSlideLayout(){
+  if(slides.length<2)return;
+  if(applyDeckDesign(template,layout,customSize,design))setMessage("Current design applied to all "+slides.length+" slides. Product information preserved.");
  }
  function buildDraft():Draft{
   if(!canShowRequiredLayers(design))throw Error("Show the product photo, details, price, promotion period and footer before exporting.");
@@ -936,11 +951,12 @@ function ProtectedMegaPostStudio(){
     <Editor key={activeSlide} design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
    </div>
    {!focus&&<section className="mp-tray" aria-label="Promotion slides">
-    <div className="mp-tray-bar"><strong>Slides ({Math.max(1,slides.length)}/20)</strong><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide()}>+ Add slide</button><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide(true)}>Duplicate slide</button><button disabled={busy||slides.length<2} onClick={()=>void removeSlide()}>Delete slide</button><button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
-    {trayOpen&&<div className="mp-tray-body"><button aria-label="Previous slides" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Array.from({length:Math.max(1,slides.length)},(_,index)=>{const s=slides[index],current=index===activeSlide,src=current?(livePreview||templatePreviews[template]):(s?.thumbnail||templatePreviews[s?.project.template??template]);return <button type="button" key={index} aria-label={"Slide "+(index+1)} aria-pressed={current} disabled={busy} onClick={()=>void selectSlide(index)}>{src?<img className="mp-artwork-thumb" src={src} alt=""/>:null}<strong>Slide {index+1}</strong><small className="mp-slide-title">{current?(offer?.product_description||offer?.description||templates[template].label):s?.label||"Promotion"}</small></button>;})}</div><button aria-label="Next slides" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>}
+    <div className="mp-tray-bar"><strong>Slides ({Math.max(1,slides.length)}/20)</strong><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide()}>+ Add slide</button><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide(true)}>Duplicate slide</button><button disabled={busy||slides.length<2} onClick={()=>void removeSlide()}>Delete slide</button><button disabled={busy||slides.length<2} onClick={syncSlideLayout}>Apply layout to all slides</button><button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
+    {trayOpen&&<div className="mp-tray-body"><button aria-label="Previous slides" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Array.from({length:Math.max(1,slides.length)},(_,index)=>{const s=slides[index],current=index===activeSlide,src=current?(livePreview||design.backgroundArtwork||templatePreviews[template]):(s?.thumbnail||s?.project.design.backgroundArtwork||templatePreviews[s?.project.template??template]);return <button type="button" key={index} aria-label={"Slide "+(index+1)} aria-pressed={current} disabled={busy} onClick={()=>void selectSlide(index)}>{src?<img className="mp-artwork-thumb" src={src} alt=""/>:null}<strong>Slide {index+1}</strong><small className="mp-slide-title">{current?(offer?.product_description||offer?.description||templates[template].label):s?.label||"Promotion"}</small></button>;})}</div><button aria-label="Next slides" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>}
    </section>}
    <dialog className="mp-template-dialog" ref={templateDialog} aria-labelledby="mp-template-dialog-title" onClick={e=>{if(e.target===e.currentTarget){const b=e.currentTarget.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.currentTarget.close();}}}>
     <div className="mp-template-dialog-header"><h2 id="mp-template-dialog-title">Choose a template</h2><button type="button" aria-label="Close templates" onClick={()=>templateDialog.current?.close()}>✕</button></div>
+    <p>Imported and saved custom templates apply to every slide in this project. Product records and photos stay independent.</p>
     <TemplateManager scope={JSON.stringify(["r6","personal-templates",account.username])} legacyScope={draftScope?"r6::"+draftScope:""} sharedBranch={branch.trim()} baseTemplate={template} design={design} layout={layout} customSize={customSize} canPublishCompany={account.role==="SYSTEM_ADMIN"} cloud={(operation,fields)=>resources("megapost-template",operation,fields)} onApply={applyCustomTemplate} onPreview={record=>render({id:"custom-template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:record.baseTemplate,layout:record.layout,customSize:record.customSize,caption:"",terms:"",freebie:"",design:record.design},true,.15).then(canvas=>canvas.toDataURL("image/png"))}/>
     <label>Search templates <input value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)}/></label>
     <div className="mp-template-strip mp-template-grid">{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>{applyTemplate(key as Template);templateDialog.current?.close();}}>{templatePreviews[key as Template]?<img className="mp-artwork-thumb" src={templatePreviews[key as Template]} alt=""/>:<span className="mp-template-thumb" style={{background:t.background,borderColor:t.accent}} aria-hidden="true"><b>{t.label}</b><i/><em/></span>}{t.label}</button>)}</div>
