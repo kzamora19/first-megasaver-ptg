@@ -228,6 +228,12 @@ try{
  await page.getByLabel("Price corner roundness (%)",{exact:true}).fill("50");
  await page.getByLabel("SRP font size (%)",{exact:true}).fill("90");
  await page.getByLabel("Automatic text contrast",{exact:true}).check();
+ await page.getByRole("button",{name:"Layers",exact:true}).click();
+ await page.getByRole("button",{name:"Hide Promo period",exact:true}).click();
+ await page.getByRole("button",{name:"Hide Footer / terms",exact:true}).click();
+ await page.getByText("Hidden or transparent required layers: Promo period, Footer / terms.",{exact:true}).waitFor();
+ assert.equal(await page.getByRole("button",{name:"Export current artwork"}).isEnabled(),false);
+ await page.getByRole("button",{name:"Show required layers",exact:true}).click();
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
  const [customDownload]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"Export current artwork"}).click()]);
  assert.equal(customDownload.suggestedFilename(),"custom-artwork.png");
@@ -593,9 +599,11 @@ try{
  assert.equal(await page.getByLabel("Exact product barcode").inputValue(),"");
  await slideTray.getByRole("button",{name:"Apply layout to all slides",exact:true}).click();
  await page.getByText("Current design applied to all 3 slides. Product information preserved.",{exact:true}).waitFor();
- page.once("dialog",dialog=>dialog.accept());
- await slideTray.getByRole("button",{name:"Delete slide",exact:true}).click();
+ await slideTray.getByRole("button",{name:"Delete slide 3",exact:true}).click();
  await page.getByText("Blank slide ready.",{exact:true}).waitFor();
+ await slideTray.getByRole("button",{name:"Undo delete",exact:true}).click();
+ await slideTray.getByRole("button",{name:"Slide 3",exact:true}).waitFor();
+ await slideTray.getByRole("button",{name:"Delete slide 3",exact:true}).click();
  await tool("Projects");
  await page.getByRole("button",{name:"Save project",exact:true}).click();
  await page.getByText("Saved on this device.",{exact:true}).first().waitFor();
@@ -609,8 +617,7 @@ try{
  await page.getByAltText("Selected product photo").waitFor();
  await slideTray.getByRole("button",{name:"Duplicate slide",exact:true}).click();
  assert.equal(await slideTray.getByRole("button",{name:"Slide 3",exact:true}).getAttribute("aria-pressed"),"true");
- page.once("dialog",dialog=>dialog.accept());
- await slideTray.getByRole("button",{name:"Delete slide",exact:true}).click();
+ await slideTray.getByRole("button",{name:"Delete slide 3",exact:true}).click();
  await page.getByText("Blank slide ready.",{exact:true}).waitFor();
  await slideTray.getByRole("button",{name:"Slide 1",exact:true}).click();
  await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
