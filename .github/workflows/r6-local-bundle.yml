@@ -1,0 +1,122 @@
+name: R6 Integrated Local Bundle (NO DEPLOY)
+on:
+  push:
+    branches: [r6-windows-installer-20261201]
+    paths: ['.github/workflows/r6-local-bundle.yml']
+permissions:
+  contents: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GITHUB_PAGES: "true"
+      NEXT_PUBLIC_BASE_PATH: /first-megasaver-ptg
+      NEXT_PUBLIC_SUPABASE_URL: https://rlfdvmiqkbitetatxkju.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_esYvIjnW_CJiP09FN0Pwww_8okkANzw
+      NEXT_PUBLIC_PTG_USE_EDGE_AUTH: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_ASSETS: "true"
+      NEXT_PUBLIC_PTG_USE_EDGE_ACCOUNTS: "true"
+      NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES: "false"
+      NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES: "false"
+      NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY: "false"
+      NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "false"
+      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "false"
+      NEXT_PUBLIC_PTG_ENABLE_REGISTRY_REVERSION: "false"
+      NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
+      NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_PHOTO_LIBRARY: "false"
+      NEXT_PUBLIC_STUDIO_MEGAFRAME_LAUNCH_URL: https://branchline-staging.github.io/megaframe-studio/studio/
+      NEXT_PUBLIC_STUDIO_FLYER_LAUNCH_URL: https://branchline-staging.github.io/flyer-studio/studio/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/branchline
+          ref: 641171b32b014940ef040720a09063c0503f1daa
+          path: sales
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/first-megasaver-ptg
+          ref: 74bedcdc78be48c8b4006d2c615b928775612a92
+          path: ptg
+      - uses: actions/checkout@v4
+        with:
+          repository: branchline-staging/branchline-staging.github.io
+          ref: 816077ce4ab55552b3159deff15376e4b5a9639b
+          path: protected-launchers
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build pinned application source
+        working-directory: ptg
+        run: |
+          if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
+          npm ci
+          node --test lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs
+          npm run build
+      - name: Assemble six application entry routes
+        shell: bash
+        run: |
+          mkdir -p bundle/branchline bundle/first-megasaver-ptg bundle/megaframe-studio bundle/flyer-studio
+          rsync -a --exclude='.git*' --exclude='.*' --exclude='supabase/' --exclude='docs/' --exclude='tests/' --exclude='qa/' --exclude='scripts/' --exclude='*.test.*' sales/ bundle/branchline/
+          cp -a ptg/out/. bundle/first-megasaver-ptg/
+          cp -a protected-launchers/megaframe-studio/studio bundle/megaframe-studio/
+          cp -a protected-launchers/flyer-studio/studio bundle/flyer-studio/
+          mkdir -p bundle/branchline/vendor
+          curl -fsSL 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0' -o bundle/branchline/vendor/supabase.js
+          curl -fsSL 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js' -o bundle/branchline/vendor/xlsx.js
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path("bundle")
+          p=root/"branchline/index.html"
+          s=p.read_text().replace("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2","/branchline/vendor/supabase.js").replace("https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js","/branchline/vendor/xlsx.js")
+          p.write_text(s)
+          p=root/"branchline/apps/persistent/index.html"
+          s=p.read_text().replace("Welcome to Branchline Workspace","Welcome to Branchline R6 — TEST ONLY").replace("<title>Branchline Workspace</title>","<title>Branchline Workspace R6 — TEST ONLY</title>")
+          p.write_text(s)
+          for p in root.rglob("*"):
+              if p.is_file() and p.suffix in {".html",".js",".mjs",".json",".txt",".css"} and "vendor" not in p.parts:
+                  s=p.read_text(encoding="utf-8",errors="strict")
+                  t=s.replace("https://kzamora19.github.io/","https://branchline-staging.github.io/").replace("https://branchline-staging.github.io/sales-tracker/","https://branchline-staging.github.io/branchline/")
+                  if s!=t:p.write_text(t,encoding="utf-8")
+          PY
+          for f in branchline/apps/persistent/index.html branchline/index.html first-megasaver-ptg/index.html first-megasaver-ptg/studios/index.html first-megasaver-ptg/studios/megapost/index.html first-megasaver-ptg/data-desk/index.html megaframe-studio/studio/index.html flyer-studio/studio/index.html; do test -s "bundle/$f" || exit 1; done
+          if grep -RIlE 'agknxlowackphvwyvxge\.supabase\.co|psoopubvdpwztzkdyifa\.supabase\.co' bundle; then echo 'Production backend references found'; exit 1; fi
+          echo 'Sales Tracker uses local fictional data. PTG uses isolated staging. Protected studios require staging tickets and existing staging editor delivery; no editor authorization bypass.' > bundle/R6-TEST-SCOPE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r6-local-bundle-build-validation
+          path: bundle/
+          retention-days: 7
+          if-no-files-found: error
+  installer:
+    needs: assemble
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: r6-local-bundle-build-validation
+          path: r6-web
+      - name: Compile and package integrated candidate
+        shell: pwsh
+        run: |
+          dotnet run --project windows/Branchline.Workspace.PolicyTests/Branchline.Workspace.PolicyTests.csproj
+          if ($LASTEXITCODE -ne 0) { throw "Navigation policy test failed" }
+          $app = "$env:RUNNER_TEMP\r6-integrated"
+          $out = "$env:RUNNER_TEMP\r6-setup"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          dotnet publish windows/Branchline.Workspace/Branchline.Workspace.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $app
+          if ($LASTEXITCODE -ne 0) { throw "R6 compilation failed" }
+          Copy-Item r6-web "$app\r6-web" -Recurse
+          if (!(Test-Path "$app\r6-web\branchline\apps\persistent\index.html")) { throw "R6 application bundle missing" }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppSource=$app" "/DOutputDir=$out" "windows/installer/Branchline.Workspace.Preview.iss"
+          if ($LASTEXITCODE -ne 0) { throw "R6 installer build failed" }
+          $setup=Join-Path $out "Branchline-Workspace-R6-Setup-x64.exe"
+          if (!(Test-Path $setup)) { throw "Setup missing" }
+          Get-FileHash $setup -Algorithm SHA256
+          Write-Host "Integrated compile validation only. Distribution withheld until six-app runtime acceptance."
