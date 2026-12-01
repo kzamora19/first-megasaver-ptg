@@ -660,8 +660,8 @@ export default function MegaPostStudio(){
   if(key===template&&!design.customTemplateId&&!design.backgroundArtwork)return;
   setTemplate(key);
   setDesign(d=>({...d,customTemplateId:undefined,backgroundArtwork:undefined,background:templates[key].background,accent:templates[key].accent,
-   headline:!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
-   subtitle:!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
+   headline:!!d.customTemplateId||!d.headline||d.headline===initialDesign.headline||d.headline===templates[template].label.toUpperCase()?templates[key].label.toUpperCase():d.headline,
+   subtitle:!!d.customTemplateId||!d.subtitle||d.subtitle===initialDesign.subtitle||d.subtitle===templates[template].headline?templates[key].headline:d.subtitle}));
   invalidate();
  }
  function applyCustomTemplate(record:CustomTemplate){
