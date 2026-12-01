@@ -5,6 +5,7 @@ import {layerKeys,removeEdgeWhite,removeConnectedGap,preserveWhiteCutout,smoothC
 import "./megapost.css";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
+import WorkspaceLoader from "@/components/workspace-loader";
 import {invokePtgAuth,type EdgeAuthResponse,getPtgAppSessionId} from "@/lib/ptg/auth-client";
 import {requestPtgLogos} from "@/lib/ptg/edge-assets";
 import {invokePtgData} from "@/lib/ptg/edge-api";
@@ -332,6 +333,8 @@ export default function MegaPostStudio(){
  const [branchListError,setBranchListError]=useState(false);
  const [brandLogos,setBrandLogos]=useState<Record<string,{url:string}>>({});
  const [templatePreviews,setTemplatePreviews]=useState<Partial<Record<Template,string>>>({});
+ const completedTemplatePreviews=useRef(new Set<Template>());
+ const livePreviewReady=Boolean(livePreview);
  const [historical,setHistorical]=useState<ArtworkOffer>();
  useEffect(()=>{setGapUndo([]);setGapMode(false);setOutlineMode(false);setOutlinePoints([]);},[original]);
  const offer=offers.find(o=>o.offer_id===selected)??historical;
@@ -382,15 +385,40 @@ export default function MegaPostStudio(){
   return()=>{current=false;window.clearTimeout(timer);};
  },[account,offer,historical,confirmed,brandLogo,branch,branchName,contact,photo,template,layout,customSize,terms,freebie,design]);
  useEffect(()=>{
-  if(!account)return;
+  // Prioritize the editor preview; the existing styled thumbnail placeholders
+  // remain usable before artwork previews are ready.
+  if(!account||!livePreviewReady||!trayOpen||tray!=="Templates")return;
   let current=true;
-  void Promise.allSettled(Object.entries(templates).map(async ([name,preset])=>{
-   const design={...initialDesign,headline:preset.label.toUpperCase(),subtitle:preset.headline,background:preset.background,accent:preset.accent};
-   const canvas=await render({id:"template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:name as Template,layout:"square",caption:"",terms:"",freebie:"",design},true,.15);
-   return [name,canvas.toDataURL()] as const;
-  })).then(results=>{if(current)setTemplatePreviews(Object.fromEntries(results.flatMap(result=>result.status==="fulfilled"?[result.value]:[])));});
-  return()=>{current=false;};
- },[account]);
+  let cancelScheduled: (()=>void)|undefined;
+  const pending=Object.entries(templates).filter(([name])=>!completedTemplatePreviews.current.has(name as Template));
+  function scheduleNext(){
+   if(!current||!pending.length)return;
+   const work=()=>{cancelScheduled=undefined;void next();};
+   if(typeof window.requestIdleCallback==="function"){
+    const id=window.requestIdleCallback(work,{timeout:500});
+    cancelScheduled=()=>window.cancelIdleCallback(id);
+   }else{
+    const id=window.setTimeout(work,16);
+    cancelScheduled=()=>window.clearTimeout(id);
+   }
+  }
+  async function next(){
+   if(!current||!pending.length)return;
+   const [name,preset]=pending.shift()!;
+   try{
+    const design={...initialDesign,headline:preset.label.toUpperCase(),subtitle:preset.headline,background:preset.background,accent:preset.accent};
+    const canvas=await render({id:"template",offer:templateProduct,branch:"",branchName:"",contact:"",photo:"",template:name as Template,layout:"square",caption:"",terms:"",freebie:"",design},true,.15);
+    if(current){
+     const src=canvas.toDataURL();
+     completedTemplatePreviews.current.add(name as Template);
+     setTemplatePreviews(previous=>({...previous,[name]:src}));
+    }
+   }catch{/* Keep the existing selectable template placeholder. */}
+   finally{scheduleNext();}
+  }
+  scheduleNext();
+  return()=>{current=false;cancelScheduled?.();};
+ },[account,livePreviewReady,trayOpen,tray]);
  const invalidate=()=>{setSavedHint("Unsaved changes");setConfirmed(false);setPreview("");setPreviewCaption("");};
  const checkAccount=async()=>{const response=await invokePtgAuth("session");if(!allowed(response.account)||session.current!==getPtgAppSessionId())throw Error("Studio authorization changed. Reopen the workspace.");};
  async function candidates(code:string,branchCode:string){
@@ -631,7 +659,7 @@ export default function MegaPostStudio(){
   });
  }
  if(!enabled)return <main className="shell"><section className="panel"><h1>MegaPost Studio</h1><p>This development module is not enabled.</p><Link href="/studios/">Back to Creative Studios</Link></section></main>;
- if(checking)return <main className="shell"><p role="status">Checking Studio authorization…</p></main>;
+ if(checking)return <WorkspaceLoader progress={0} />;
  if(autoRecoverScope&&recoveredScope!==autoRecoverScope)return <main className="shell"><p role="status">Recovering your MegaPost project…</p></main>;
  if(!account)return <main className="shell"><section className="panel"><p role="alert">{message}</p><Link href="/login/">Return to PTG login</Link></section></main>;
  const applications=[{name:"Price Tag Generator",href:withBasePath("/"),icon:"r6/Approved.ptg.png"},{name:"Sales Tracker",href:"/branchline/",icon:"r6/Approved.sales.png"},{name:"MegaFrame Studio",href:withBasePath("/studios/?studio=megaframe"),icon:"r6/Approved.megaframe.png"},{name:"MegaFlyer Studio",href:withBasePath("/studios/?studio=flyer"),icon:"r6/Approved.megaflyer.png"},{name:"MegaPost Studio",href:withBasePath("/studios/megapost/"),icon:"r6/Approved.megapost.svg"}];
