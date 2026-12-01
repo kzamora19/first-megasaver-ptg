@@ -1,6 +1,6 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
-import {DraftRecoveryError,inspectDraft,encodeDraftBackup,decodeDraftBackup,MAX_BACKUP_BYTES,type DraftRevision} from "./r6-draft-recovery.mjs";
+import {DraftRecoveryError,inspectDraft,draftIdentity,encodeDraftBackup,decodeDraftBackup,MAX_BACKUP_BYTES,type DraftRevision} from "./r6-draft-recovery.mjs";
 
 import {readRecord,saveRecord,repairRecord} from "./r6-draft-storage.mjs";
 
@@ -11,7 +11,7 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
  const [ready,setReady]=useState(false),[record,setRecord]=useState<Inspection<T>>({damaged:false}),[status,setStatus]=useState("Checking saved project…"),[saving,setSaving]=useState(false);
  const [failure,setFailure]=useState<Failure|null>(null),[savedSnapshot,setSavedSnapshot]=useState<T|undefined>();
  const [restoreEpoch,setRestoreEpoch]=useState(0),[revisionLabel,setRevisionLabel]=useState(0);
- const skipNext=useRef(false),revision=useRef(0),mounted=useRef(false),pending=useRef(false),blocked=useRef<Failure|null>(null),lastSaved=useRef<T|undefined>(undefined);
+ const skipNext=useRef(false),revision=useRef(draftIdentity()),mounted=useRef(false),pending=useRef(false),blocked=useRef<Failure|null>(null),lastSaved=useRef<T|undefined>(undefined);
  const current=useRef(snapshot);current.current=snapshot;
  const initialSnapshot=useRef(snapshot);
  const validateRef=useRef(validate);validateRef.current=validate;
@@ -19,7 +19,7 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
  function block(kind:Failure,message:string){blocked.current=kind;setFailure(kind);setStatus(message);}
  function unblock(){blocked.current=null;setFailure(null);}
  function reflect(saved:Inspection<T>){
-  setRecord(saved);revision.current=saved.current?.revision??0;setRevisionLabel(revision.current);
+  setRecord(saved);revision.current=draftIdentity(saved.current);setRevisionLabel(revision.current.revision);
  }
  useEffect(()=>{
   let active=true;mounted.current=true;
@@ -43,7 +43,7 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
   pending.current=true;setSaving(true);
   try{
    const next=await saveRecord(key,value,revision.current,validateRef.current);
-   revision.current=next.current.revision;lastSaved.current=value;
+   revision.current=draftIdentity(next.current);lastSaved.current=value;
    if(mounted.current){reflect(inspectDraft(next,validateRef.current));setSavedSnapshot(value);unblock();setStatus("Saved locally · "+new Date(next.current.savedAt).toLocaleTimeString());}
   }catch(e){if(mounted.current){const kind=e instanceof DraftRecoveryError&&["conflict","damaged","invalid"].includes(e.code)?e.code as Failure:"storage";block(kind,e instanceof Error?e.message:"Local save failed.");}}
   finally{pending.current=false;if(mounted.current)setSaving(false);}
