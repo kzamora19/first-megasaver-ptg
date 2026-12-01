@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
+import {fontStack,loadArtworkFonts} from "./font-library";
 import {offerFields,draftOverride,drawWordarts,type TextSource,type TextSlot,type TextStyle} from "./text-editing";
 import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
@@ -84,7 +85,7 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
  if(appearance){font=appearance.font??font;size=appearance.size??size;minSize=Math.min(minSize,size);color=appearance.color??color;weight=appearance.bold===undefined?weight:appearance.bold?900:400;effect=appearance.effect??effect;align=appearance.align??align;}
  let result:string[]=[];let fs=Math.max(size,minSize);
  for(;fs>=minSize;fs-=2){
-  ctx.font=(appearance?.italic?"italic ":"")+weight+" "+fs+"px "+JSON.stringify(font)+", Arial, sans-serif";const words=value.trim().replace(/\n/g," \u0001 ").split(/\s+/),lines:string[]=[];let line="";
+  ctx.font=(appearance?.italic?"italic ":"")+weight+" "+fs+"px "+fontStack(font);const words=value.trim().replace(/\n/g," \u0001 ").split(/\s+/),lines:string[]=[];let line="";
   for(const word of words){
    if(word==="\u0001"){if(line)lines.push(line);line="";continue;}
    if(ctx.measureText(word).width>width){if(line){lines.push(line);line="";}let piece="";for(const ch of word){if(piece&&ctx.measureText(piece+ch).width>width){lines.push(piece);piece=ch;}else piece+=ch;}line=piece;continue;}
@@ -169,6 +170,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
  const ctx=c.getContext("2d");if(!ctx)throw Error("Canvas is unavailable.");
  ctx.scale(scale,scale);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
  const g=d.design;if(!validDesign(g))throw Error("Invalid design settings.");
+ await loadArtworkFonts(g);
  const source=sourceText(d.offer,draftOnly),over=offerFields(g,source.offerId,source.barcode);
  if(hasUnverifiedText(g,d.offer))draftOnly=true;
  const logo=await image(withBasePath("/icons/r6/FirstMegasaverHeader.png"));const photo=d.photo?await image(d.photo):null;
