@@ -83,9 +83,20 @@ export default function TemplateManager({scope,legacyScope,sharedBranch,baseTemp
  <button type="button" disabled={!enabled||!name.trim()} onClick={()=>void mutate(()=>[...records,create(title(),design)],"Current design saved as a template.")}>Save current design as template</button>
  <button type="button" disabled={!enabled||!name.trim()} onClick={()=>void mutate(()=>[...records,create(title(),blank())],"Blank template created. Apply it to customize the layout.")}>Create blank template</button>
  </div>
- <label>Upload background artwork <input type="file" accept="image/png,image/jpeg,image/webp" disabled={!enabled} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void mutate(async()=>[...records,create(name.trim()||file.name.replace(/\.[^.]+$/,"").trim().slice(0,80)||"Uploaded artwork",{...blank(),backgroundArtwork:await background(file)})],"Artwork added as a reusable template.");}}/></label>
- <small>Use background-only artwork without baked-in prices, products or promotion dates. The editable product, price and date layers are added on top.</small>
- <label>Import template file <input type="file" accept=".json,application/json" disabled={!enabled} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void mutate(async()=>{if(file.size>3*1024*1024)throw Error("Template file exceeds 3 MB.");const v:unknown=JSON.parse(await file.text());if(!validRecord(v))throw Error("Invalid MegaPost template file.");const record=sanitize({...v,id:crypto.randomUUID()});return [...records,record];},"Template imported.");}}/></label>
+ <label>Upload background artwork or template file <input type="file" accept="image/png,image/jpeg,image/webp,.json,application/json" disabled={!enabled} onChange={e=>{
+ const file=e.target.files?.[0];e.target.value="";if(!file)return;
+ const extension=file.name.split(".").pop()?.toLowerCase()??"";
+ const imageMime:Record<string,string>={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp"};
+ if(["image/png","image/jpeg","image/webp"].includes(file.type)||Object.hasOwn(imageMime,extension)){
+  const artwork=["image/png","image/jpeg","image/webp"].includes(file.type)?file:new File([file],file.name,{type:imageMime[extension]});
+  void mutate(async()=>[...records,create(name.trim()||file.name.replace(/\.[^.]+$/,"").trim().slice(0,80)||"Uploaded artwork",{...blank(),backgroundArtwork:await background(artwork)})],"Artwork added as a reusable template.");return;
+ }
+ if(extension==="json"||file.type==="application/json"){
+  void mutate(async()=>{if(file.size>3*1024*1024)throw Error("Template file exceeds 3 MB.");let v:unknown;try{v=JSON.parse(await file.text());}catch{throw Error("Invalid MegaPost template file. Choose a valid .json template or a PNG, JPG or WebP artwork.");}if(!validRecord(v))throw Error("Invalid MegaPost template file.");return [...records,sanitize({...v,id:crypto.randomUUID()})];},"Template imported.");return;
+ }
+ setStatus("Choose a PNG, JPG, WebP artwork or a MegaPost .json template file.");
+ }}/></label>
+ <small>PNG, JPG and WebP artwork, or a MegaPost JSON template file. A filename is used automatically if no name is entered. Use background artwork without fixed prices or products; editable product, price and date layers are added on top.</small>
  <label>Find custom templates <input value={search} onChange={e=>setSearch(e.target.value)}/></label>
  {status&&<p role="status">{status}</p>}
  {!scope&&<p>Sign in to create custom templates.</p>}
