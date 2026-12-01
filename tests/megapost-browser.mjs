@@ -8,7 +8,7 @@ try{
  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block",acceptDownloads:true});
  await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-test-session"));
  const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
- let approved=false;let saved=null;let historical=false;let systemAdmin=false;let catalogOnly=false;let conflictingBundle=false;
+ let approved=false;let saved=null;const sharedTemplates=[];let historical=false;let systemAdmin=false;let catalogOnly=false;let conflictingBundle=false;
  const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"DEMO-55",brand:"DEMO",product_description:'55 inch UHD Smart TV',campaign:"PAYDAY SALE",category:"TV",memo_srp:32999,display_srp:32999,srp_source:"memo",valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false};
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  await ctx.route("**/*",async route=>{
@@ -32,6 +32,16 @@ try{
    else if(body.action==="registry-ad-approval"){assert.equal(systemAdmin,true);assert.equal(body.offerId,offer.offer_id);assert.equal(body.branchCode,"STG");assert.equal(body.price,24495);assert.equal(body.evidence,"Synthetic test.pdf, page 1, approved public price");approved=true;}
    else if(body.action==="registry-branches"){payload.branches=[{branch_code:"STG",branch_name:"Santiago"}];}
    else if(body.action==="master-search"){if(body.exact){assert.equal(body.q,"61500");assert.equal(body.field,"barcode");payload.products=[{barcode:"61500",description:"Catalog fixture",brand:"DEMO"}];return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});}if(body.field){assert.equal(body.field,"category");assert.equal(body.q,"TV");}else assert.equal(body.q,"DEMO-55");payload.products=[{barcode:offer.barcode,description:"DEMO-55",brand:"DEMO",category:"TV",sub_category:"Smart TV"}];}
+   else if(body.action==="megapost-template"){
+    assert.equal(body.branchCode,"STG");
+    if(body.operation==="list")payload.result=sharedTemplates.map(({document,...entry})=>entry);
+    else if(body.operation==="get")payload.result=sharedTemplates.find(entry=>entry.id===body.id);
+    else if(body.operation==="save"){
+     assert.ok(body.scope==="branch"||systemAdmin&&body.scope==="company");
+     assert.ok(!("barcode" in body.document)&&!("offerId" in body.document)&&!("photo" in body.document)&&!("branch" in body.document));
+     const row={id:"00000000-0000-0000-0000-"+String(100+sharedTemplates.length).padStart(12,"0"),name:body.title,scope:body.scope,revision:1,can_edit:true,document:body.document};sharedTemplates.push(row);payload.result=row;
+    }
+   }
    else if(body.action==="megapost-project"){
     if(body.operation==="save"){saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
     else if(body.operation==="list")payload.result=saved?[saved]:[];
@@ -457,6 +467,18 @@ try{
  await customLibrary.getByRole("button",{name:"Apply Reusable layout test"}).click();
  await tool("Templates");
  await customLibrary.getByRole("button",{name:"Apply Reusable layout test"}).waitFor();
+ const sharedLibrary=page.getByRole("region",{name:"Shared templates"});
+ await customLibrary.getByRole("button",{name:"Publish to branch",exact:true}).click();
+ await sharedLibrary.getByText("Template published to branch library.",{exact:true}).waitFor();
+ await customLibrary.getByRole("button",{name:"Publish company-wide",exact:true}).click();
+ await sharedLibrary.getByText("Template published to company library.",{exact:true}).waitFor();
+ assert.equal(sharedTemplates.length,2);
+ await customLibrary.getByLabel("Template name").fill("Uploaded background test");
+ await customLibrary.getByLabel("Upload background artwork").setInputFiles({name:"background.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await customLibrary.getByText("Artwork added as a reusable template.",{exact:true}).waitFor();
+ await customLibrary.getByRole("button",{name:"Apply Uploaded background test"}).click();
+ await tool("Templates");
+ await customLibrary.getByRole("button",{name:"Apply Uploaded background test"}).waitFor();
  await page.getByRole("dialog",{name:"Choose a template"}).getByRole("button",{name:"Appliance Promotion",exact:true}).click();
  await page.getByRole("region",{name:"Promotion slides"}).getByRole("button",{name:"Slide 1",exact:true}).waitFor();
  await page.getByAltText("Last generated artwork").waitFor();
