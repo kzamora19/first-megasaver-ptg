@@ -19,7 +19,7 @@ internal sealed class WorkspaceForm : Form
 
     public WorkspaceForm()
     {
-        Text = "Branchline Unified Staging Preview";
+        Text = "Branchline Workspace R6 — Test Only";
         Width = 1280;
         Height = 820;
         MinimumSize = new System.Drawing.Size(380, 500);
@@ -51,13 +51,13 @@ internal sealed class WorkspaceForm : Form
     {
         try
         {
-            // Keep the current PREVIEW profile to exercise preview-to-preview upgrades,
+            // Use the dedicated R6 LAB profile,
             // while remaining isolated from the original production installation.
             // Never migrate or clear a user's existing
             // production WebView2/browser profile during this release candidate.
             var profile = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Branchline", "WorkspacePreview", "WebView2");
+                "Branchline", "WorkspaceR6Lab", "WebView2");
             Directory.CreateDirectory(profile);
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
             await browser.EnsureCoreWebView2Async(environment);
@@ -66,20 +66,18 @@ internal sealed class WorkspaceForm : Form
             {
                 // A staging installer must never open a production app URL in
                 // its preview WebView2 profile. Open those externally instead.
-                if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var destination) &&
-                    destination.Scheme == Uri.UriSchemeHttps &&
-                    destination.Host.Equals("kzamora19.github.io", StringComparison.OrdinalIgnoreCase))
+                if (!WorkspaceNavigationPolicy.IsInternalAppUrl(args.Uri))
                 {
                     args.Cancel = true;
-                    OpenExternal(args.Uri);
+                    // Never launch production or unapproved app routes from the lab.
+                    MessageBox.Show("This destination is outside the R6 test workspace.", "R6 test isolation");
                 }
             };
             browser.CoreWebView2.NewWindowRequested += (_, args) =>
             {
                 // Only real app routes remain in the unified window. Unrelated
                 // popups (including provider consent) retain WebView2 behavior.
-                if (!WorkspaceNavigationPolicy.IsInternalAppUrl(args.Uri))
-                    return;
+                if (!WorkspaceNavigationPolicy.IsInternalAppUrl(args.Uri)) { args.Handled = true; return; }
                 args.Handled = true;
                 browser.CoreWebView2.Navigate(args.Uri);
             };
@@ -89,8 +87,8 @@ internal sealed class WorkspaceForm : Form
             {
                 var title = browser.CoreWebView2.DocumentTitle;
                 Text = string.IsNullOrWhiteSpace(title)
-                    ? "Branchline Unified Staging Preview"
-                    : title + " — Branchline Unified Staging Preview";
+                    ? "Branchline Workspace R6 — Test Only"
+                    : title + " — Branchline Workspace R6 — Test Only";
             };
             browser.CoreWebView2.Navigate(WorkspaceNavigationPolicy.HomeUrl);
             RefreshButtons();
@@ -99,7 +97,7 @@ internal sealed class WorkspaceForm : Form
         {
             var choice = MessageBox.Show(
                 this,
-                "Branchline Unified Staging Preview could not start its embedded browser.\n\n" +
+                "Branchline Workspace R6 — Test Only could not start its embedded browser.\n\n" +
                 "Install or repair Microsoft Edge WebView2 Runtime, then reopen this preview.\n\n" +
                 "Technical detail: " + ex.GetType().Name + "\n\nOpen Microsoft's WebView2 page?",
                 "Workspace browser unavailable",
