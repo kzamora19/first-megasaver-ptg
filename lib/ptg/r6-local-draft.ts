@@ -40,6 +40,7 @@ async function saveRecord<T>(key:string,value:T,expected:number):Promise<DraftRe
 }
 export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknown)=>value is T,apply:(value:T)=>void){
  const [ready,setReady]=useState(false),[record,setRecord]=useState<DraftRecord<T>>(),[status,setStatus]=useState("Checking saved project…"),[saving,setSaving]=useState(false);
+ const skipNext=useRef(false);
  const revision=useRef(0),mounted=useRef(false),pending=useRef(false),blocked=useRef(false),lastSaved=useRef<T|undefined>(undefined);
  const current=useRef(snapshot);current.current=snapshot;
  const validateRef=useRef(validate);validateRef.current=validate;
@@ -69,7 +70,9 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
   finally{pending.current=false;if(mounted.current)setSaving(false);}
  },[key,ready]);
  useEffect(()=>{
-  if(!ready||saving||blocked.current||lastSaved.current===snapshot)return;
+  if(!ready||saving||blocked.current)return;
+  if(skipNext.current){skipNext.current=false;lastSaved.current=snapshot;return;}
+  if(lastSaved.current===snapshot)return;
   const timer=window.setTimeout(()=>void save(),600);
   return()=>window.clearTimeout(timer);
  },[snapshot,ready,saving,save]);
@@ -78,7 +81,7 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
   const selected=previous?record?.previous:record?.current;
   if(!selected||selected.version!==1||!validateRef.current(selected.value)){setStatus("Saved version is unavailable or invalid.");return;}
   if(ready&&!window.confirm("Replace the current edits with this saved version?"))return;
-  applyRef.current(selected.value);blocked.current=false;setReady(true);setStatus("Saved version restored. Autosave enabled.");
+  skipNext.current=!previous;applyRef.current(selected.value);blocked.current=false;setReady(true);setStatus("Saved version restored. Autosave enabled.");
  }
  function startNew(){
   if(pending.current||!record||ready)return;
@@ -91,8 +94,12 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
    const latest=await readRecord<T>(key);
    if(!latest||latest.current.version!==1||!validateRef.current(latest.current.value))throw Error("No valid saved project found.");
    if(ready&&!window.confirm("Replace current edits with the latest saved project?"))return;
-   revision.current=latest.current.revision;setRecord(latest);applyRef.current(latest.current.value);blocked.current=false;setReady(true);setStatus("Latest saved project restored.");
+   revision.current=latest.current.revision;setRecord(latest);skipNext.current=true;applyRef.current(latest.current.value);blocked.current=false;setReady(true);setStatus("Latest saved project restored.");
   }catch(e){setStatus(e instanceof Error?e.message:"Retrieval failed.");}
  }
  return {ready,status,saving,hasCurrent:!!record?.current,hasPrevious:!!record?.previous,restore,startNew,save,retrieveLatest};
+}
+
+export function isLocalDraftImage(value:unknown):value is string {
+ return typeof value==="string"&&value.length<=24*1024*1024&&(!value||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value));
 }
