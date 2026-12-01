@@ -499,8 +499,13 @@ async function megaPostResources(origin:string,session:ActiveSession,body:Record
  const id=body.id===null||body.id===undefined?null:String(body.id);
  if(id&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return respond(origin,fail("Invalid resource identity."),400);
  const isProject=body.action==="megapost-project";
+ const isTemplate=body.action==="megapost-template";
  let args:Record<string,unknown>={p_actor:session.userId,p_branch:match.branch_code,p_action:action,p_id:id};
- if(isProject){
+ if(isTemplate){
+  if(!["list","get","save","delete"].includes(action))return respond(origin,fail("Invalid template action."),400);
+  args={...args,p_scope:typeof body.scope==="string"?body.scope:null,p_title:typeof body.title==="string"?body.title:null,p_revision:Number.isInteger(body.revision)?body.revision:null,p_document:body.document??null};
+  if(action==="save"&&JSON.stringify(body.document??null).length>3145728)return respond(origin,fail("Template exceeds 3 MB."),413);
+ }else if(isProject){
   if(!["list","get","save","delete"].includes(action))return respond(origin,fail("Invalid project action."),400);
   args={...args,p_title:typeof body.title==="string"?body.title:null,p_revision:Number.isInteger(body.revision)?body.revision:null,p_document:body.document??null};
   if(action==="save"&&JSON.stringify(body.document??null).length>5242880)return respond(origin,fail("Project exceeds 5 MB."),413);
@@ -509,7 +514,7 @@ async function megaPostResources(origin:string,session:ActiveSession,body:Record
   args={...args,p_barcode:typeof body.barcode==="string"?body.barcode:"",p_description:typeof body.description==="string"?body.description:"",p_original:typeof body.original==="string"?body.original:"",p_cutout:typeof body.cutout==="string"?body.cutout:"",p_source:typeof body.source==="string"?body.source:""};
   if(String(args.p_original).length+String(args.p_cutout).length>4194304)return respond(origin,fail("Combined photo exceeds 4 MB."),413);
  }
- const {data,error}=await admin.rpc(isProject?"megapost_project_action":"megapost_photo_action",args);
+ const {data,error}=await admin.rpc(isTemplate?"megapost_template_action":isProject?"megapost_project_action":"megapost_photo_action",args);
  if(error)return respond(origin,fail(error.code==="22023"||error.code==="42501"?error.message:"MegaPost resources unavailable."),error.code==="42501"?403:400);
  return respond(origin,{ok:true,result:data});
 }
@@ -542,6 +547,7 @@ Deno.serve(async request => {
       case "comparable-offers": return await comparableOffers(origin, session, body);
       case "registry-candidates": return await registryCandidates(origin, session, body);
       case "registry-print": return await registryPrintProduct(origin,session,body);
+      case "megapost-template":
       case "megapost-project":
       case "megapost-shared-photo":
         if(!megaPostAllowed(session)||!(await registryReleaseEnabled("megapost")))return respond(origin,fail("Studio access required."),403);
