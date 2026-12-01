@@ -337,7 +337,7 @@ export default function MegaPostStudio(){
  const [exportScale,setExportScale]=useState(1),[jpegQuality,setJpegQuality]=useState(94);
  const [contextOpen,setContextOpen]=useState(true),[focus,setFocus]=useState(false),[trayOpen,setTrayOpen]=useState(true);
  const [slides,setSlides]=useState<Slide[]>([]),[activeSlide,setActiveSlide]=useState(0);
- const [pendingSlide,setPendingSlide]=useState<SavedProject>(),pendingSlideRef=useRef<SavedProject>();
+ const [pendingSlide,setPendingSlide]=useState<SavedProject>(),pendingSlideRef=useRef<SavedProject|undefined>(undefined);
  const [removedSlide,setRemovedSlide]=useState<{slide:Slide;index:number}>();
  const templateDialog=useRef<HTMLDialogElement>(null);
  const [zoom,setZoom]=useState(100),[templateSearch,setTemplateSearch]=useState("");
@@ -426,7 +426,7 @@ export default function MegaPostStudio(){
  useEffect(()=>{
   if(!account)return;
   let current=true;
-  const timer=window.setTimeout(()=>{void render({id:"draft",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},!(offer&&!historical&&selectedArtworkPrice(offer,philippineToday())!==null&&confirmed&&photo&&branchName.trim()&&terms.trim()&&canShowRequiredLayers(design))).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},180);
+  const timer=window.setTimeout(()=>{void render({id:"draft",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design},!(offer&&!historical&&selectedArtworkPrice(offer,philippineToday())!==null&&confirmed&&photo&&branchName.trim()&&terms.trim()&&canShowRequiredLayers(design))).then(c=>{if(current)setLivePreview(c.toDataURL("image/png"));}).catch(()=>{if(current)setLivePreview("");});},70);
   return()=>{current=false;window.clearTimeout(timer);};
  },[account,offer,historical,confirmed,brandLogo,branch,branchName,contact,photo,template,layout,customSize,terms,freebie,design]);
  useEffect(()=>{
@@ -530,7 +530,7 @@ export default function MegaPostStudio(){
   setPhotoModel(rows.find(o=>o.offer_id===v.offerId)?.description??v.catalogLabel??"");setBranchName(v.branchName);
   setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
   setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
-  setLivePreview("");invalidate();resetLibrary();setCloudCurrent(undefined);setCloudSelection("");setExportName("");
+  setLivePreview(slide.thumbnail??v.design.backgroundArtwork??"");invalidate();resetLibrary();setCloudCurrent(undefined);setCloudSelection("");setExportName("");
   if(v.offerId&&slide.cachedOffers===undefined&&v.offerId!=="catalog-only"){
    pendingSlideRef.current=v;setPendingSlide(v);setMessage("Slide opened. Checking saved promotion information…");
   }else setMessage(!v.offerId?"Blank slide ready.":active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
@@ -538,7 +538,8 @@ export default function MegaPostStudio(){
  // Only a previously saved slide without a session cache needs a network lookup.
  // The editor and photo are displayed immediately. Export always verifies the live offer.
  useEffect(()=>{
-  const v=pendingSlide;if(!v||pendingSlideRef.current!==v||v.barcode!==barcode||v.offerId!==selected||v.branch!==branch||!account)return;
+  const v=pendingSlide;if(!v||pendingSlideRef.current!==v)return;
+  if(v.barcode!==barcode||v.offerId!==selected||v.branch!==branch||!account){pendingSlideRef.current=undefined;setPendingSlide(undefined);return;}
   let current=true;const valid=()=>current&&pendingSlideRef.current===v&&session.current===getPtgAppSessionId();
   void candidates(v.barcode,v.branch,v.offerId.startsWith("srp:")?"regular":"all").then(rows=>{
    if(!valid())return;
