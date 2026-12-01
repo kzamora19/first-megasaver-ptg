@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import ClientSessionGate from "@/components/client-session-gate";
+import WorkspaceLoader from "@/components/workspace-loader";
 import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { deskSalesTools } from "@/lib/ptg/batch-import";
@@ -19,7 +20,7 @@ const WorkspaceInvitations = lazy(() => import("./workspace-invitations"));
 const SecurityWorkspace = lazy(() => import("@/app/admin/accounts/security-workspace"));
 
 function DeskToolLoading() {
-  return <main className="ptg-main"><section className="admin-card" role="status" aria-live="polite">Loading Data Desk tool…</section></main>;
+  return <WorkspaceLoader message="Loading Data Desk tool…" />;
 }
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES === "true";
@@ -289,7 +290,7 @@ function DataDeskView() {
 }
 
 export default function DataDeskPage() {
-  return <Suspense fallback={null}><DataDeskView /></Suspense>;
+  return <Suspense fallback={<DeskToolLoading />}><DataDeskView /></Suspense>;
 }
 
 
