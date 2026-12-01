@@ -246,14 +246,26 @@ async function registryCandidates(origin: string, session: ActiveSession, body: 
   const {data:branch,error:branchError}=await query.maybeSingle();
   if (branchError || !branch) return respond(origin,fail("Authorized branch unavailable."),403);
   if(marketing){
-    const {data,error}=await admin.rpc("promotion_registry_marketing_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
-    if(error||!Array.isArray(data))return respond(origin,fail("Marketing approval lookup unavailable."),503);
     const scope=body.scope??"active";
-    if(!["active","upcoming","expired","all"].includes(String(scope)))return respond(origin,fail("Invalid promotion scope."),400);
-    if(scope==="active")return respond(origin,{ok:true,branchCode:branch.branch_code,offers:data,preview:true});
-    const dated=await admin.rpc("promotion_registry_megapost_dated_candidates",{p_branch:branch.branch_code,p_barcode:barcode,p_scope:scope==="all"?"all":scope});
-    if(dated.error||!Array.isArray(dated.data))return respond(origin,fail("Dated promotion lookup unavailable."),503);
-    return respond(origin,{ok:true,branchCode:branch.branch_code,offers:scope==="all"?[...data,...dated.data]:dated.data,preview:true});
+    if(!["active","upcoming","expired","all","regular"].includes(String(scope)))return respond(origin,fail("Invalid promotion scope."),400);
+    const legacy=await admin.rpc("megapost_legacy_public_candidates",{p_branch:branch.branch_code,p_barcode:barcode,p_scope:scope});
+    if(legacy.error||!Array.isArray(legacy.data))return respond(origin,fail("PTG memo and SRP lookup unavailable."),503);
+    if(scope==="regular")return respond(origin,{ok:true,branchCode:branch.branch_code,offers:legacy.data,preview:true});
+    let active:Record<string,unknown>[]=[];
+    if(scope==="active"||scope==="all"){
+     const {data,error}=await admin.rpc("promotion_registry_marketing_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
+     if(error||!Array.isArray(data))return respond(origin,fail("Marketing approval lookup unavailable."),503);
+     active=data;
+    }
+    let other:Record<string,unknown>[]=[];
+    if(scope!=="active"){
+     const dated=await admin.rpc("promotion_registry_megapost_dated_candidates",{p_branch:branch.branch_code,p_barcode:barcode,p_scope:scope});
+     if(dated.error||!Array.isArray(dated.data))return respond(origin,fail("Dated promotion lookup unavailable."),503);
+     other=dated.data;
+    }
+    // Preserve registry offers and explicitly distinct retail memo alternatives.
+    // Identical candidates are not automatically collapsed by price.
+    return respond(origin,{ok:true,branchCode:branch.branch_code,offers:[...active,...other,...legacy.data],preview:true});
   }
   const {data,error}=await admin.rpc("promotion_registry_active_candidates",{p_branch:branch.branch_code,p_barcode:barcode});
   if(error||!Array.isArray(data)) return respond(origin,fail("Central promotion offers unavailable."),503);
