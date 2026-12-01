@@ -5,6 +5,7 @@ import {fontStack,loadArtworkFonts} from "./font-library";
 import {offerFields,draftOverride,drawWordarts,type TextSource,type TextSlot,type TextStyle} from "./text-editing";
 import {sharpenOpaque,layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
+import LocalRecoveryPanel from "@/components/r6-local-recovery-panel";
 import {useLocalLabDraft,isLocalDraftImage} from "@/lib/ptg/r6-local-draft";
 import TemplateManager,{type CustomTemplate} from "./template-manager";
 import Link from "next/link";
@@ -405,7 +406,7 @@ function MegaPostLocalDemo(){
  const size=layouts[layout];
  return <main className="mp-shell"><section className="admin-card"><h1>MegaPost Studio · Local sample editor</h1><p><strong>R6 TEST ONLY — no sign-in required.</strong> Uses the actual layer editor and renderer. No active offers, approved pricing, shared assets or publication access.</p><Link href="/studios/megapost/?staging=1">Open authorized staging editor</Link></section>
  <div style={{display:"grid",gridTemplateColumns:"minmax(180px,260px) minmax(0,1fr)",gap:12}}>
- <aside className="mp-controls"><section aria-label="Local project recovery"><strong>Local project</strong><p role="status">{localDraft.status}</p><div className="mp-row"><button disabled={!localDraft.ready||localDraft.saving} onClick={()=>void localDraft.save()}>Save project</button><button disabled={!localDraft.hasCurrent||localDraft.saving} onClick={()=>localDraft.restore()}>Restore saved draft</button><button disabled={!localDraft.hasPrevious||localDraft.saving} onClick={()=>localDraft.restore(true)}>Restore previous version</button><button disabled={localDraft.saving} onClick={()=>void localDraft.retrieveLatest()}>Retrieve latest</button>{!localDraft.ready&&localDraft.hasCurrent&&<button onClick={localDraft.startNew}>Start new draft</button>}</div></section><label>Template <select value={template} onChange={e=>{const key=e.target.value as Template;setTemplate(key);const p=templates[key];setDesign({...structuredClone(initialDesign),headline:p.label.toUpperCase(),subtitle:p.headline,background:p.background,accent:p.accent});}}>{Object.entries(templates).map(([key,p])=><option key={key} value={key}>{p.label}</option>)}</select></label>
+ <aside className="mp-controls"><LocalRecoveryPanel draft={localDraft}/><label>Template <select value={template} onChange={e=>{const key=e.target.value as Template;setTemplate(key);const p=templates[key];setDesign({...structuredClone(initialDesign),headline:p.label.toUpperCase(),subtitle:p.headline,background:p.background,accent:p.accent});}}>{Object.entries(templates).map(([key,p])=><option key={key} value={key}>{p.label}</option>)}</select></label>
  <label>Canvas <select value={layout} onChange={e=>setLayout(e.target.value as PresetLayout)}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{key} · {dim.join(" × ")}</option>)}</select></label>
  <label>Sample description <input maxLength={100} value={description} onChange={e=>setDescription(e.target.value)}/></label>
  <label>Local photo <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>void importPhoto(e.target.files?.[0])}/></label>
