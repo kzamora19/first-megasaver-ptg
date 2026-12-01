@@ -12,10 +12,22 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - name: Check corrected bundle artifact availability
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 36); do
+            if gh api repos/${{ github.repository }}/actions/runs/46657286545/artifacts --jq '.artifacts[] | select(.name == "r6-local-bundle-build-validation" and .expired == false) | .id' | grep -q '[0-9]'; then exit 0; fi
+            status=$(gh api repos/${{ github.repository }}/actions/runs/46657286545 --jq '.status')
+            if [ "$status" = completed ]; then echo "Corrected bundle build completed without required artifact"; exit 1; fi
+            sleep 10
+          done
+          echo "Corrected bundle artifact unavailable"
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: r6-local-bundle-build-validation
-          run-id: 46655647019
+          run-id: 46657286545
           github-token: ${{ github.token }}
           path: bundle
       - uses: actions/setup-node@v4
