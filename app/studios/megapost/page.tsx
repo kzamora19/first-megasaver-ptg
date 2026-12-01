@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
-import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
+import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel,neutralPhotoAdjustments,autoPhotoAdjustments,enhanceProductPixels,type PhotoAdjustments} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
@@ -125,8 +125,18 @@ function prepareBrand(img:HTMLImageElement){
   return {source:c,ink:total/count,opaque:opaque/(c.width*c.height)>.93,hasDarkDetail:dark>Math.max(3,count*.002)};
  }catch{return {source:img,ink:.5,opaque:true,hasDarkDetail:true};}
 }
-function visiblePhotoBounds(photo:HTMLImageElement){
- const w=photo.naturalWidth,h=photo.naturalHeight,full={x:0,y:0,w,h};
+// Keep one enhanced bitmap for live preview and export; always start from
+// the unenhanced cutout, so moving sliders never compounds the effect.
+let adjustedBitmap:{src:string;key:string;promise:Promise<HTMLImageElement|HTMLCanvasElement>}|undefined;
+async function adjustedPhoto(src:string,settings=neutralPhotoAdjustments){
+ if(!Object.values(settings).some(Boolean))return image(src);
+ const key=JSON.stringify(settings);
+ if(adjustedBitmap?.src===src&&adjustedBitmap.key===key)return adjustedBitmap.promise;
+ const promise=(async()=>{const img=await image(src),[w,h]=photoWorkingSize(img.naturalWidth,img.naturalHeight),c=document.createElement("canvas");c.width=w;c.height=h;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo enhancement unavailable.");ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(img,0,0,w,h);const px=ctx.getImageData(0,0,w,h);px.data.set(enhanceProductPixels(px.data,w,h,settings));ctx.putImageData(px,0,0);return c;})();
+ adjustedBitmap={src,key,promise};try{return await promise;}catch(e){if(adjustedBitmap?.promise===promise)adjustedBitmap=undefined;throw e;}
+}
+function visiblePhotoBounds(photo:HTMLImageElement|HTMLCanvasElement){
+ const w=photo instanceof HTMLImageElement?photo.naturalWidth:photo.width,h=photo instanceof HTMLImageElement?photo.naturalHeight:photo.height,full={x:0,y:0,w,h};
  // Sample at bounded resolution to keep repeated preview generation responsive.
  const c=document.createElement("canvas"),factor=Math.min(1,640/Math.max(w,h));
  c.width=Math.max(1,Math.round(w*factor));c.height=Math.max(1,Math.round(h*factor));
@@ -145,7 +155,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
  const ctx=c.getContext("2d");if(!ctx)throw Error("Canvas is unavailable.");
  ctx.scale(scale,scale);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
  const g=d.design;if(!validDesign(g))throw Error("Invalid design settings.");
- const logo=await image(withBasePath("/icons/r6/FirstMegasaverHeader.png"));const photo=d.photo?await image(d.photo):null;
+ const logo=await image(withBasePath("/icons/r6/FirstMegasaverHeader.png"));const photo=d.photo?await adjustedPhoto(d.photo,g.photoAdjustments):null;
  const brandArtwork=d.brandLogo?await image(d.brandLogo,true).catch(()=>null):null;
  const preparedBrand=brandArtwork?prepareBrand(brandArtwork):null;
  let activeRect:Design["layers"][keyof Design["layers"]]|undefined;
@@ -330,6 +340,8 @@ export default function MegaPostStudio(){
  const lock=useRef(false),session=useRef("");
  const [gapMode,setGapMode]=useState(false),[gapUndo,setGapUndo]=useState<string[]>([]),[outlineMode,setOutlineMode]=useState(false),[outlinePoints,setOutlinePoints]=useState<OutlinePoint[]>([]),[protectWhite,setProtectWhite]=useState(true);
  const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(8),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
+ const adjustments=design.photoAdjustments??neutralPhotoAdjustments;
+ const changePhotoAdjustments=(next:PhotoAdjustments)=>{setDesign(d=>({...d,photoAdjustments:next}));invalidate();};
  const [photoInfo,setPhotoInfo]=useState<{ratio:number;status:"clean"|"review";width:number;height:number}>();
  useEffect(()=>{let current=true;setPhotoInfo(undefined);if(!photo)return;void image(photo).then(img=>{const c=document.createElement("canvas"),f=Math.min(1,640/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*f));c.height=Math.max(1,Math.round(img.naturalHeight*f));const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return;ctx.drawImage(img,0,0,c.width,c.height);const b=visiblePhotoBounds(img);if(current)setPhotoInfo({ratio:b.w/b.h,status:cutoutStatus(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height),width:img.naturalWidth,height:img.naturalHeight});}).catch(()=>{});return()=>{current=false;};},[photo]);
  const [library,setLibrary]=useState<SharedPhotoResult>(),[librarySelection,setLibrarySelection]=useState("");
@@ -494,7 +506,7 @@ export default function MegaPostStudio(){
   try{
    if(draftScope)await writeLocalProject(draftScope,null);
    setBarcode("");setOffers([]);setSelected("");setHistorical(undefined);
-   setPhoto("");setOriginal("");setFreebie("");setTerms("Subject to product availability and applicable promotion terms.");
+   setPhoto("");setOriginal("");setDesign(d=>({...d,photoAdjustments:undefined}));setFreebie("");setTerms("Subject to product availability and applicable promotion terms.");
    setTemplate("payday");setLayout("square");setCustomSize(defaultCustomSize);setDesign(structuredClone(initialDesign));
    setProjectTitle("");setCloudCurrent(undefined);setCloudSelection("");setExportName("");
    setQueue([]);setGridIds([]);setGridPreview(undefined);setCaptionLang("Taglish");resetLibrary();invalidate();
@@ -555,7 +567,7 @@ export default function MegaPostStudio(){
   if(!code||!branch.trim())return;
   await task(async()=>{
    if(!historical||code!==historical.barcode){
-    setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");
+    setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");setDesign(d=>({...d,photoAdjustments:undefined}));
     setCloudCurrent(undefined);setCloudSelection("");resetLibrary();
    }
    setBarcode(code);setMemoFilter("");invalidate();
@@ -717,12 +729,12 @@ export default function MegaPostStudio(){
     <aside className="mp-context" aria-label="Editing panel" hidden={!contextOpen}>
      <div className="mp-context-heading"><h2>{panel}</h2><button type="button" aria-label="Collapse editing panel" onClick={()=>setContextOpen(false)}>‹</button></div>
   <section className="mp-controls" id="mp-product" hidden={panel!=="Product Lookup"}>
-   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value,branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value);setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>}
+   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value,branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");setDesign(d=>({...d,photoAdjustments:undefined}));resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setBranch(e.target.value);const footer=branchFooter(e.target.value);setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");setDesign(d=>({...d,photoAdjustments:undefined}));resetLibrary();invalidate();}}/></label>}
    {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchListError&&<small>Branch list unavailable. Enter the exact PTG branch code, for example STG for Santiago.</small>}
    <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button><button type="button" aria-pressed={lookupMode==="advanced"} onClick={()=>{setLookupMode("advanced");setCatalogProducts([]);}}>Advanced</button></div>
    <label>Promotion availability <select aria-label="Promotion availability" value={promotionScope} disabled={busy} onChange={e=>{setPromotionScope(e.target.value as PromotionScope);setOffers([]);setSelected("");setHistorical(undefined);resetLibrary();invalidate();}}><option value="active">Active promotions</option><option value="upcoming">Upcoming promotions (draft)</option><option value="expired">Previous promotions (draft)</option><option value="regular">Regular SRP (non-promotional artwork)</option></select></label>
    {lookupMode==="barcode"?<>
-   <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>
+   <label>Exact product barcode <input value={barcode} disabled={busy} onChange={e=>{setBarcode(e.target.value);setHistorical(undefined);setOffers([]);setSelected("");setPhoto("");setOriginal("");setDesign(d=>({...d,photoAdjustments:undefined}));resetLibrary();invalidate();}}/></label>
    <button className="admin-button" disabled={busy||!barcode.trim()||!branch.trim()} onClick={()=>void lookup()}>{promotionScope==="active"?"Find active offers":promotionScope==="upcoming"?"Find upcoming offers":promotionScope==="regular"?"Find regular SRP":"Find previous offers"}</button></>:<>
     {lookupMode==="advanced"&&<label>Catalog field <select value={catalogField} disabled={busy} onChange={e=>{setCatalogField(e.target.value as typeof catalogField);setCatalogProducts([]);}}><option value="category">Category</option><option value="sub_category">Subcategory</option><option value="brand">Brand</option><option value="description">Model or description</option></select></label>}
     <label>{lookupMode==="advanced"?"Search term":"Brand, model or description"} <input value={catalogQuery} maxLength={200} disabled={busy} onChange={e=>{setCatalogQuery(e.target.value);setCatalogProducts([]);}}/></label>
@@ -730,7 +742,7 @@ export default function MegaPostStudio(){
     {catalogProducts.map(product=><button type="button" disabled={busy||!branch.trim()} key={product.barcode} onClick={()=>void lookup(product.barcode)}>{[product.brand,product.description,product.barcode].filter(Boolean).join(" · ")}</button>)}
    </>}
    {lookupMode==="advanced"&&offers.length>1&&<label>Filter matching memos <input value={memoFilter} onChange={e=>setMemoFilter(e.target.value)}/></label>}
-   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();setHistorical(undefined);setPhoto("");setOriginal("");setTerms(o.offer_terms&&/^(UNIT\s+ONLY|FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION)/i.test(o.offer_terms)?o.offer_terms.split("/")[0].trim()+". Subject to availability and applicable terms.":"Subject to product availability and applicable promotion terms.");setDesign(d=>({...d,headline:o.source_kind==="srp"?"REGULAR PRICE":o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}{o.source_page>0?", page "+o.source_page:" (imported row)"} · {o.offer_terms?o.offer_terms+" · ":""} {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{selectedArtworkPrice(o,philippineToday())!==null?"Selectable promo price "+money.format(selectedArtworkPrice(o,philippineToday())!)+(o.price_conflict?" · Multiple active offers; confirm applicable memo":""):"Advertising authorization required"}</small></label>)}
+   {offers.filter(o=>lookupMode!=="advanced"||[o.source_file,o.campaign].some(value=>value?.toLowerCase().includes(memoFilter.trim().toLowerCase()))).map(o=><label key={o.offer_id}><input type="radio" name="offer" checked={selected===o.offer_id} disabled={busy} onChange={()=>{setSelected(o.offer_id);setPhotoModel(o.description);resetLibrary();invalidate();setHistorical(undefined);setPhoto("");setOriginal("");setDesign(d=>({...d,photoAdjustments:undefined}));setTerms(o.offer_terms&&/^(UNIT\s+ONLY|FREE\s+(?:(?:FIRST|1ST)\s+)?10\s*(?:FT|FEET)\s+INSTALLATION)/i.test(o.offer_terms)?o.offer_terms.split("/")[0].trim()+". Subject to availability and applicable terms.":"Subject to product availability and applicable promotion terms.");setDesign(d=>({...d,headline:o.source_kind==="srp"?"REGULAR PRICE":o.campaign&&/payday/i.test(o.campaign)?"PAYDAY\nSULIT BUYS":o.campaign||"SPECIAL PROMOTION",subtitle:o.campaign&&/payday/i.test(o.campaign)?"Gawin nating sulit ang Payday mo!":""}));}}/><strong>{o.description}</strong> · {o.campaign||"Promotion"} · {period(o)}<small> · {o.source_file}{o.source_page>0?", page "+o.source_page:" (imported row)"} · {o.offer_terms?o.offer_terms+" · ":""} {typeof o.display_srp==="number"&&o.display_srp>0?"SRP "+money.format(o.display_srp)+" · ":""}{typeof o.tag_price==="number"&&o.tag_price>0?"PTG tag "+money.format(o.tag_price)+" · ":""}{selectedArtworkPrice(o,philippineToday())!==null?"Selectable promo price "+money.format(selectedArtworkPrice(o,philippineToday())!)+(o.price_conflict?" · Multiple active offers; confirm applicable memo":""):"Advertising authorization required"}</small></label>)}
    {offer&&<div className="mp-product-record">
     {brandLogo&&<img className="mp-brand-art" src={brandLogo} alt={(offer.brand||logoKey)+" PTG brand logo"}/>}
     <strong>{offer.brand||offer.description}</strong>
@@ -752,7 +764,18 @@ export default function MegaPostStudio(){
   </section>
   {offer&&<section className="mp-controls" id="mp-photo-tools" hidden={panel!=="Product Photos"}>
    <fieldset disabled={busy}>
-    {megaPostPhotoLibraryEnabled&&<details><summary>Shared MegaFlyer product photo library</summary>
+    <button type="button" className="admin-button" onClick={()=>void officialSearch()}>Search official product photos</button>
+        <div className="mp-site-results">{sitePhotos.map(p=><label key={p.original}><input type="radio" name="site-photo" checked={siteSelected===p.original} onChange={()=>{setSiteSelected(p.original);setSiteConfirmed(false);}}/><img src={p.preview} alt={p.title} loading="lazy" referrerPolicy="no-referrer"/><span>{p.title} · {p.match==="barcode"?"Exact barcode":"Model suggestion"}</span></label>)}</div>{!!sitePhotos.length&&<><label><input type="checkbox" checked={siteConfirmed} onChange={e=>setSiteConfirmed(e.target.checked)}/> I verified the exact product model.</label><button disabled={!siteConfirmed||!siteSelected} type="button" onClick={()=>void importURL(siteSelected)}>Use selected official photo</button></>}
+
+        <div className="mp-photo-drop" tabIndex={0} aria-label="Drop or paste a product photo"
+     onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault();}}
+     onDrop={event=>{event.preventDefault();if(!busy)void upload(event.dataTransfer.files[0]);}}
+     onPaste={event=>{const file=Array.from(event.clipboardData.files).find(item=>item.type.startsWith("image/"));if(file&&!busy){event.preventDefault();void upload(file);}}}>
+     Drop a photo here, or focus this area and paste an image.
+    </div>
+    <label>Product photo (manual upload) <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value="";void upload(file);}}/></label>
+
+    <details className="mp-photo-advanced"><summary>Saved photos</summary>    {megaPostPhotoLibraryEnabled&&<details><summary>Shared MegaFlyer product photo library</summary>
       <button type="button" disabled={busy} onClick={()=>void searchLibrary()}>Find matching product photos</button>
       {library&&<><p>{library.match==="barcode"?"Barcode match":library.match==="model"?"Model suggestion":library.match==="description"?"Description suggestion — verify manually":"No match"}.</p>
       {library.photos.map(p=><label key={p.id}><input type="radio" name="shared-photo" checked={librarySelection===p.id} onChange={()=>{setLibrarySelection(p.id);setLibraryConfirmed(false);}}/>{[p.barcode_norm,p.brand_norm,p.model_norm,p.description,p.is_primary?"Primary":""].filter(Boolean).join(" · ")}</label>)}
@@ -760,19 +783,32 @@ export default function MegaPostStudio(){
       <button type="button" disabled={busy||!libraryConfirmed||!librarySelection} onClick={()=>void chooseLibraryPhoto()}>Use selected shared photo</button></>}</>}
     </details>}
     <details><summary>Company-wide MegaPost photo library</summary><button type="button" onClick={()=>void listShared()}>Find saved barcode photos</button>{sharedPhotos.map(p=><label key={p.id}><input type="radio" name="shared-mp" checked={sharedSelection===p.id} onChange={()=>{setSharedSelection(p.id);setSharedConfirmed(false);}}/>{p.description} · {p.created_at?.slice(0,10)}</label>)}<label><input type="checkbox" checked={sharedConfirmed} onChange={e=>setSharedConfirmed(e.target.checked)}/> I verified the selected or imported photo shows the exact product.</label><div className="mp-row"><button type="button" disabled={!sharedSelection||!sharedConfirmed} onClick={()=>void useShared()}>Use shared photo</button><button type="button" disabled={!photo||!original||!sharedConfirmed} onClick={()=>void sharePhoto()}>Save photo to company library</button></div></details>
-    <label>Exact model number (optional search fallback) <input value={photoModel} maxLength={100} onChange={e=>setPhotoModel(e.target.value)}/></label><button type="button" onClick={()=>void officialSearch()}>Search official product photos</button>
-    <div className="mp-site-results">{sitePhotos.map(p=><label key={p.original}><input type="radio" name="site-photo" checked={siteSelected===p.original} onChange={()=>{setSiteSelected(p.original);setSiteConfirmed(false);}}/><img src={p.preview} alt={p.title} loading="lazy" referrerPolicy="no-referrer"/><span>{p.title} · {p.match==="barcode"?"Exact barcode":"Model suggestion"}</span></label>)}</div>{!!sitePhotos.length&&<><label><input type="checkbox" checked={siteConfirmed} onChange={e=>setSiteConfirmed(e.target.checked)}/> I verified the exact product model.</label><button disabled={!siteConfirmed||!siteSelected} type="button" onClick={()=>void importURL(siteSelected)}>Use selected official photo</button></>}
-    <small>Search runs inside MegaPost using the same official catalog as MegaFlyer. No external website navigation is required.</small>
-    <label>Official image URL <input type="url" value={photoURL} onChange={e=>setPhotoURL(e.target.value)} placeholder="https://www.1stmegasaver.com.ph/..."/></label><button type="button" disabled={!photoURL.trim()} onClick={()=>void importURL()}>Import official image URL</button><small>If the official catalog or image service is unavailable, upload the exact product photo manually.</small>
+</details>
+        {photo&&<>
+          <img className="mp-photo" src={photo} alt="Selected product photo" style={gapMode?{cursor:"crosshair",display:"block",width:"auto",height:"auto",maxHeight:"none",maxWidth:"100%"}:undefined} onClick={e=>{if(!gapMode||busy)return;const rect=e.currentTarget.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height;void task(async()=>{const next=await cleanGap(photo,x,y,tolerance);setGapUndo(v=>[...v.slice(-4),photo]);setPhoto(next);invalidate();setMessage("Selected background gap removed. Inspect the cutout or undo if necessary.");});}}/>
+     {photoInfo&&<small>{photoInfo.width} × {photoInfo.height} px{Math.max(photoInfo.width,photoInfo.height)<800?" · Low resolution":""}</small>}
+     <div className="mp-row"><button type="button" className="admin-button" onClick={()=>changePhotoAdjustments({...autoPhotoAdjustments})}>Auto Enhance</button><button type="button" onClick={()=>changePhotoAdjustments({...neutralPhotoAdjustments})} disabled={!Object.values(adjustments).some(Boolean)}>Reset enhancement</button></div>
+     <details className="mp-photo-adjust"><summary>Adjust photo</summary>
+      {(["sharpness","clarity","contrast","brightness"] as const).map(k=><label key={k}>{k[0].toUpperCase()+k.slice(1)} <output>{adjustments[k]}</output><input aria-label={k[0].toUpperCase()+k.slice(1)} type="range" min={k==="sharpness"||k==="clarity"?0:-50} max={k==="sharpness"||k==="clarity"?100:50} value={adjustments[k]} onChange={e=>changePhotoAdjustments({...adjustments,[k]:Number(e.target.value)})}/></label>)}
+      <small>Changes appear on the artwork preview and export. Reset returns to the unenhanced photo.</small>
+     </details>
+     <div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);changePhotoAdjustments({...neutralPhotoAdjustments});setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
+
+     {photoInfo?.status==="review"&&<small>Background needs review. Advanced tools can refine the cutout.</small>}
+         {original&&photo!==original&&<details><summary>Compare with original photo</summary><img className="mp-photo" src={original} alt="Original product photo"/></details>}
+
+    </>}
+
+    <details className="mp-photo-advanced"><summary>Advanced photo tools</summary>
+    <label>Exact model number (optional search fallback) <input value={photoModel} maxLength={100} onChange={e=>setPhotoModel(e.target.value)}/></label>
+        <label>Official image URL <input type="url" value={photoURL} onChange={e=>setPhotoURL(e.target.value)} placeholder="https://www.1stmegasaver.com.ph/..."/></label><button type="button" disabled={!photoURL.trim()} onClick={()=>void importURL()}>Import official image URL</button>
     <label>Photo background integration <select value={design.photoBackdrop??"blend"} onChange={e=>{setDesign(d=>({...d,photoBackdrop:e.target.value as Design["photoBackdrop"]}));invalidate();}}><option value="cutout">Transparent cutout</option><option value="blend">Blend with template</option><option value="matched">Template-matched fill</option><option value="spotlight">Soft spotlight / stage</option></select></label>
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Remove white background on import (optional)</label>
-    <small>Safe cutout is enabled by default; existing transparent catalog photos are preserved and the original is always retained. Compare the result or restore the original if any product detail is affected.</small>
+    
     <label><input type="checkbox" checked={protectWhite} onChange={e=>setProtectWhite(e.target.checked)}/> Protect white appliance casing (recommended)</label>
-    <small>For white-on-white photos, protection favors preserving the product. Turn it off only if you need stronger background removal.</small>
-    <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
-    {photo&&<>
-     {photoInfo&&<p role="status" className="mp-cutout-status">{photoInfo.width} × {photoInfo.height} px · {photoInfo.status==="review"?"Cutout needs review — background may remain or product may touch the edges. Compare with the original or use Precise product outline.":"Transparent margins detected. Inspect the product edges before export."}</p>}
-     <div className="mp-row"><button type="button" disabled={!original||busy} aria-pressed={outlineMode} onClick={()=>{setOutlineMode(v=>!v);setOutlinePoints([]);setGapMode(false);}}>{outlineMode?"Cancel outline":"Precise product outline"}</button></div>
+    
+    <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label>
+    {photo&&<>     <div className="mp-row"><button type="button" disabled={!original||busy} aria-pressed={outlineMode} onClick={()=>{setOutlineMode(v=>!v);setOutlinePoints([]);setGapMode(false);}}>{outlineMode?"Cancel outline":"Precise product outline"}</button></div>
      {outlineMode&&original&&<div className="mp-controls">
       <small>Mark points along the product’s true outer edge on the original photo. Follow curves with extra points. Apply to keep everything inside; nothing is reconstructed or recolored.</small>
       <button type="button" aria-label="Mark product outline" style={{position:"relative",display:"block",padding:0,border:0,width:"100%",cursor:"crosshair",lineHeight:0}} onClick={e=>{if(busy||outlinePoints.length>=100)return;const b=e.currentTarget.getBoundingClientRect();setOutlinePoints(p=>[...p,{x:Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),y:Math.max(0,Math.min(1,(e.clientY-b.top)/b.height))}]);}}>
@@ -783,16 +819,8 @@ export default function MegaPostStudio(){
      </div>}
      <div className="mp-row"><button type="button" aria-pressed={gapMode} disabled={busy} onClick={()=>{setGapMode(v=>!v);setOutlineMode(false);}}>{gapMode?"Finish gap cleanup":"Remove enclosed background"}</button><button type="button" disabled={busy||!gapUndo.length} onClick={()=>{setPhoto(gapUndo[gapUndo.length-1]);setGapUndo(v=>v.slice(0,-1));invalidate();}}>Undo gap cleanup</button></div>
      {gapMode&&<small>Click the unwanted light area inside the handle or other gap. Start with low sensitivity. The connected matching region becomes transparent; undo if product details are affected.</small>}
-     <img className="mp-photo" src={photo} alt="Selected product photo" style={gapMode?{cursor:"crosshair",display:"block",width:"auto",height:"auto",maxHeight:"none",maxWidth:"100%"}:undefined} onClick={e=>{if(!gapMode||busy)return;const rect=e.currentTarget.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height;void task(async()=>{const next=await cleanGap(photo,x,y,tolerance);setGapUndo(v=>[...v.slice(-4),photo]);setPhoto(next);invalidate();setMessage("Selected background gap removed. Inspect the cutout or undo if necessary.");});}}/>
-    </>}
-    {original&&photo!==original&&<details><summary>Compare with original photo</summary><img className="mp-photo" src={original} alt="Original product photo"/></details>}
-    <div className="mp-photo-drop" tabIndex={0} aria-label="Drop or paste a product photo"
-     onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault();}}
-     onDrop={event=>{event.preventDefault();if(!busy)void upload(event.dataTransfer.files[0]);}}
-     onPaste={event=>{const file=Array.from(event.clipboardData.files).find(item=>item.type.startsWith("image/"));if(file&&!busy){event.preventDefault();void upload(file);}}}>
-     Drop a photo here, or focus this area and paste an image.
-    </div>
-    <label>Product photo (manual upload) <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value="";void upload(file);}}/></label>
+</>}
+    </details>
    </fieldset></section>}
    {panel==="Product Photos"&&!offer&&<p className="mp-empty">Select a product to search for or import a photo.</p>}
    <section className="mp-controls" id="mp-templates" hidden={panel!=="Templates"}>
