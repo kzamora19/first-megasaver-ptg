@@ -13,6 +13,15 @@ try{
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  await ctx.route("**/*",async route=>{
   const u=new URL(route.request().url());
+  if(u.hostname==="tzklsscoiwnmeantcefw.supabase.co"&&u.pathname.endsWith("/flyer-catalog")){
+   if(u.searchParams.get("mode")==="photos"){
+    assert.equal(u.searchParams.get("sku"),"00000528");
+    const uri="https://www.1stmegasaver.com.ph/wp-content/uploads/qa.png";
+    return route.fulfill({status:200,headers:cors,body:JSON.stringify({photos:[{title:"QA photo",sku:"00000528",match:"barcode",source:"https://www.1stmegasaver.com.ph/product/qa/",original:uri,preview:uri}]})});
+   }
+   return route.fulfill({status:200,headers:{"access-control-allow-origin":host,"content-type":"image/png"},body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
+  }
+  if(u.hostname==="www.1stmegasaver.com.ph"&&u.pathname==="/wp-content/uploads/qa.png")return route.fulfill({status:200,contentType:"image/png",body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
   if(u.hostname==="example.supabase.co"){
    if(u.pathname==="/test-brand.png")return route.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":host},body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
@@ -55,6 +64,13 @@ try{
  assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false,"Unapproved offer cannot enter export queue");
  const data=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=240;c.height=160;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,240,160);x.fillStyle="#17364a";x.fillRect(30,30,180,100);x.fillStyle="#fff";x.fillRect(90,60,60,40);x.fillStyle="#f4f4f4";x.fillRect(25,70,18,20);return c.toDataURL("image/png").split(",")[1];});
  await tool("Product Photos");
+ await page.getByRole("button",{name:"Search official product photos"}).click();
+ await page.getByText("QA photo · Exact barcode",{exact:true}).waitFor();
+ await page.locator('input[name="site-photo"]').check();
+ await page.getByLabel("I verified the exact product model.").check();
+ await page.getByRole("button",{name:"Use selected official photo"}).click();
+ await page.getByAltText("Selected product photo").waitFor();
+ assert.equal(ctx.pages().length,1,"Photo search stays inside editor");
  await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  const photo=page.getByAltText("Selected product photo");await photo.waitFor();
  const readAlpha=()=>photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [[0,0],[110,80],[27,80]].map(([px,py])=>x.getImageData(px,py,1,1).data[3]);});
