@@ -15,7 +15,7 @@ internal sealed class WorkspaceForm : Form
     private readonly ToolStripButton forward = new("Forward");
     private readonly ToolStripButton reload = new("Reload");
     private readonly ToolStripButton home = new("Home");
-    private readonly ToolStripButton external = new("Open in browser");
+    private readonly ToolStripButton external = new("R6 local bundle") { Enabled = false };
 
     public WorkspaceForm()
     {
@@ -42,7 +42,6 @@ internal sealed class WorkspaceForm : Form
         forward.Click += (_, _) => { if (browser.CanGoForward) browser.GoForward(); };
         reload.Click += (_, _) => browser.CoreWebView2?.Reload();
         home.Click += (_, _) => browser.CoreWebView2?.Navigate(WorkspaceNavigationPolicy.HomeUrl);
-        external.Click += (_, _) => OpenExternal(browser.Source?.ToString() ?? WorkspaceNavigationPolicy.HomeUrl);
         Shown += async (_, _) => await StartBrowserAsync();
         RefreshButtons();
     }
@@ -62,15 +61,21 @@ internal sealed class WorkspaceForm : Form
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
             await browser.EnsureCoreWebView2Async(environment);
 
+            // The bundled application snapshot, not the live staging website, supplies all application documents.
+            var bundle = Path.Combine(AppContext.BaseDirectory, "r6-web");
+            if (!File.Exists(Path.Combine(bundle, "branchline", "apps", "persistent", "index.html")))
+                throw new InvalidOperationException("R6 application bundle is missing.");
+            browser.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+            browser.CoreWebView2.WebResourceRequested += (_, args) => R6LocalBundle.Handle(environment, args, bundle);
+            browser.CoreWebView2.Settings.AreDevToolsEnabled = false;
             browser.CoreWebView2.NavigationStarting += (_, args) =>
             {
-                // A staging installer must never open a production app URL in
-                // its preview WebView2 profile. Open those externally instead.
+                // Reject non-lab navigation; never launch production from the lab.
                 if (!WorkspaceNavigationPolicy.IsInternalAppUrl(args.Uri))
                 {
                     args.Cancel = true;
                     // Never launch production or unapproved app routes from the lab.
-                    MessageBox.Show("This destination is outside the R6 test workspace.", "R6 test isolation");
+                    System.Diagnostics.Debug.WriteLine("Blocked non-lab navigation.");
                 }
             };
             browser.CoreWebView2.NewWindowRequested += (_, args) =>
@@ -99,7 +104,7 @@ internal sealed class WorkspaceForm : Form
                 this,
                 "Branchline Workspace R6 — Test Only could not start its embedded browser.\n\n" +
                 "Install or repair Microsoft Edge WebView2 Runtime, then reopen this preview.\n\n" +
-                "Technical detail: " + ex.GetType().Name + "\n\nOpen Microsoft's WebView2 page?",
+                "Technical detail: " + ex.GetType().Name + ": " + ex.Message + "\n\nOpen Microsoft's WebView2 page?",
                 "Workspace browser unavailable",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
