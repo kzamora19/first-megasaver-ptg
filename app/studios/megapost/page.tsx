@@ -31,6 +31,22 @@ type CloudProject={id:string;title:string;revision:number;updated_at:string;can_
 type CatalogProduct={barcode:string;description:string;brand:string|null;category:string|null;sub_category:string|null};
 type CloudPhoto={id:string;barcode:string;description:string;source:string;created_at:string};
 type OfficialPhoto={title:string;barcode:string;match:string;source:string;original:string;preview:string};
+// Same public, fixed-destination catalog used by MegaFlyer. Never send PTG credentials.
+const flyerCatalog="https://tzklsscoiwnmeantcefw.supabase.co/functions/v1/flyer-catalog";
+function officialURL(raw:unknown,prefix:string){if(typeof raw!=="string"||raw.length>2048)return null;try{const u=new URL(raw);return u.origin==="https://www.1stmegasaver.com.ph"&&!u.username&&!u.password&&!u.hash&&u.pathname.startsWith(prefix)?u.href:null;}catch{return null;}}
+async function storeCatalog(fields:Record<string,string>){
+ const url=flyerCatalog+"?"+new URLSearchParams(fields).toString();
+ for(let attempt=0;attempt<2;attempt++){
+  try{
+   const response=await fetch(url,{credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(18000)});
+   if(response.ok)return response;
+   if(attempt===0&&[502,503,504].includes(response.status)){await response.body?.cancel();continue;}
+   throw Error("Official catalog returned HTTP "+response.status+".");
+  }catch(error){if(attempt===1)throw error;}
+ }
+ throw Error("Official catalog unavailable.");
+}
+function dataURL(blob:Blob):Promise<string>{return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error("Photo could not be read."));reader.readAsDataURL(blob);});}
 const templateProduct:ArtworkOffer={offer_id:"",memo_id:"",barcode:"",description:"Product details",campaign:"",valid_from:"",valid_to:"",source_file:"",source_page:0,price_conflict:false,approval_id:null,advertised_price:null};
 type Draft={brandLogo?:string;id:string;offer:ArtworkOffer;branch:string;branchName:string;contact:string;photo:string;template:Template;layout:Layout;customSize?:CanvasSize;caption:string;terms:string;freebie:string;design:Design};
 const enabled=process.env.NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO==="true";
@@ -50,7 +66,7 @@ function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number
  const factor=(fill?Math.max:Math.min)(w/img.naturalWidth,h/img.naturalHeight),iw=img.naturalWidth*factor,ih=img.naturalHeight*factor;
  ctx.save();
  ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
- ctx.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih);
+ ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih);
  ctx.restore();
 }
 // Measure actual glyph widths; reject overflowing content instead of clipping public terms.
@@ -74,7 +90,7 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
  const baseline=y+(height-(bottom-top))/2-top;
  result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
 }
-async function cleanPhoto(src:string,tolerance:number,protect=true){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(smoothCutout(protect?preserveWhiteCutout(px.data,c.width,c.height,tolerance):removeEdgeWhite(px.data,c.width,c.height,tolerance),c.width,c.height));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
+async function cleanPhoto(src:string,tolerance:number,protect=true){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(smoothCutout(protect?preserveWhiteCutout(px.data,c.width,c.height,tolerance):removeEdgeWhite(px.data,c.width,c.height,tolerance),c.width,c.height));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
 type OutlinePoint={x:number;y:number};
 async function outlinePhoto(src:string,points:OutlinePoint[]){
  if(points.length<3||points.length>100)throw Error("Mark at least three outline points.");
@@ -506,8 +522,26 @@ export default function MegaPostStudio(){
  async function listShared(){if(!offer)return;await task(async()=>{const v=await resources("megapost-shared-photo","list",{barcode:offer.barcode});if(!Array.isArray(v))throw Error("Shared photo list unavailable.");setSharedPhotos(v as CloudPhoto[]);setSharedSelection("");setSharedConfirmed(false);setMessage(v.length?"Select a verified shared photo.":"No shared photo yet. Add an exact product photo.");});}
  async function useShared(){if(!offer||!sharedConfirmed||!sharedSelection)return;await task(async()=>{const v=await resources("megapost-shared-photo","get",{barcode:offer.barcode,id:sharedSelection}) as {original:string;cutout:string;source:string};await Promise.all([image(v.original),image(v.cutout)]);setOriginal(v.original);setPhoto(autoRemove?await cleanPhoto(v.original,tolerance,protectWhite):v.original);setImageSource(v.source||"");invalidate();});}
  async function sharePhoto(){if(!offer||!photo||!original||!sharedConfirmed)return;await task(async()=>{await resources("megapost-shared-photo","save",{barcode:offer.barcode,description:offer.description,original:await compressed(original),cutout:await compressed(photo),source:imageSource});setMessage("Verified product photo saved to the company-wide MegaPost library.");setSharedConfirmed(false);});}
- async function officialSearch(){if(!offer)return;await task(async()=>{setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);const data=await invokePtgData("ptg-products",{action:"megapost-official-search",barcode:offer.barcode,model:photoModel.trim()},AbortSignal.timeout(30000));if(!Array.isArray(data.photos))throw Error("Official catalog response unavailable.");const rows=data.photos as OfficialPhoto[];setSitePhotos(rows);setMessage(rows.length?"Choose the exact product photo and confirm the model.":"No official photo match. Try the model number or upload manually.");});}
- async function importURL(raw=photoURL){await task(async()=>{const data=await invokePtgData("ptg-products",{action:"megapost-official-image",url:raw},AbortSignal.timeout(30000));if(!["image/png","image/jpeg","image/webp"].includes(String(data.mime))||typeof data.base64!=="string"||data.base64.length>7000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data.base64))throw Error("Invalid image receipt.");const src="data:"+data.mime+";base64,"+data.base64;const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Image exceeds 30 megapixels.");setOriginal(src);setPhoto(autoRemove?await cleanPhoto(src,tolerance,protectWhite):src);setImageSource(raw);invalidate();setMessage("Official image loaded. Confirm the exact product before export.");});}
+ async function officialSearch(){if(!offer)return;await task(async()=>{
+  setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);
+  const response=await storeCatalog({mode:"photos",sku:offer.barcode,model:photoModel.trim().slice(0,100)});
+  if(!response.headers.get("content-type")?.toLowerCase().startsWith("application/json"))throw Error("Invalid official catalog response.");
+  const raw=await response.text();if(raw.length>1048576)throw Error("Catalog response too large.");
+  const payload=JSON.parse(raw);if(!Array.isArray(payload.photos))throw Error("Official catalog response unavailable.");
+  const rows:OfficialPhoto[]=payload.photos.slice(0,12).flatMap((p:Record<string,unknown>)=>{const original=officialURL(p.original,"/wp-content/uploads/"),source=officialURL(p.source,"/product/");return original&&source?[{title:String(p.title??"").slice(0,300),barcode:String(p.sku??"").slice(0,100),match:p.match==="barcode"?"barcode":"model",source,original,preview:officialURL(p.preview,"/wp-content/uploads/")??original}]:[];});
+  setSitePhotos(rows);setMessage(rows.length?"Choose the exact product photo and confirm the model.":"No official photo match. Enter the exact model number and retry, or upload the photo.");
+ });}
+ async function importURL(raw=photoURL){await task(async()=>{
+  const url=officialURL(raw,"/wp-content/uploads/");if(!url)throw Error("Choose an official 1st Megasaver image.");
+  const response=await storeCatalog({mode:"image",url});
+  const mime=(response.headers.get("content-type")??"").split(";")[0].toLowerCase();
+  if(!["image/png","image/jpeg","image/webp"].includes(mime))throw Error("Unsupported catalog photo.");
+  if(Number(response.headers.get("content-length")??0)>20*1024*1024)throw Error("Photo exceeds 20 MB.");
+  const blob=await response.blob();if(blob.size>20*1024*1024)throw Error("Photo exceeds 20 MB.");
+  const src=await dataURL(blob);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Image exceeds 30 megapixels.");
+  const next=autoRemove?await cleanPhoto(src,tolerance,protectWhite):src;
+  setOriginal(src);setPhoto(next);setImageSource(url);invalidate();setMessage("Official image loaded. Confirm the exact product before export.");
+ });}
  async function lookup(code=barcode.trim()){
   if(!code||!branch.trim())return;
   await task(async()=>{
@@ -714,9 +748,9 @@ export default function MegaPostStudio(){
       <button type="button" disabled={busy||!libraryConfirmed||!librarySelection} onClick={()=>void chooseLibraryPhoto()}>Use selected shared photo</button></>}</>}
     </details>}
     <details><summary>Company-wide MegaPost photo library</summary><button type="button" onClick={()=>void listShared()}>Find saved barcode photos</button>{sharedPhotos.map(p=><label key={p.id}><input type="radio" name="shared-mp" checked={sharedSelection===p.id} onChange={()=>{setSharedSelection(p.id);setSharedConfirmed(false);}}/>{p.description} · {p.created_at?.slice(0,10)}</label>)}<label><input type="checkbox" checked={sharedConfirmed} onChange={e=>setSharedConfirmed(e.target.checked)}/> I verified the selected or imported photo shows the exact product.</label><div className="mp-row"><button type="button" disabled={!sharedSelection||!sharedConfirmed} onClick={()=>void useShared()}>Use shared photo</button><button type="button" disabled={!photo||!original||!sharedConfirmed} onClick={()=>void sharePhoto()}>Save photo to company library</button></div></details>
-    <label>Model number (optional search fallback) <input value={photoModel} maxLength={100} onChange={e=>setPhotoModel(e.target.value)}/></label><button type="button" onClick={()=>void officialSearch()}>Search official product photos</button>
+    <label>Exact model number (optional search fallback) <input value={photoModel} maxLength={100} onChange={e=>setPhotoModel(e.target.value)}/></label><button type="button" onClick={()=>void officialSearch()}>Search official product photos</button>
     <div className="mp-site-results">{sitePhotos.map(p=><label key={p.original}><input type="radio" name="site-photo" checked={siteSelected===p.original} onChange={()=>{setSiteSelected(p.original);setSiteConfirmed(false);}}/><img src={p.preview} alt={p.title} loading="lazy" referrerPolicy="no-referrer"/><span>{p.title} · {p.match==="barcode"?"Exact barcode":"Model suggestion"}</span></label>)}</div>{!!sitePhotos.length&&<><label><input type="checkbox" checked={siteConfirmed} onChange={e=>setSiteConfirmed(e.target.checked)}/> I verified the exact product model.</label><button disabled={!siteConfirmed||!siteSelected} type="button" onClick={()=>void importURL(siteSelected)}>Use selected official photo</button></>}
-    <a href={"https://www.1stmegasaver.com.ph/?s="+encodeURIComponent(offer.description)} target="_blank" rel="noopener noreferrer">Search official 1st Megasaver website (open product, then import its photo)</a>
+    <small>Search runs inside MegaPost using the same official catalog as MegaFlyer. No external website navigation is required.</small>
     <label>Official image URL <input type="url" value={photoURL} onChange={e=>setPhotoURL(e.target.value)} placeholder="https://www.1stmegasaver.com.ph/..."/></label><button type="button" disabled={!photoURL.trim()} onClick={()=>void importURL()}>Import official image URL</button><small>If the official catalog or image service is unavailable, upload the exact product photo manually.</small>
     <label>Photo background integration <select value={design.photoBackdrop??"blend"} onChange={e=>{setDesign(d=>({...d,photoBackdrop:e.target.value as Design["photoBackdrop"]}));invalidate();}}><option value="cutout">Transparent cutout</option><option value="blend">Blend with template</option><option value="matched">Template-matched fill</option><option value="spotlight">Soft spotlight / stage</option></select></label>
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Remove white background on import (optional)</label>
