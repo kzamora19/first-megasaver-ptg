@@ -251,6 +251,19 @@ try{
   return [[.23,.847],[.77,.847]].map(([x,y])=>Array.from(context.getImageData(Math.round(x*canvas.width),Math.round(y*canvas.height),1,1).data));
  },custom.toString("base64"));
  assert.deepEqual(pricePixels,[[255,223,50,255],[22,136,73,255]],"Exported PNG reflects independent SRP and promo backgrounds");
+ await tool("Product Photos");
+ await page.getByRole("button",{name:"Auto Enhance",exact:true}).click();
+ await tool("Export Artwork");
+ await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
+ const enhanced=await downloadArtwork("Export current artwork","custom-enhanced.png");
+ const delta=await page.evaluate(async ({before,after})=>{
+  async function pixels(bytes){const img=new Image();img.src="data:image/png;base64,"+bytes;await img.decode();const c=document.createElement("canvas");c.width=img.width;c.height=img.height;const ctx=c.getContext("2d");ctx.drawImage(img,0,0);return ctx.getImageData(0,0,c.width,c.height).data;}
+  const [a,b]=await Promise.all([pixels(before),pixels(after)]);let changed=0,alphaChanged=0;for(let p=0;p<a.length;p+=4){if(a[p]!==b[p]||a[p+1]!==b[p+1]||a[p+2]!==b[p+2])changed++;if(a[p+3]!==b[p+3])alphaChanged++;}
+  return {changed,alphaChanged};
+ },{before:custom.toString("base64"),after:enhanced.toString("base64")});
+ assert.ok(delta.changed>100,"Enhancement changes actual exported product pixels");
+ assert.equal(delta.alphaChanged,0,"Enhancement preserves exported opacity");
+
  await tool("Background & Decorations");
  await page.locator("#mp-background-controls select").selectOption("transparent");
  await tool("Export Artwork");
@@ -282,6 +295,7 @@ try{
  assert.equal(saved.document.design.priceStyle.radius,50);
  assert.equal(saved.document.design.photoBackdrop,"matched");
  assert.equal(saved.document.design.logoTreatment,"light");
+ assert.deepEqual(saved.document.design.photoAdjustments,{sharpness:55,clarity:25,contrast:5,brightness:0});
  assert.ok(!("offer" in saved.document),"Project saves source identity, not cached private price");
  await page.getByRole("button",{name:"Retrieve cloud project"}).click();
  await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
