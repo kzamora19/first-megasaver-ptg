@@ -1,5 +1,6 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
+const {pollStored}=require("./r6-recovery-poll.cjs");
 (async()=>{
  const browser=await chromium.launch();
  try {
@@ -43,17 +44,9 @@ const assert=require("node:assert/strict");
    await recovery.getByRole("status").filter({hasText:"Saved locally"}).waitFor();
    // Wait for the saved payload, not merely a status label from an earlier save.
    const key=item.url.includes("megaframe")?"megaframe":item.url.includes("flyer")?"megaflyer":"megapost";
-   const waitValue=async value=>page.waitForFunction(async ({key,value})=>new Promise(resolve=>{
-     const r=indexedDB.open("branchline-r6-local-drafts-v1",1);
-     r.onerror=()=>resolve(false);r.onsuccess=()=>{
-      const db=r.result;const q=db.transaction("drafts","readonly").objectStore("drafts").get(key);
-      q.onerror=()=>{db.close();resolve(false);};
-      q.onsuccess=()=>{const v=q.result?.current?.value;db.close();resolve((v?.title??v?.description)===value);};
-     };
-    }),{key,value});
+   const waitValue=value=>pollStored(page,key,value);
    const waitCommitted=async value=>{
-    await waitValue(value);
-    await page.waitForFunction(()=>{const el=document.querySelector('[aria-label="Local project recovery"]');return el?.dataset.r6Dirty==="false"&&el?.dataset.r6Pending==="false"&&Number(el?.dataset.r6Revision)>0;});
+    await pollStored(page,key,value,{committed:true});
     assert.equal(await input.inputValue(),value);
    };
    await waitCommitted(item.first);

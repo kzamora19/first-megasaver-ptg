@@ -1,6 +1,7 @@
 const { chromium }=require("playwright");
 const assert=require("node:assert/strict");
 const fs=require("node:fs/promises");
+const {pollStored}=require("./r6-recovery-poll.cjs");
 (async()=>{
  const browser=await chromium.launch();
  try{
@@ -17,12 +18,14 @@ const fs=require("node:fs/promises");
    }),{key,value,write});
   }
   async function commit(p,value){
-   await p.waitForFunction(async expected=>{const root=document.querySelector('[aria-label="Local project recovery"]');if(root?.dataset.r6Dirty!=="false"||root?.dataset.r6Pending!=="false"||root?.dataset.r6Failure)return false;return new Promise(resolve=>{const req=indexedDB.open("branchline-r6-local-drafts-v1",1);req.onerror=()=>resolve(false);req.onsuccess=()=>{const db=req.result,tx=db.transaction("drafts","readonly"),q=tx.objectStore("drafts").get("megaframe");let match=false;q.onsuccess=()=>{match=q.result?.current?.value?.title===expected;};tx.oncomplete=()=>{db.close();resolve(match);};tx.onabort=()=>{db.close();resolve(false);};};});},value,{timeout:15000});
+   const observed=await pollStored(p,"megaframe",value,{committed:true});
    assert.equal(await title(p).inputValue(),value);
+   console.log("Committed sample revision",observed.stored.revision,value);
   }
   await region(a).getByText(/Local autosave ready|Saved locally/).waitFor();
   await title(a).fill("Original recovery sample");await commit(a,"Original recovery sample");
   const b=await open();
+  await pollStored(b,"megaframe","Original recovery sample");
   await region(b).getByText(/Saved project found/).waitFor();await region(b).getByRole("button",{name:"Restore saved draft",exact:true}).click();
   await commit(b,"Original recovery sample");
   await ctx.setOffline(true);
