@@ -809,7 +809,7 @@ export default function ProductSearch({
 
   return (
     <main className="ptg-main legacy-ptg-main" data-demo={demo || undefined}>
-      {logos.appHeader && <div className="ptg-print-hide legacy-products-banner-pin">
+      {process.env.NEXT_PUBLIC_R6_TEST_MODE !== "true" && logos.appHeader && <div className="ptg-print-hide legacy-products-banner-pin">
         <img src={artworkUrl("appHeader")} alt="Interface header artwork" className="legacy-products-banner" />
       </div>}
 
