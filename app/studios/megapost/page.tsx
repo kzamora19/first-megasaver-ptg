@@ -322,6 +322,36 @@ async function render(d:Draft,draftOnly=false,scale=1){
  if(draftOnly){ctx.save();ctx.translate(w/2,h/2);ctx.rotate(-Math.PI/7);ctx.globalAlpha=.8;ctx.fillStyle="#fff";ctx.font="900 "+Math.round(w*.078)+"px Arial";ctx.textAlign="center";ctx.strokeStyle="#a90000";ctx.lineWidth=6;ctx.strokeText("DRAFT — NOT FOR POSTING",0,0);ctx.fillText("DRAFT — NOT FOR POSTING",0,0);ctx.restore();}
  return c;
 }
+// Reuse the same editable project and renderer. These are watermarked draft
+// thumbnails, never an approved export and never a change to the active canvas.
+const previewFormats=[["square","Square"],["story","Story"],["landscape","Landscape"]] as const;
+function MultiFormatPreview({draft,disabled=false}:{draft:Draft;disabled?:boolean}){
+ const [items,setItems]=useState<{layout:PresetLayout;label:string;src:string;error?:string}[]>([]);
+ const [busy,setBusy]=useState(false);
+ const generation=useRef(0),lock=useRef(false),latest=useRef(draft);latest.current=draft;
+ useEffect(()=>{generation.current++;setItems([]);return()=>{generation.current++;};},[draft]);
+ async function generate(){
+  if(lock.current||disabled)return;
+  const source=latest.current,run=++generation.current;
+  lock.current=true;setBusy(true);setItems([]);
+  try{
+   const next:typeof items=[];
+   for(const [layout,label] of previewFormats){
+    if(generation.current!==run||latest.current!==source)return;
+    let canvas:HTMLCanvasElement|undefined;
+    try{
+     const [w,h]=layouts[layout],scale=Math.min(1,480/Math.max(w,h));
+     canvas=await render({...source,layout},true,scale);
+     next.push({layout,label,src:canvas.toDataURL("image/png")});
+    }catch(error){next.push({layout,label,src:"",error:error instanceof Error?error.message:"Preview unavailable."});}
+    finally{if(canvas){canvas.width=0;canvas.height=0;}}
+   }
+   if(generation.current===run&&latest.current===source)setItems(next);
+  }finally{lock.current=false;setBusy(false);}
+ }
+ return <section aria-label="Multi-format draft previews"><h3>Multi-format draft previews</h3><p>Compare square (1080 × 1080), story (1080 × 1920) and landscape (1200 × 628) using the same design and product. Previews are watermarked; check layout and text in each format before publishing.</p><button type="button" disabled={busy||disabled} onClick={()=>void generate()}>{busy?"Rendering previews…":"Compare three formats"}</button>
+ {items.length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(110px,1fr))",gap:8}}>{items.map(item=><figure key={item.layout} style={{margin:0,minWidth:0}}><figcaption><strong>{item.label}</strong> · {layouts[item.layout].join(" × ")}</figcaption>{item.src?<img src={item.src} alt={item.label+" watermarked draft preview"} style={{width:"100%",height:"auto",objectFit:"contain"}}/>:<p role="status">{item.error}</p>}</figure>)}</div>}</section>;
+}
 type ExportFormat = "png" | "jpg" | "pdf";
 async function encode(canvas: HTMLCanvasElement, format: ExportFormat, quality: number, scale: number) {
  if (format === "pdf") {
@@ -359,6 +389,7 @@ function MegaPostLocalDemo(){
  const localSnapshot=useMemo<LocalPostDraft>(()=>({design,template,layout,photo,original,description,zoom}),[design,template,layout,photo,original,description,zoom]);
  const localDraft=useLocalLabDraft("megapost",localSnapshot,validLocalPost,d=>{setDesign(d.design);setTemplate(d.template);setLayout(d.layout);setPhoto(d.photo);setOriginal(d.original);setDescription(d.description);setZoom(d.zoom);});
  const draft=():Draft=>({id:"r6-demo",offer:{...templateProduct,description,barcode:"DEMO-0006",campaign:"SAMPLE DEMO"},branch:"DEMO",photo,template,layout,caption:"",...demoFooter,design});
+ const previewDraftSource=useMemo(()=>draft(),[design,template,layout,photo,description,demoFooter]);
  async function markedCanvas(){
   const canvas=await render(draft(),true);
   const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable.");
@@ -381,7 +412,7 @@ function MegaPostLocalDemo(){
  <button disabled={busy||!original} onClick={()=>void removeBackground()}>Remove white background</button><button disabled={!original||busy} onClick={()=>setPhoto(original)}>Restore original</button>
  <label>Photo sharpness <select value={design.photoSharpness??42} onChange={e=>setDesign(d=>({...d,photoSharpness:+e.target.value}))}><option value={0}>Off</option><option value={42}>Standard</option><option value={75}>Stronger</option></select></label><small>Improves edge contrast; cannot restore missing image detail.</small>
  <div id="mp-text-controls"/><div id="mp-background-controls"/>
- <button disabled={busy||!preview} onClick={()=>void download()}>Export watermarked sample PNG</button><p role="status">{status}</p></aside>
+ <button disabled={busy||!preview} onClick={()=>void download()}>Export watermarked sample PNG</button><MultiFormatPreview draft={previewDraftSource} disabled={busy}/><p role="status">{status}</p></aside>
  <Editor source={{...sourceText(draft().offer,true),...demoFooter}} changeFooter={(k,v)=>setDemoFooter(f=>({...f,[k]:v}))} design={design} change={setDesign} preview={preview} ratio={size[0]/size[1]} photoRatio={1} zoom={zoom} setZoom={setZoom} focus={false} openPanel={()=>{}}/>
  </div></main>;
 }
@@ -991,6 +1022,7 @@ function ProtectedMegaPostStudio(){
     <label>Public promotional restrictions / terms <textarea maxLength={200} value={terms} onChange={e=>{setTerms(e.target.value);invalidate();}}/></label>
    </section>
   <section className="mp-controls" id="mp-preflight" hidden={panel!=="Export Artwork"}>
+    {panel==="Export Artwork"&&<MultiFormatPreview draft={{id:"format-preview",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design}} disabled={busy}/>}
     {!requiredVisible&&<p>Show the product photo, details, price, promotion period and footer before exporting.</p>}
     <button type="button" onClick={()=>void designPreview()} disabled={!offer||busy}>Refresh draft preview</button>
 
