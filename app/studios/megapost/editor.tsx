@@ -1,5 +1,6 @@
 "use client";
 import {createPortal} from "react-dom";
+import {validTextEditing,wordartsOf,newWordart,wordartLimit,WordartProperties,TextProperties,type TextEditing,type WordArt,type TextSource,type FooterKey} from "./text-editing";
 import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
 import {clampLayer,resizeLayer,layerKeys,layerDefaults,smartProductLayout,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
 type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number;aspectLocked?:boolean;imageFit?:"fit"|"fill"};
@@ -11,7 +12,7 @@ const copyLimit=8;
 export type PriceStyle={srpBackground:string;promoBackground:string;srpText:string;promoText:string;srpMode:BackgroundMode;promoMode:BackgroundMode;srpGradient:string;promoGradient:string;borderColor:string;borderWidth:number;radius:number;srpSize:number;promoSize:number;autoContrast:boolean};
 export type PhotoBackdrop="cutout"|"blend"|"matched"|"spotlight";
 export type LogoTreatment="auto"|"original"|"light"|"dark";
-export type Design={photoSharpness?:number;backgroundArtwork?:string;customTemplateId?:string;photoBackdrop?:PhotoBackdrop;logoTreatment?:LogoTreatment;priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
+export type Design={textEditing?:TextEditing;photoSharpness?:number;backgroundArtwork?:string;customTemplateId?:string;photoBackdrop?:PhotoBackdrop;logoTreatment?:LogoTreatment;priceStyle?:PriceStyle;copies?:LayerCopy[];groups?:LayerKey[][];backgroundMode?:BackgroundMode;order?:LayerKey[];layerOptions?:Partial<Record<LayerKey,LayerOptions>>;layers:Record<LayerKey,LayerRect>;headline:string;subtitle:string;font:string;ink:string;accent:string;background:string;effect:"flat"|"shadow"|"outline";wordart:string;wordartColor:string;wordartX:number;wordartY:number};
 export const initialDesign:Design={layers:structuredClone(layerDefaults),headline:"PAYDAY\nSULIT BUYS",subtitle:"Gawin nating sulit ang Payday mo!",font:"Arial Black",ink:"#ffffff",accent:"#ed101b",background:"#06378e",effect:"shadow",wordart:"",wordartColor:"#ffe447",wordartX:.65,wordartY:.48};
 export function priceStyleOf(d:Design):PriceStyle{
  return d.priceStyle??{srpBackground:"#ffffff",promoBackground:d.accent,srpText:"#111111",promoText:"#ffffff",srpMode:"solid",promoMode:"solid",srpGradient:"#eeeeee",promoGradient:d.accent,borderColor:"#ffffff",borderWidth:0,radius:100,srpSize:100,promoSize:100,autoContrast:false};
@@ -24,6 +25,7 @@ export const wordarts=["","PAYDAY SULIT BUYS","MEGA SALE","SUPER SAVINGS","BIGGE
 const names:Record<LayerKey,string>={logo:"Logo",headline:"Campaign title",subtitle:"Subtitle",period:"Promo period",photo:"Product photo",details:"Product details",price:"Price box",footer:"Footer / terms"};
 export function validDesign(d:unknown):d is Design{
  const v=d as Design;
+ if(!validTextEditing(v?.textEditing))return false;
  if(v?.backgroundArtwork!==undefined&&(typeof v.backgroundArtwork!=="string"||v.backgroundArtwork.length>2800000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v.backgroundArtwork)))return false;
  if(v?.customTemplateId!==undefined&&(typeof v.customTemplateId!=="string"||!/^[-a-f0-9]{36}$/.test(v.customTemplateId)))return false;
  if(v?.copies!==undefined){
@@ -65,8 +67,8 @@ export function validDesign(d:unknown):d is Design{
  }
  return !!v&&typeof v==="object"&&layerKeys.every(k=>{const z=v.layers?.[k];return !!z&&[z.x,z.y,z.w,z.h].every(n=>typeof n==="number"&&Number.isFinite(n))&&z.w>=.05&&z.h>=.025&&z.x>=0&&z.y>=0&&z.x+z.w<=1.000001&&z.y+z.h<=1.000001;})&&fonts.includes(v.font)&&["flat","shadow","outline"].includes(v.effect)&&[v.ink,v.accent,v.background,v.wordartColor].every(c=>typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c))&&[v.headline,v.subtitle,v.wordart].every(t=>typeof t==="string"&&t.length<=180)&&[v.wordartX,v.wordartY].every(n=>typeof n==="number"&&n>=0&&n<=.8);
 }
-type EditorProps={design:Design;change:(d:Design)=>void;preview:string;ratio:number;photoRatio:number;zoom:number;setZoom:(zoom:number)=>void;focus:boolean;openPanel:(name:"Text & WordArt"|"Product Photos"|"Background & Decorations")=>void};
-export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZoom,focus,openPanel}:EditorProps){
+type EditorProps={source:TextSource;changeFooter:(key:FooterKey,value:string)=>void;design:Design;change:(d:Design)=>void;preview:string;ratio:number;photoRatio:number;zoom:number;setZoom:(zoom:number)=>void;focus:boolean;openPanel:(name:"Text & WordArt"|"Product Photos"|"Background & Decorations")=>void};
+export default function Editor({source,changeFooter,design,change,preview,ratio,photoRatio,zoom,setZoom,focus,openPanel}:EditorProps){
  const [inspector,setInspector]=useState(true),[tab,setTab]=useState<"layers"|"properties">("layers");
  const [textTarget,setTextTarget]=useState<HTMLElement|null>(null),[backgroundTarget,setBackgroundTarget]=useState<HTMLElement|null>(null);
  const stage=useRef<HTMLDivElement>(null);
@@ -78,6 +80,8 @@ export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZ
  },[]);
  const [key,setKey]=useState<LayerKey>("photo"),[undo,setUndo]=useState<Design[]>([]),[redo,setRedo]=useState<Design[]>([]);
  const [selectedCopy,setSelectedCopy]=useState("");
+ const [selectedWordart,setSelectedWordart]=useState("");
+ const wordartDrag=useRef<{id:string;x:number;y:number;before:Design;rect:LayerRect;resize:boolean}|null>(null);
  const [multiSelect,setMultiSelect]=useState(false),[selection,setSelection]=useState<LayerKey[]>([]);
  const board=useRef<HTMLDivElement>(null),drag=useRef<{key:LayerKey;x:number;y:number;rect:LayerRect;before:Design;resize:boolean;members:LayerKey[]}|null>(null);
  const update=(next:Design)=>{setUndo(h=>[...h.slice(-29),structuredClone(design)]);setRedo([]);change(next);};
@@ -87,10 +91,23 @@ export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZ
  const order=design.order??layerKeys;
  const copies=design.copies??[];
  const activeCopy=copies.find(copy=>copy.id===selectedCopy);
+ const artworks=wordartsOf(design),activeWordart=artworks.find(a=>a.id===selectedWordart);
+ const saveWordarts=(next:WordArt[])=>patch({textEditing:{...design.textEditing,wordarts:next},wordart:""});
+ const editWordart=(id:string,p:Partial<WordArt>)=>saveWordarts(artworks.map(a=>a.id===id?{...a,...p}:a));
+ const selectWordart=(id:string)=>{setSelectedWordart(id);setSelectedCopy("");setMultiSelect(false);setSelection([]);setInspector(true);setTab("properties");};
+ const addWordart=(value="YOUR TEXT")=>{if(artworks.length>=wordartLimit)return;const a=newWordart(value,artworks.length);saveWordarts([...artworks,a]);selectWordart(a.id);};
+ const duplicateWordart=(a:WordArt)=>{if(artworks.length>=wordartLimit)return;const b={...structuredClone(a),id:"wordart-"+crypto.randomUUID(),rect:clampLayer({...a.rect,x:a.rect.x+.02,y:a.rect.y+.02}),locked:false};saveWordarts([...artworks,b]);selectWordart(b.id);};
+ const removeWordart=(id:string)=>{saveWordarts(artworks.filter(a=>a.id!==id));setSelectedWordart("");};
+ const arrangeWordart=(a:WordArt,front:boolean)=>{const list=artworks.filter(item=>item.id!==a.id);if(front)list.push(a);else list.unshift(a);saveWordarts(list);};
+ const moveWordart=(e:PointerEvent<HTMLButtonElement>,a:WordArt,resize=false)=>{e.preventDefault();selectWordart(a.id);if(a.locked)return;e.currentTarget.setPointerCapture(e.pointerId);wordartDrag.current={id:a.id,x:e.clientX,y:e.clientY,before:structuredClone(design),rect:{...a.rect},resize};};
+ const onWordartMove=(e:PointerEvent<HTMLButtonElement>)=>{const d=wordartDrag.current,b=board.current?.getBoundingClientRect();if(!d||!b)return;const dx=(e.clientX-d.x)/b.width,dy=(e.clientY-d.y)/b.height;const rect=d.resize?resizeLayer(d.rect,d.rect.w+dx,d.rect.h+dy,false,"width"):clampLayer({...d.rect,x:d.rect.x+dx,y:d.rect.y+dy});change({...d.before,wordart:"",textEditing:{...d.before.textEditing,wordarts:wordartsOf(d.before).map(a=>a.id===d.id?{...a,rect}:a)}});};
+ const endWordart=()=>{const d=wordartDrag.current;if(d){setUndo(h=>[...h.slice(-29),d.before]);setRedo([]);wordartDrag.current=null;}};
+ const keyboardWordart=(e:KeyboardEvent<HTMLButtonElement>,a:WordArt)=>{if(e.key==="Enter"){e.preventDefault();selectWordart(a.id);return;}if(a.locked)return;if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();removeWordart(a.id);return;}const directions:Record<string,number[]>={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};const v=directions[e.key];if(!v)return;e.preventDefault();const step=e.shiftKey?.05:.01;editWordart(a.id,{rect:clampLayer({...a.rect,x:a.rect.x+step*v[0],y:a.rect.y+step*v[1]})});};
+ const wordartProperties=activeWordart?<WordartProperties art={activeWordart} change={p=>editWordart(activeWordart.id,p)} remove={()=>removeWordart(activeWordart.id)} duplicate={()=>duplicateWordart(activeWordart)} canDuplicate={artworks.length<wordartLimit} front={()=>arrangeWordart(activeWordart,true)} back={()=>arrangeWordart(activeWordart,false)}/>:null;
  const copySource=activeCopy?.source??key;
  const groups=design.groups??[];
  const membersOf=(layer:LayerKey)=>groups.find(group=>group.includes(layer))??[layer];
- const selectedMembers=activeCopy?[]:multiSelect?selection:membersOf(key);
+ const selectedMembers=activeCopy||activeWordart?[]:multiSelect?selection:membersOf(key);
  const translate=(layers:Design["layers"],members:LayerKey[],dx:number,dy:number)=>{
   const bounds=members.map(layer=>layers[layer]);
   const x=Math.max(-Math.min(...bounds.map(r=>r.x)),Math.min(1-Math.max(...bounds.map(r=>r.x+r.w)),dx));
@@ -112,7 +129,7 @@ export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZ
  };
  const move=(e:PointerEvent<HTMLButtonElement>,k:LayerKey,resize=false)=>{
   e.preventDefault();
-  setSelectedCopy("");
+  setSelectedWordart("");setSelectedCopy("");
   setKey(k);
   const members=resize?[k]:membersOf(k);
   if(members.some(layer=>option(layer).locked))return;
@@ -137,7 +154,7 @@ export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZ
  const undoEdit=()=>{setRedo(h=>[...h,structuredClone(design)]);change(undo[undo.length-1]);setUndo(h=>h.slice(0,-1));};
  const redoEdit=()=>{setUndo(h=>[...h,structuredClone(design)]);change(redo[redo.length-1]);setRedo(h=>h.slice(0,-1));};
  const select=(layer:LayerKey)=>{
-  setSelectedCopy("");
+  setSelectedWordart("");setSelectedCopy("");
   setKey(layer);
   if(multiSelect)setSelection(current=>current.includes(layer)?current.filter(item=>item!==layer):[...current,layer]);
  };
@@ -211,13 +228,15 @@ export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZ
  <div className="mp-stage" ref={stage}><div className="mp-board-slot">
  <div ref={board} className={"mp-board"+(design.backgroundMode==="transparent"?" mp-alpha":"")} style={{aspectRatio:ratio,backgroundColor:design.backgroundMode==="transparent"?undefined:design.background,width:"min("+zoom+"%, "+(zoom*7.2)+"px, max(220px, calc((100dvh - 255px) * "+(ratio*zoom/100)+")))"}}>
  {preview&&<img src={preview} alt="Last generated artwork" draggable={false}/>}
- {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(selectedMembers.includes(k)?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>{setSelectedCopy("");setKey(k);}} onKeyDown={e=>editWithKeyboard(e,k)} title={names[k]+": arrow keys move, Shift moves farther"}>{names[k]}</button>;})}
- {copies.map(copy=><button key={copy.id} type="button" className={"mp-layer "+(copy.id===activeCopy?.id?"selected":"")} style={{left:copy.rect.x*100+"%",top:copy.rect.y*100+"%",width:copy.rect.w*100+"%",height:copy.rect.h*100+"%"}} title={names[copy.source]+" copy"} onClick={()=>{setSelectedCopy(copy.id);setTab("properties");}}>{names[copy.source]} copy</button>)}
- {!activeCopy&&!option(key).locked&&!option(key).hidden&&<button type="button" className="mp-resize" aria-label="Resize selected layer" style={{left:(design.layers[key].x+design.layers[key].w)*100+"%",top:(design.layers[key].y+design.layers[key].h)*100+"%"}} onPointerDown={e=>move(e,key,true)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}/>}
+ {order.filter(k=>!option(k).hidden).map(k=>{const v=design.layers[k];return <button key={k} type="button" className={"mp-layer "+(selectedMembers.includes(k)?"selected":"")} style={{left:v.x*100+"%",top:v.y*100+"%",width:v.w*100+"%",height:v.h*100+"%",transform:"rotate("+(option(k).rotation??0)+"deg)"}} onPointerDown={e=>move(e,k)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end} onFocus={()=>{setSelectedWordart("");setSelectedCopy("");setKey(k);}} onDoubleClick={()=>{select(k);setTab("properties");setInspector(true);}} onKeyDown={e=>editWithKeyboard(e,k)} title={names[k]+": arrow keys move, Shift moves farther"}>{names[k]}</button>;})}
+ {copies.map(copy=><button key={copy.id} type="button" className={"mp-layer "+(copy.id===activeCopy?.id?"selected":"")} style={{left:copy.rect.x*100+"%",top:copy.rect.y*100+"%",width:copy.rect.w*100+"%",height:copy.rect.h*100+"%"}} title={names[copy.source]+" copy"} onClick={()=>{setSelectedWordart("");setSelectedCopy(copy.id);setTab("properties");}}>{names[copy.source]} copy</button>)}
+ {artworks.filter(a=>!a.hidden).map(a=><button key={a.id} type="button" aria-label={"WordArt: "+a.value} className={"mp-layer "+(activeWordart?.id===a.id?"selected":"")} style={{left:a.rect.x*100+"%",top:a.rect.y*100+"%",width:a.rect.w*100+"%",height:a.rect.h*100+"%",transform:"rotate("+a.rotation+"deg)"}} onPointerDown={e=>moveWordart(e,a)} onPointerMove={onWordartMove} onPointerUp={endWordart} onPointerCancel={endWordart} onDoubleClick={()=>selectWordart(a.id)} onKeyDown={e=>keyboardWordart(e,a)} onFocus={()=>selectWordart(a.id)} title={"Edit WordArt: "+a.value}>{a.value}</button>)}
+ {activeWordart&&!activeWordart.locked&&!activeWordart.hidden&&<button type="button" className="mp-resize" aria-label="Resize WordArt" style={{left:(activeWordart.rect.x+activeWordart.rect.w)*100+"%",top:(activeWordart.rect.y+activeWordart.rect.h)*100+"%"}} onPointerDown={e=>moveWordart(e,activeWordart,true)} onPointerMove={onWordartMove} onPointerUp={endWordart} onPointerCancel={endWordart}/>}
+ {!activeCopy&&!activeWordart&&!option(key).locked&&!option(key).hidden&&<button type="button" className="mp-resize" aria-label="Resize selected layer" style={{left:(design.layers[key].x+design.layers[key].w)*100+"%",top:(design.layers[key].y+design.layers[key].h)*100+"%"}} onPointerDown={e=>move(e,key,true)} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}/>}
  </div></div></div>
  {inspector&&!focus&&<aside className="mp-inspector" aria-label="Layer inspector">
   <div className="mp-inspector-tabs"><button type="button" aria-pressed={tab==="layers"} onClick={()=>setTab("layers")}>Layers</button><button type="button" aria-pressed={tab==="properties"} onClick={()=>setTab("properties")}>Properties</button></div>
-  {tab==="layers"?<div className="mp-layer-list">{[...copies].reverse().map((copy,index)=><button key={copy.id} type="button" aria-pressed={activeCopy?.id===copy.id} onClick={()=>setSelectedCopy(copy.id)}>{names[copy.source]} copy {copies.length-index}</button>)}{[...order].reverse().map(k=><div className="mp-layer-row" key={k} onDragOver={e=>{if(draggedLayer.current)e.preventDefault();}} onDrop={e=>{e.preventDefault();const source=draggedLayer.current;draggedLayer.current=null;if(source)arrange(source,order.indexOf(k));}}>
+  {tab==="layers"?<div className="mp-layer-list">{[...artworks].reverse().map(a=><div className="mp-layer-row" key={a.id}><button type="button" aria-pressed={activeWordart?.id===a.id} onClick={()=>selectWordart(a.id)}>T {a.value||"WordArt"}</button><button type="button" aria-label={(a.hidden?"Show ":"Hide ")+"WordArt "+a.value} onClick={()=>editWordart(a.id,{hidden:!a.hidden})}>{a.hidden?"○":"◉"}</button><button type="button" aria-label={(a.locked?"Unlock ":"Lock ")+"WordArt "+a.value} onClick={()=>editWordart(a.id,{locked:!a.locked})}>{a.locked?"▣":"□"}</button><button type="button" aria-label={"Delete WordArt "+a.value} onClick={()=>removeWordart(a.id)}>×</button></div>)}{[...copies].reverse().map((copy,index)=><button key={copy.id} type="button" aria-pressed={activeCopy?.id===copy.id} onClick={()=>{setSelectedWordart("");setSelectedCopy(copy.id);}}>{names[copy.source]} copy {copies.length-index}</button>)}{[...order].reverse().map(k=><div className="mp-layer-row" key={k} onDragOver={e=>{if(draggedLayer.current)e.preventDefault();}} onDrop={e=>{e.preventDefault();const source=draggedLayer.current;draggedLayer.current=null;if(source)arrange(source,order.indexOf(k));}}>
    <button type="button" aria-pressed={selectedMembers.includes(k)} onClick={()=>select(k)} onKeyDown={e=>editWithKeyboard(e,k)}><span aria-hidden="true">{k==="photo"||k==="logo"?"▣":"T"}</span>{names[k]}</button>
    <button type="button" aria-label={(option(k).hidden?"Show ":"Hide ")+names[k]} onClick={()=>editOption(k,{hidden:!option(k).hidden})}>{option(k).hidden?"○":"◉"}</button>
    <button type="button" aria-label={(option(k).locked?"Unlock ":"Lock ")+names[k]} onClick={()=>editOption(k,{locked:!option(k).locked})}>{option(k).locked?"▣":"□"}</button>
@@ -234,12 +253,13 @@ export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZ
    <button type="button" disabled={selectedIndex===0} onClick={()=>arrange(key,selectedIndex-1)}>Backward</button>
    <button type="button" disabled={selectedIndex===order.length-1} onClick={()=>arrange(key,order.length-1)}>Bring to front</button>
    <button type="button" disabled={selectedIndex===0} onClick={()=>arrange(key,0)}>Send to back</button>
-  </div></div>:activeCopy?<div className="mp-controls">
+  </div></div>:activeWordart?wordartProperties:activeCopy?<div className="mp-controls">
    <h3>{names[activeCopy.source]} copy</h3>
    <div className="mp-grid">{(["x","y","w","h"] as const).map(axis=><label key={axis}>{({x:"Left",y:"Top",w:"Width",h:"Height"})[axis]} (%)<input type="number" min={0} max={100} step={1} value={Math.round(activeCopy.rect[axis]*100)} onChange={e=>changeCopyGeometry(activeCopy,axis,Number(e.target.value)/100)}/></label>)}</div>
    <button type="button" onClick={()=>{patch({copies:copies.filter(copy=>copy.id!==activeCopy.id)});setSelectedCopy("");}}>Delete copy</button>
   </div>:<div className="mp-controls">
   <h3>{names[key]}</h3>
+ {["headline","subtitle","details","period","price","footer"].includes(key)&&<fieldset className="mp-controls" disabled={option(key).locked}><TextProperties layer={key} design={design} source={source} change={update} changeFooter={changeFooter}/></fieldset>}
  <div className="mp-grid">{(["x","y","w","h"] as const).map(a=><label key={a}>{({x:"Left",y:"Top",w:"Width",h:"Height"})[a]} (%)<input type="number" min={0} max={100} step={1} disabled={option(key).locked} value={Math.round(design.layers[key][a]*100)} onChange={e=>changeGeometry(a,Number(e.target.value)/100)}/></label>)}</div>
  <label>Align to canvas <select value="" disabled={option(key).locked} onChange={e=>align(e.target.value)}><option value="" disabled>Choose alignment</option><option value="left">Left</option><option value="center">Center horizontally</option><option value="right">Right</option><option value="top">Top</option><option value="middle">Center vertically</option><option value="bottom">Bottom</option></select></label>
  <label><input type="checkbox" checked={option(key).aspectLocked??false} disabled={option(key).locked} onChange={e=>editOption(key,{aspectLocked:e.target.checked})}/> Lock aspect ratio</label>
@@ -275,9 +295,11 @@ export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZ
  <p style={{fontFamily:design.font,fontWeight:900}}>MegaPost Studio</p>
  <div className="mp-grid">{(["ink","accent","wordartColor"] as const).map(k=><label key={k}>{({ink:"Text",accent:"Template price panel",wordartColor:"WordArt"})[k]}<input type="color" value={design[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}</div>
  <label>Headline effect <select value={design.effect} onChange={e=>patch({effect:e.target.value as Design["effect"]})}><option value="flat">Flat</option><option value="shadow">Shadow</option><option value="outline">Outline</option></select></label>
- <label>Ready-made WordArt <select value={wordarts.includes(design.wordart)?design.wordart:""} onChange={e=>patch({wordart:e.target.value})}>{wordarts.map(w=><option key={w} value={w}>{w||"None"}</option>)}</select></label>
- <label>Custom WordArt <input maxLength={100} value={design.wordart} onChange={e=>patch({wordart:e.target.value})}/></label>
- <div className="mp-grid"><label>WordArt left (%) <input type="number" min={0} max={80} value={Math.round(design.wordartX*100)} onChange={e=>patch({wordartX:Math.min(.8,Math.max(0,+e.target.value/100))})}/></label><label>WordArt top (%) <input type="number" min={0} max={80} value={Math.round(design.wordartY*100)} onChange={e=>patch({wordartY:Math.min(.8,Math.max(0,+e.target.value/100))})}/></label></div>
+ <h3>WordArt</h3>
+ <button type="button" disabled={artworks.length>=wordartLimit} onClick={()=>addWordart()}>+ Add WordArt</button>
+ <label>Ready-made WordArt <select value="" disabled={artworks.length>=wordartLimit} onChange={e=>{if(e.target.value)addWordart(e.target.value);}}>{[...wordarts,"CARAVAN SPECIAL!","KOTEN SPECIAL!","FREEBIES","LIMITED OFFER","SAVE BIG"].map(w=><option key={w} value={w}>{w||"Choose a preset"}</option>)}</select></label>
+ <p>Select a text layer or WordArt on the canvas or in Layers, then edit its content and appearance in Properties. {artworks.length}/{wordartLimit} WordArt layers.</p>
+ {(!inspector||focus)&&wordartProperties}
  </div>,textTarget)}
  {backgroundTarget&&createPortal(<div className="mp-text-controls"><label>Background type <select value={design.backgroundMode??"gradient"} onChange={e=>patch({backgroundMode:e.target.value as BackgroundMode})}><option value="gradient">Gradient</option><option value="solid">Solid color</option><option value="transparent">Transparent</option></select></label>{design.backgroundMode!=="transparent"&&<label>Background color <input type="color" value={design.background} onChange={e=>patch({background:e.target.value})}/></label>}</div>,backgroundTarget)}
  </section>;
