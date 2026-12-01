@@ -370,8 +370,11 @@ try{
  await page.getByAltText("Selected product photo").waitFor();
  await page.getByLabel("Canvas size").selectOption("instagramStory");
  assert.equal(await page.getByLabel("Canvas size").inputValue(),"instagramStory");
- await page.getByRole("button",{name:"Weekend Sale",exact:true}).click();
- assert.equal(await page.getByRole("button",{name:"Weekend Sale",exact:true}).getAttribute("aria-pressed"),"true");
+ await tool("Templates");
+ await page.getByRole("dialog",{name:"Choose a template"}).getByRole("button",{name:"Weekend Sale",exact:true}).click();
+ await tool("Templates");
+ assert.equal(await page.getByRole("dialog",{name:"Choose a template"}).getByRole("button",{name:"Weekend Sale",exact:true}).getAttribute("aria-pressed"),"true");
+ await page.getByRole("button",{name:"Close templates",exact:true}).click();
  await tool("Product Lookup");
  await page.getByRole("button",{name:"Advanced",exact:true}).click();
  await page.getByLabel("Catalog field").selectOption("category");
