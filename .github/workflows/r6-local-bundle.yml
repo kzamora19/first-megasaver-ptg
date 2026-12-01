@@ -2,7 +2,7 @@ name: R6 Integrated Local Bundle (NO DEPLOY)
 on:
   push:
     branches: [r6-windows-installer-20261201]
-    paths: ['.github/workflows/r6-local-bundle.yml']
+    paths: ['.github/workflows/r6-local-bundle.yml', 'windows/Branchline.Workspace/**', 'windows/installer/**']
 permissions:
   contents: read
 jobs:
@@ -83,7 +83,7 @@ jobs:
           PY
           for f in branchline/apps/persistent/index.html branchline/index.html first-megasaver-ptg/index.html first-megasaver-ptg/demo/index.html first-megasaver-ptg/studios/local-demo/index.html first-megasaver-ptg/studios/index.html first-megasaver-ptg/studios/megapost/index.html first-megasaver-ptg/data-desk/index.html first-megasaver-ptg/data-desk/local-demo/index.html megaframe-studio/studio/index.html flyer-studio/studio/index.html; do test -s "bundle/$f" || exit 1; done
           if grep -RIlE 'agknxlowackphvwyvxge\.supabase\.co|psoopubvdpwztzkdyifa\.supabase\.co' bundle; then echo 'Production backend references found'; exit 1; fi
-          echo 'Sales Tracker opens local fictional data as a demo administrator. PTG opens a fictional sample catalog without login. MegaPost reuses the local layer editor with watermarked exports; Data Desk validates sample workbooks offline. MegaFrame and MegaFlyer have lightweight local workshops, not the full protected editors. Protected application actions still use isolated staging authorization. Protected studios require staging tickets and existing staging editor delivery; no editor authorization bypass.' > bundle/R6-TEST-SCOPE.txt
+          echo 'Desktop wrapper clears obsolete R6 web caches and disables service-worker registration while preserving local projects. Sales Tracker opens local fictional data as a demo administrator. PTG opens a fictional sample catalog without login. MegaPost reuses the local layer editor with watermarked exports; Data Desk validates sample workbooks offline. MegaFrame and MegaFlyer have lightweight local workshops, not the full protected editors. Protected application actions still use isolated staging authorization. Protected studios require staging tickets and existing staging editor delivery; no editor authorization bypass.' > bundle/R6-TEST-SCOPE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: r6-local-bundle-build-validation
