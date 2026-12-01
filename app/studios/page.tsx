@@ -15,8 +15,9 @@ function studioLaunchUrl(raw:string|undefined,studio:Studio){
     const target=new URL(raw);
     // Fail closed if a release accidentally points at the still-public editor
     // root, an external host, a wrong Studio, or any unapproved preview URL.
+    const expectedOrigin=process.env.NEXT_PUBLIC_R6_TEST_MODE==="true"?"https://branchline-staging.github.io":"https://kzamora19.github.io";
     const path=studio==="megaframe"?"/megaframe-studio/studio/":"/flyer-studio/studio/";
-    if(target.protocol!=="https:"||target.origin!=="https://kzamora19.github.io"||
+    if(target.protocol!=="https:"||target.origin!==expectedOrigin||
        target.pathname!==path||target.username||target.password||
        target.hash||target.search)return "";
     return target.href;
