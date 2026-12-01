@@ -46,6 +46,22 @@ const assert=require("node:assert/strict");
    await input.evaluate((element,value)=>{if(element.value!==value)throw Error("Previous draft value mismatch: "+element.value);},item.first);
    assert.equal(await input.inputValue(),item.first);
    await waitValue(item.first);
+   if(item.url.includes("megapost")){
+    const formatPanel=page.getByRole("region",{name:"Multi-format draft previews"});
+    const canvas=page.getByLabel("Canvas",{exact:true}),originalLayout=await canvas.inputValue();
+    await formatPanel.getByRole("button",{name:"Compare three formats"}).click();
+    await formatPanel.getByRole("button",{name:"Compare three formats"}).waitFor();
+    for(const name of ["Square","Story","Landscape"]){
+      const fig=formatPanel.locator("figure").filter({hasText:name});await fig.waitFor();
+      const img=fig.getByRole("img",{name:name+" watermarked draft preview"});
+      assert.equal(await img.count(),1,name+" preview did not render");
+      await img.evaluate(el=>{if(!el.complete||!el.naturalWidth)throw Error("Preview image unavailable");});
+    }
+    assert.equal(await canvas.inputValue(),originalLayout);
+    assert.equal(await input.inputValue(),item.first);
+    await input.fill("Updated format test");
+    await formatPanel.locator("figure").first().waitFor({state:"detached"});
+   }
   }
   console.log("PASS: three isolated creative draft stores restore the latest and previous committed revisions.");
  }finally{await browser.close();}
