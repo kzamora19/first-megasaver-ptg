@@ -311,7 +311,47 @@ async function encode(canvas: HTMLCanvasElement, format: ExportFormat, quality: 
  });
 }
 function download(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+// Local sample rendering uses the real canvas renderer and editor but never creates a session,
+// issues approval, calls a backend, or permits unmarked promotional output.
+function MegaPostLocalDemo(){
+ const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign));
+ const [template,setTemplate]=useState<Template>("payday"),[layout,setLayout]=useState<PresetLayout>("square");
+ const [photo,setPhoto]=useState(""),[original,setOriginal]=useState(""),[preview,setPreview]=useState(""),[zoom,setZoom]=useState(100),[status,setStatus]=useState(""),[busy,setBusy]=useState(false);
+ const [description,setDescription]=useState("Sample Home · 1.8 L rice cooker");
+ const draft=():Draft=>({id:"r6-demo",offer:{...templateProduct,description,barcode:"DEMO-0006",campaign:"SAMPLE DEMO"},branch:"DEMO",branchName:"Fictional demo branch",contact:"",photo,template,layout,caption:"",terms:"TEST ONLY · NOT FOR PUBLICATION",freebie:"",design});
+ async function markedCanvas(){
+  const canvas=await render(draft(),true);
+  const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable.");
+  ctx.save();ctx.resetTransform();ctx.fillStyle="#b91c1c";ctx.fillRect(0,canvas.height-54,canvas.width,54);ctx.fillStyle="#fff";ctx.font="bold 24px Arial";ctx.textAlign="center";ctx.fillText("R6 SAMPLE · NOT FOR PUBLICATION",canvas.width/2,canvas.height-18);ctx.restore();return canvas;
+ }
+ useEffect(()=>{let active=true;const timer=window.setTimeout(()=>{void markedCanvas().then(c=>{if(active){setPreview(c.toDataURL("image/png"));setStatus("");}}).catch(()=>{if(active)setStatus("Preview could not be rendered.");});},180);return()=>{active=false;clearTimeout(timer);};},[design,template,layout,photo,description]);
+ async function importPhoto(file?:File){
+  if(!file)return;if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>12*1024*1024){setStatus("Select a PNG, JPG or WebP up to 12 MB.");return;}
+  setBusy(true);try{const src=await dataURL(file);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Photo dimensions exceed the demo limit.");setOriginal(src);setPhoto(src);}catch(e){setStatus(e instanceof Error?e.message:"Photo could not be loaded.");}finally{setBusy(false);}
+ }
+ async function removeBackground(){if(!original)return;setBusy(true);try{setPhoto(await cleanPhoto(original,8,true));}catch{setStatus("Photo processing failed.");}finally{setBusy(false);}}
+ async function download(){setBusy(true);try{const c=await markedCanvas();const a=document.createElement("a");a.download="R6-SAMPLE-MegaPost.png";a.href=c.toDataURL("image/png");a.click();}catch{setStatus("Sample export failed.");}finally{setBusy(false);}}
+ const size=layouts[layout];
+ return <main className="mp-shell"><section className="admin-card"><h1>MegaPost Studio · Local sample editor</h1><p><strong>R6 TEST ONLY — no sign-in required.</strong> Uses the actual layer editor and renderer. No active offers, approved pricing, shared assets or publication access.</p><Link href="/studios/megapost/?staging=1">Open authorized staging editor</Link></section>
+ <div style={{display:"grid",gridTemplateColumns:"minmax(180px,260px) minmax(0,1fr)",gap:12}}>
+ <aside className="mp-controls"><label>Template <select value={template} onChange={e=>{const key=e.target.value as Template;setTemplate(key);const p=templates[key];setDesign({...structuredClone(initialDesign),headline:p.label.toUpperCase(),subtitle:p.headline,background:p.background,accent:p.accent});}}>{Object.entries(templates).map(([key,p])=><option key={key} value={key}>{p.label}</option>)}</select></label>
+ <label>Canvas <select value={layout} onChange={e=>setLayout(e.target.value as PresetLayout)}>{Object.entries(layouts).map(([key,dim])=><option key={key} value={key}>{key} · {dim.join(" × ")}</option>)}</select></label>
+ <label>Sample description <input maxLength={100} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+ <label>Local photo <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>void importPhoto(e.target.files?.[0])}/></label>
+ <button disabled={busy||!original} onClick={()=>void removeBackground()}>Remove white background</button><button disabled={!original||busy} onClick={()=>setPhoto(original)}>Restore original</button>
+ <div id="mp-text-controls"/><div id="mp-background-controls"/>
+ <button disabled={busy||!preview} onClick={()=>void download()}>Export watermarked sample PNG</button><p role="status">{status}</p></aside>
+ <Editor design={design} change={setDesign} preview={preview} ratio={size[0]/size[1]} photoRatio={1} zoom={zoom} setZoom={setZoom} focus={false} openPanel={()=>{}}/>
+ </div></main>;
+}
+
 export default function MegaPostStudio(){
+ const [mode,setMode]=useState<"loading"|"demo"|"staging">("loading");
+ useEffect(()=>{setMode(process.env.NEXT_PUBLIC_R6_TEST_MODE==="true"&&new URLSearchParams(location.search).get("staging")!=="1"?"demo":"staging");},[]);
+ if(mode==="loading")return <p role="status">Opening MegaPost…</p>;
+ return mode==="demo"?<MegaPostLocalDemo/>:<ProtectedMegaPostStudio/>;
+}
+function ProtectedMegaPostStudio(){
  const [account,setAccount]=useState<Account>(),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [branch,setBranch]=useState(""),[barcode,setBarcode]=useState(""),[offers,setOffers]=useState<ArtworkOffer[]>([]);
  const [selected,setSelected]=useState(""),[contact,setContact]=useState(""),[branchName,setBranchName]=useState("");
