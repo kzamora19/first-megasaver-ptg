@@ -24,7 +24,7 @@ const isCustomSize=(value:unknown):value is CanvasSize=>Array.isArray(value)&&va
 const canvasSize=(layout:Layout,custom?:CanvasSize):CanvasSize=>layout==="custom"?custom??defaultCustomSize:layouts[layout];
 const studioMenus = [["Projects","▱"],["Templates","▧"],["Product Lookup","⌕"],["Product Photos","▣"],["Canvas & Layout","▤"],["Text & WordArt","T"],["Background & Decorations","◈"],["Branch Information","⌂"],["Export Artwork","↓"],["Settings","⚙"]] as const;
 type StudioMenu = (typeof studioMenus)[number][0];
-type Slide={project:SavedProject;thumbnail?:string;label?:string};
+type Slide={project:SavedProject;thumbnail?:string;label?:string;cachedOffers?:ArtworkOffer[];cachedHistorical?:ArtworkOffer;cachedScope?:PromotionScope};
 type SavedProject={slides?:Slide[];activeSlide?:number;catalogLabel?:string;catalogBrand?:string;localUi?:{title:string;panel:StudioMenu;zoom:number;format:ExportFormat;scale:number;quality:number};version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
 function projectDb(){return new Promise<IDBDatabase>((resolve,reject)=>{const req=indexedDB.open("megapost-projects-v1",1);req.onupgradeneeded=()=>{req.result.createObjectStore("drafts");};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(Error("Local project storage unavailable."));});}
 let localWriteChain:Promise<unknown>=Promise.resolve();
@@ -59,9 +59,9 @@ const allowed=(a:Account|undefined)=>!!a&&!a.mustChangePassword&&(a.role==="SYST
 const date=(s:string)=>{const d=new Date(s+"T00:00:00Z");return Number.isFinite(d.getTime())?d.toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}):"Verify period";};
 const period=(o:ArtworkOffer)=>o.source_kind==="srp"?"Regular selling price":o.valid_from&&o.valid_to?(o.valid_from===o.valid_to?date(o.valid_from):date(o.valid_from)+" to "+date(o.valid_to)):"No active promotion period";
 const branchFooter=(code:string,name="")=>code.trim().toUpperCase()==="STG"?{name:"1st Megasaver Santiago",contact:"0919-081-7993 / 0919-079-5426"}:{name,contact:""};
-function canShowRequiredLayers(design:Design){
- return (["photo","details","price","period","footer"] as const).every(key=>{const options=design.layerOptions?.[key];return !options?.hidden&&options?.opacity!==0;});
-}
+const requiredLayers={photo:"Product photo",details:"Product details",price:"Price box",period:"Promo period",footer:"Footer / terms"} as const;
+function missingRequiredLayers(design:Design){return (Object.keys(requiredLayers) as (keyof typeof requiredLayers)[]).filter(key=>{const options=design.layerOptions?.[key];return options?.hidden||options?.opacity===0;});}
+function canShowRequiredLayers(design:Design){return missingRequiredLayers(design).length===0;}
 function image(src:string,crossOrigin=false):Promise<HTMLImageElement>{
  return new Promise((resolve,reject)=>{const i=new Image();if(crossOrigin)i.crossOrigin="anonymous";i.onload=()=>resolve(i);i.onerror=()=>reject(Error("Artwork image could not be loaded."));i.src=src;});
 }
@@ -386,6 +386,8 @@ function ProtectedMegaPostStudio(){
  const [exportScale,setExportScale]=useState(1),[jpegQuality,setJpegQuality]=useState(94);
  const [contextOpen,setContextOpen]=useState(true),[focus,setFocus]=useState(false),[trayOpen,setTrayOpen]=useState(true);
  const [slides,setSlides]=useState<Slide[]>([]),[activeSlide,setActiveSlide]=useState(0);
+ const [pendingSlide,setPendingSlide]=useState<SavedProject>(),pendingSlideRef=useRef<SavedProject>();
+ const [removedSlide,setRemovedSlide]=useState<{slide:Slide;index:number}>();
  const templateDialog=useRef<HTMLDialogElement>(null);
  const [zoom,setZoom]=useState(100),[templateSearch,setTemplateSearch]=useState("");
  const trayScroll=useRef<HTMLDivElement>(null);
@@ -437,10 +439,10 @@ function ProtectedMegaPostStudio(){
   let thumbnail:string|undefined;
   const source=document.querySelector<HTMLImageElement>(".mp-board>img");
   if(source?.complete&&source.naturalWidth){try{const c=document.createElement("canvas");const f=Math.min(1,160/Math.max(source.naturalWidth,source.naturalHeight));c.width=Math.max(1,Math.round(source.naturalWidth*f));c.height=Math.max(1,Math.round(source.naturalHeight*f));c.getContext("2d")?.drawImage(source,0,0,c.width,c.height);thumbnail=c.toDataURL("image/png");}catch{}}
-  return {project:snapshot(),thumbnail,label:offer?.product_description||offer?.description||templates[template].label};
+  return {project:snapshot(),thumbnail,label:offer?.product_description||offer?.description||templates[template].label,...(pendingSlideRef.current?{}:{cachedOffers:offers,cachedHistorical:historical,cachedScope:promotionScope})};
  }
  function currentDeck(){const deck=[...slides];deck[activeSlide]=captureSlide();return deck;}
- function localSnapshot():SavedProject{return {...snapshot(),slides:currentDeck(),activeSlide,localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
+ function localSnapshot():SavedProject{return {...snapshot(),slides:currentDeck().map(({project,thumbnail,label})=>({project,thumbnail,label})),activeSlide,localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
  function validateProject(p:SavedProject,allowBlank=false){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||typeof p.barcode!=="string"||p.barcode.length>80||typeof p.offerId!=="string"||(!allowBlank&&(!p.barcode||!p.offerId))||(!!p.offerId&&!p.barcode)||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
  useEffect(()=>{
   if(!draftScope||(!offer&&!slides.length)||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
@@ -501,7 +503,8 @@ function ProtectedMegaPostStudio(){
   return [...results.values()];
  }
  async function task(fn:()=>Promise<void>){
-  if(lock.current)return;lock.current=true;setBusy(true);setMessage("");
+  if(lock.current)return;
+  pendingSlideRef.current=undefined;setPendingSlide(undefined);lock.current=true;setBusy(true);setMessage("");
   try{await checkAccount();await fn();}catch(e){setMessage(e instanceof Error?e.message:"MegaPost operation failed.");}finally{lock.current=false;setBusy(false);}
  }
  async function retrieveProject(p?:SavedProject,restoreLocalUi=false,slideSwitch=false){
@@ -526,7 +529,7 @@ function ProtectedMegaPostStudio(){
    setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
    setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
    invalidate();resetLibrary();
-   if(!slideSwitch){setSlides(deck??[]);setActiveSlide(deck?v.activeSlide!:0);}
+   if(!slideSwitch){setSlides(deck??[]);setActiveSlide(deck?v.activeSlide!:0);setRemovedSlide(undefined);}
    if(restoreLocalUi&&v.localUi){
     const ui=v.localUi;
     if(typeof ui.title==="string")setProjectTitle(ui.title.slice(0,100));
@@ -561,25 +564,69 @@ function ProtectedMegaPostStudio(){
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[autoRecoverScope]);
 
- async function selectSlide(index:number){
+ function fallbackOffer(v:SavedProject):ArtworkOffer|undefined{
+  return v.offerId?{...templateProduct,offer_id:v.offerId,barcode:v.barcode,description:v.catalogLabel||"Saved product "+v.barcode,brand:v.catalogBrand,source_file:"Original offer unavailable"}:undefined;
+ }
+ function restoreSlideView(slide:Slide){
+  const v=slide.project;
+  validateProject(v,true);
+  if(session.current!==getPtgAppSessionId())throw Error("Session changed. Sign in again.");
+  pendingSlideRef.current=undefined;setPendingSlide(undefined);
+  const rows=slide.cachedOffers??[],active=rows.some(o=>o.offer_id===v.offerId);
+  const old=active?undefined:slide.cachedHistorical??fallbackOffer(v);
+  setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setHistorical(old);
+  setPromotionScope(slide.cachedScope??(v.offerId.startsWith("srp:")?"regular":"active"));
+  setPhotoModel(rows.find(o=>o.offer_id===v.offerId)?.description??v.catalogLabel??"");setBranchName(v.branchName);
+  setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
+  setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
+  setLivePreview("");invalidate();resetLibrary();setCloudCurrent(undefined);setCloudSelection("");setExportName("");
+  if(v.offerId&&slide.cachedOffers===undefined&&v.offerId!=="catalog-only"){
+   pendingSlideRef.current=v;setPendingSlide(v);setMessage("Slide opened. Checking saved promotion information…");
+  }else setMessage(!v.offerId?"Blank slide ready.":active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
+ }
+ // Only a previously saved slide without a session cache needs a network lookup.
+ // The editor and photo are displayed immediately. Export always verifies the live offer.
+ useEffect(()=>{
+  const v=pendingSlide;if(!v||pendingSlideRef.current!==v||v.barcode!==barcode||v.offerId!==selected||v.branch!==branch||!account)return;
+  let current=true;const valid=()=>current&&pendingSlideRef.current===v&&session.current===getPtgAppSessionId();
+  void candidates(v.barcode,v.branch,v.offerId.startsWith("srp:")?"regular":"all").then(rows=>{
+   if(!valid())return;
+   const active=rows.find(o=>o.offer_id===v.offerId);
+   setOffers(rows);setHistorical(active?undefined:fallbackOffer(v));if(active)setPhotoModel(active.description);
+   pendingSlideRef.current=undefined;setPendingSlide(undefined);
+   setMessage(active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
+  }).catch(()=>{if(valid()){pendingSlideRef.current=undefined;setPendingSlide(undefined);setMessage("Slide opened. Promotion could not be refreshed. Find the current offer before exporting.");}});
+  return()=>{current=false;};
+ },[pendingSlide,barcode,selected,branch,account]);
+ function selectSlide(index:number){
   if(busy||lock.current||index===activeSlide||index<0||index>=slides.length)return;
-  const deck=currentDeck(),target=deck[index];
-  if(await retrieveProject(target.project,false,true)){setSlides(deck);setActiveSlide(index);setCloudCurrent(undefined);setCloudSelection("");setExportName("");setPanel("Product Lookup");}
+  try{const deck=currentDeck();restoreSlideView(deck[index]);setSlides(deck);setActiveSlide(index);}catch(e){setMessage(e instanceof Error?e.message:"Slide could not be opened.");}
  }
  function addSlide(duplicate=false){
   if(busy||lock.current||!branch.trim()||Math.max(1,slides.length)>=20)return;
   const deck=currentDeck(),current=deck[activeSlide];
   const blank:SavedProject={...current.project,barcode:"",offerId:"",catalogLabel:undefined,catalogBrand:undefined,photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:structuredClone(current.project.design)};
-  const next=duplicate?{...current,project:structuredClone(current.project)}:{project:blank,label:templates[template].label};
+  const next=duplicate?{...current,project:structuredClone(current.project)}:{project:blank,label:templates[template].label,cachedOffers:[]};
+  pendingSlideRef.current=undefined;setPendingSlide(undefined);setRemovedSlide(undefined);
   deck.push(next);setSlides(deck);setActiveSlide(deck.length-1);
   setCloudCurrent(undefined);setCloudSelection("");setExportName("");resetLibrary();invalidate();
   if(!duplicate){setBarcode("");setOffers([]);setSelected("");setHistorical(undefined);setPhotoModel("");setPhoto("");setOriginal("");setFreebie("");setTerms(blank.terms);setDesign(blank.design);setPanel("Product Lookup");}
   setMessage(duplicate?"Slide duplicated. Reconfirm the offer before export.":"New slide ready. Select a product or template.");
  }
- async function removeSlide(){
-  if(busy||lock.current||slides.length<2||!window.confirm("Delete the selected slide?"))return;
-  const deck=currentDeck();deck.splice(activeSlide,1);const index=Math.min(activeSlide,deck.length-1);
-  if(await retrieveProject(deck[index].project,false,true)){setSlides(deck);setActiveSlide(index);setCloudCurrent(undefined);setCloudSelection("");setExportName("");}
+ function removeSlide(index:number){
+  if(busy||lock.current||slides.length<2||index<0||index>=slides.length)return;
+  try{
+   const deck=currentDeck(),removed=deck[index];deck.splice(index,1);
+   const next=index===activeSlide?Math.min(index,deck.length-1):activeSlide-(index<activeSlide?1:0);
+   if(index===activeSlide)restoreSlideView(deck[next]);
+   else setMessage("Slide "+(index+1)+" deleted.");
+   setSlides(deck);setActiveSlide(next);setRemovedSlide({slide:removed,index});
+  }catch(e){setMessage(e instanceof Error?e.message:"Slide could not be deleted.");}
+ }
+ function undoRemoveSlide(){
+  if(!removedSlide||busy||lock.current||slides.length>=20)return;
+  const deck=currentDeck(),index=Math.min(removedSlide.index,deck.length);
+  deck.splice(index,0,removedSlide.slide);setSlides(deck);setActiveSlide(activeSlide+(index<=activeSlide?1:0));setRemovedSlide(undefined);setMessage("Deleted slide restored.");
  }
  async function newProject(){
   if(busy||lock.current)return;
@@ -591,7 +638,7 @@ function ProtectedMegaPostStudio(){
    setPhoto("");setOriginal("");setFreebie("");setTerms("Subject to product availability and applicable promotion terms.");
    setTemplate("payday");setLayout("square");setCustomSize(defaultCustomSize);setDesign(structuredClone(initialDesign));
    setProjectTitle("");setCloudCurrent(undefined);setCloudSelection("");setExportName("");
-   setSlides([]);setActiveSlide(0);setQueue([]);setGridIds([]);setGridPreview(undefined);setCaptionLang("Taglish");resetLibrary();invalidate();
+   setSlides([]);setActiveSlide(0);setRemovedSlide(undefined);pendingSlideRef.current=undefined;setPendingSlide(undefined);setQueue([]);setGridIds([]);setGridPreview(undefined);setCaptionLang("Taglish");resetLibrary();invalidate();
    setPanel("Product Lookup");setSavedHint("New project");setMessage("New project started.");
   }catch{setMessage("Could not clear the local draft. Your project was kept.");}
   finally{lock.current=false;setBusy(false);}
@@ -796,7 +843,10 @@ function ProtectedMegaPostStudio(){
  const [canvasWidth,canvasHeight]=canvasSize(layout,customSize);
  const amount=selectedArtworkPrice(offer,philippineToday());
  const eligible=!!offer&&!historical&&amount!==null;
- const requiredVisible=canShowRequiredLayers(design);
+ const hiddenRequired=missingRequiredLayers(design);
+ const requiredVisible=hiddenRequired.length===0;
+ const exportBlockers=[...(!eligible?[pendingSlide?"Checking promotion information…":"Select a valid, authorized current promotion or regular price."]:[]),...(!photo?["Add the product photo."]:[]),...(!requiredVisible?["Hidden or transparent required layers: "+hiddenRequired.map(key=>requiredLayers[key]).join(", ")+"."]:[]),...(!branchName.trim()?["Enter the branch name."]:[]),...(!terms.trim()?["Enter the public promotion terms."]:[]),...(!confirmed?["Review the selected memo and tick the confirmation below."]:[])];
+ function restoreRequiredLayers(){setDesign(d=>({...d,layerOptions:{...d.layerOptions,...Object.fromEntries(missingRequiredLayers(d).map(key=>[key,{...d.layerOptions?.[key],hidden:false,opacity:d.layerOptions?.[key]?.opacity===0?1:d.layerOptions?.[key]?.opacity}]))}}));invalidate();setMessage("Required layers restored. Review their placement and confirm the memo before export.");}
  const srp=offer?.display_srp??offer?.memo_srp;
  const savings=eligible&&srp&&amount!==null&&srp>amount?srp-amount:0;
  return <main className={"mp-shell"+(focus?" mp-focus":"")}>
@@ -830,7 +880,7 @@ function ProtectedMegaPostStudio(){
     <aside className="mp-context" aria-label="Editing panel" hidden={!contextOpen}>
      <div className="mp-context-heading"><h2>{panel}</h2><button type="button" aria-label="Collapse editing panel" onClick={()=>setContextOpen(false)}>‹</button></div>
   <section className="mp-controls" id="mp-product" hidden={panel!=="Product Lookup"}>
-   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setSlides([]);setActiveSlide(0);setBranch(e.target.value);const footer=branchFooter(e.target.value,branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setSlides([]);setActiveSlide(0);setBranch(e.target.value);const footer=branchFooter(e.target.value);setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>}
+   {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchOptions.length>0?<label>Branch <select aria-label="Branch" value={branch} disabled={busy} onChange={e=>{setSlides([]);setActiveSlide(0);setRemovedSlide(undefined);pendingSlideRef.current=undefined;setPendingSlide(undefined);setBranch(e.target.value);const footer=branchFooter(e.target.value,branchOptions.find(option=>option.branch_code===e.target.value)?.branch_name??"");setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}><option value="">Choose a branch</option>{branchOptions.map(option=><option key={option.branch_code} value={option.branch_code}>{option.branch_name} ({option.branch_code})</option>)}</select></label>:<label>Branch code <input value={branch} disabled={busy||!!account.branchCode} onChange={e=>{setSlides([]);setActiveSlide(0);setRemovedSlide(undefined);pendingSlideRef.current=undefined;setPendingSlide(undefined);setBranch(e.target.value);const footer=branchFooter(e.target.value);setBranchName(footer.name);setContact(footer.contact);setHistorical(undefined);setCloudProjects([]);setCloudCurrent(undefined);setCloudSelection("");setProjectTitle("");setOffers([]);setSelected("");setPhoto("");setOriginal("");resetLibrary();invalidate();}}/></label>}
    {account.role==="SYSTEM_ADMIN"&&!account.branchCode&&branchListError&&<small>Branch list unavailable. Enter the exact PTG branch code, for example STG for Santiago.</small>}
    <div className="mp-row"><button type="button" aria-pressed={lookupMode==="barcode"} onClick={()=>setLookupMode("barcode")}>Barcode</button><button type="button" aria-pressed={lookupMode==="catalog"} onClick={()=>setLookupMode("catalog")}>Brand or model</button><button type="button" aria-pressed={lookupMode==="advanced"} onClick={()=>{setLookupMode("advanced");setCatalogProducts([]);}}>Advanced</button></div>
    <label>Promotion availability <select aria-label="Promotion availability" value={promotionScope} disabled={busy} onChange={e=>{setPromotionScope(e.target.value as PromotionScope);setOffers([]);setSelected("");setHistorical(undefined);resetLibrary();invalidate();}}><option value="active">Active promotions</option><option value="upcoming">Upcoming promotions (draft)</option><option value="expired">Previous promotions (draft)</option><option value="regular">Regular SRP (non-promotional artwork)</option></select></label>
@@ -922,8 +972,7 @@ function ProtectedMegaPostStudio(){
   <section className="mp-controls" id="mp-preflight" hidden={panel!=="Export Artwork"}>
     {!requiredVisible&&<p>Show the product photo, details, price, promotion period and footer before exporting.</p>}
     <button type="button" onClick={()=>void designPreview()} disabled={!offer||busy}>Refresh draft preview</button>
-    {eligible&&offer&&<p>Confirm the selected source: {offer.source_file}{offer.source_page>0?", page "+offer.source_page:" (imported row)"} · {period(offer)} · {money.format(amount!)}. Verify the applicable price column, bundle composition, payment method and public advertising terms before confirming.</p>}
-    <label><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setPreview("");setPreviewCaption("");}}/> I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.</label>
+
     <button className="admin-button" type="button" disabled={!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()} onClick={()=>void previewDraft(false)}>Generate preview</button>
     <button className="admin-button" type="button" disabled={!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()||queue.length>=20} onClick={()=>void previewDraft(true)}>Add to batch</button>
    </section>
@@ -933,6 +982,7 @@ function ProtectedMegaPostStudio(){
    <label>File format <select disabled={busy} value={format} onChange={e=>setFormat(e.target.value as ExportFormat)}><option value="png">PNG</option><option value="jpg">JPEG</option><option value="pdf">PDF</option></select></label>
    {format==="jpg"&&(design.backgroundMode==="transparent"||queue.some(item=>item.design.backgroundMode==="transparent"))&&<p>Choose PNG or PDF to export artwork with a transparent background.</p>}
    <label>File name (optional) <input value={exportName} maxLength={80} disabled={busy} onChange={e=>setExportName(e.target.value)} placeholder="Use product barcode"/></label>
+   <div className="mp-export-readiness" aria-label="Export readiness"><strong>{exportBlockers.length?"Before exporting":"Ready to export"}</strong>{exportBlockers.length>0&&<ul>{exportBlockers.map(reason=><li key={reason}>{reason}</li>)}</ul>}{!requiredVisible&&<button type="button" disabled={busy} onClick={restoreRequiredLayers}>Show required layers</button>}{eligible&&offer&&<p>Source: {offer.source_file}{offer.source_page>0?", page "+offer.source_page:" (imported row)"} · {period(offer)} · {money.format(amount!)}. Verify the price, dates, payment and public terms. Imported artwork must agree with the source.</p>}<label><input type="checkbox" checked={confirmed} disabled={busy||!eligible||!photo||!requiredVisible} onChange={e=>{setConfirmed(e.target.checked);setPreview("");setPreviewCaption("");}}/> I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.</label></div>
    <button type="button" disabled={busy||(format==="jpg"&&design.backgroundMode==="transparent")||!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()} onClick={()=>{try{void exportItems([buildDraft()],false);}catch(error){setMessage(error instanceof Error?error.message:"Artwork is unavailable.");}}}>Export current artwork</button>
    <label>Export resolution <select disabled={busy} value={exportScale} onChange={e=>setExportScale(Number(e.target.value))}><option value={1}>Original (1×)</option><option value={2}>High resolution (2×)</option></select></label>
    {format==="jpg"&&<label>JPEG quality ({jpegQuality}%) <input type="range" min={50} max={100} value={jpegQuality} disabled={busy} onChange={e=>setJpegQuality(Number(e.target.value))}/></label>}
@@ -951,8 +1001,8 @@ function ProtectedMegaPostStudio(){
     <Editor key={activeSlide} design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
    </div>
    {!focus&&<section className="mp-tray" aria-label="Promotion slides">
-    <div className="mp-tray-bar"><strong>Slides ({Math.max(1,slides.length)}/20)</strong><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide()}>+ Add slide</button><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide(true)}>Duplicate slide</button><button disabled={busy||slides.length<2} onClick={()=>void removeSlide()}>Delete slide</button><button disabled={busy||slides.length<2} onClick={syncSlideLayout}>Apply layout to all slides</button><button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
-    {trayOpen&&<div className="mp-tray-body"><button aria-label="Previous slides" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Array.from({length:Math.max(1,slides.length)},(_,index)=>{const s=slides[index],current=index===activeSlide,src=current?(livePreview||design.backgroundArtwork||templatePreviews[template]):(s?.thumbnail||s?.project.design.backgroundArtwork||templatePreviews[s?.project.template??template]);return <button type="button" key={index} aria-label={"Slide "+(index+1)} aria-pressed={current} disabled={busy} onClick={()=>void selectSlide(index)}>{src?<img className="mp-artwork-thumb" src={src} alt=""/>:null}<strong>Slide {index+1}</strong><small className="mp-slide-title">{current?(offer?.product_description||offer?.description||templates[template].label):s?.label||"Promotion"}</small></button>;})}</div><button aria-label="Next slides" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>}
+    <div className="mp-tray-bar"><strong>Slides ({Math.max(1,slides.length)}/20)</strong><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide()}>+ Add slide</button><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide(true)}>Duplicate slide</button>{removedSlide&&<button disabled={busy||slides.length>=20} onClick={undoRemoveSlide}>Undo delete</button>}<button disabled={busy||slides.length<2} onClick={syncSlideLayout}>Apply layout to all slides</button><button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
+    {trayOpen&&<div className="mp-tray-body"><button aria-label="Previous slides" onClick={()=>trayScroll.current?.scrollBy({left:-280,behavior:"smooth"})}>‹</button><div className="mp-template-strip" ref={trayScroll}>{Array.from({length:Math.max(1,slides.length)},(_,index)=>{const s=slides[index],current=index===activeSlide,src=current?(livePreview||design.backgroundArtwork||templatePreviews[template]):(s?.thumbnail||s?.project.design.backgroundArtwork||templatePreviews[s?.project.template??template]);return <div className="mp-slide-card" key={index}><button type="button" className="mp-slide-select" aria-label={"Slide "+(index+1)} aria-pressed={current} disabled={busy} onClick={()=>selectSlide(index)}>{src?<img className="mp-artwork-thumb" src={src} alt=""/>:null}<strong>Slide {index+1}</strong><small className="mp-slide-title">{current?(offer?.product_description||offer?.description||templates[template].label):s?.label||"Promotion"}</small></button>{slides.length>1&&<button type="button" className="mp-slide-delete" disabled={busy} aria-label={"Delete slide "+(index+1)} title={"Delete slide "+(index+1)} onClick={()=>removeSlide(index)}>×</button>}</div>;})}</div><button aria-label="Next slides" onClick={()=>trayScroll.current?.scrollBy({left:280,behavior:"smooth"})}>›</button></div>}
    </section>}
    <dialog className="mp-template-dialog" ref={templateDialog} aria-labelledby="mp-template-dialog-title" onClick={e=>{if(e.target===e.currentTarget){const b=e.currentTarget.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.currentTarget.close();}}}>
     <div className="mp-template-dialog-header"><h2 id="mp-template-dialog-title">Choose a template</h2><button type="button" aria-label="Close templates" onClick={()=>templateDialog.current?.close()}>✕</button></div>
