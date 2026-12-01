@@ -11,7 +11,7 @@ import { checkProductPrice, philippineToday } from "@/lib/ptg/price-validation.m
 import { formatPromotionPeriod } from "@/lib/ptg/price-validation.mjs";
 import { reviewOfferConflicts, reviewInstallments } from "@/lib/ptg/price-conflicts.mjs";
 import { summarizePrintQueue } from "@/lib/ptg/print-queue-checks.mjs";
-import { visibleOffersForBarcode, memoEntriesForOffer } from "@/lib/ptg/offer-comparison.mjs";
+import { visibleOffersForBarcode, memoEntriesForOffer, visiblePriceTimeline } from "@/lib/ptg/offer-comparison.mjs";
 import { reviewPrintQueue } from "@/lib/ptg/print-preflight.mjs";
 import { appendVisibleBrandOffers } from "@/lib/ptg/queue-selection.mjs";
 import { groupedPrintPlan, expandedPrintBatch, normalizePrintCopies } from "@/lib/ptg/print-batches.mjs";
@@ -1178,6 +1178,16 @@ export default function ProductSearch({
             comparisonPartial ? "Only the first 50 searchable offer rows were checked; results may be incomplete." :
             "Currently searchable same-barcode offers checked. Older replaced memo prices are not included."}
         </p>}
+        {(() => {
+          const visible=visibleOffersForBarcode(detailProduct,[...results,...comparableOffers],queue,{includeSubdealer:canSeeSubdealer&&showSubdealer});
+          const timeline=visiblePriceTimeline(visible,philippineToday());
+          return <details className="ptg-price-checks"><summary>Visible price timeline</summary>
+            <p>Currently loaded authorized offers only. Dates do not establish priority, approval or a complete price history. Prices in the queue are unchanged.</p>
+            <div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Offer</th><th>Starts</th><th>Ends</th><th>Date status</th><th>Tag price</th></tr></thead><tbody>
+              {timeline.map((row,index)=><tr key={row.id+":"+index}><td>{row.campaign}</td><td>{row.start||"—"}</td><td>{row.end||"—"}</td><td>{row.status}{row.early?" · Early print only":""}</td><td>{row.price===null?"Unavailable":peso(row.price)}</td></tr>)}
+            </tbody></table></div>
+          </details>;
+        })()}
         {registryPreview&&<section className="ptg-price-checks" aria-label="Central promotion registry preview"><strong>Central promotion registry</strong>
           <p role="status">{registryMessage}</p>
           {registryOffers.map(o=><div key={o.offer_id}><strong>{o.campaign||"Promotion"} · {o.tag_price===null?"Tag price not available":peso(o.tag_price)}</strong>
