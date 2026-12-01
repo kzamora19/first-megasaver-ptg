@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import InstallApp from "@/components/install-app";
 import WebRelease from "@/components/web-release";
 import { withBasePath } from "@/lib/base-path";
+import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import "./workspace.css";
 
 const apps = [
@@ -12,6 +13,7 @@ const apps = [
   { key: "megaframe", name: "MegaFrame Studio", icon: "megaframe-studio", summary: "Photo frames and collages", src: withBasePath("/studios/?studio=megaframe") },
   { key: "flyer", name: "MegaFlyer Studio", icon: "flyer-studio", summary: "Promotional artwork and flyers", src: withBasePath("/studios/?studio=flyer") },
   { key: "megapost", name: "MegaPost Studio", icon: "megapost-studio", summary: "Product social media advertisements", src: withBasePath("/studios/megapost/") },
+  { key: "desk", name: "Data Desk", icon: "data-desk", summary: "Authorized data management and imports", src: withBasePath("/data-desk/") },
 ] as const;
 type App = (typeof apps)[number]["key"];
 
@@ -27,6 +29,45 @@ function markEmbedded(frame: HTMLIFrameElement) {
   } catch { /* isolated editor or external sign-in remains untouched */ }
 }
 
+// Map only known application launcher destinations, never internal routes.
+function applicationForLink(anchor: HTMLAnchorElement): App | undefined {
+  if (anchor.target && anchor.target !== "_self" || anchor.hasAttribute("download")) return;
+  const target = new URL(anchor.href);
+  if (target.origin !== window.location.origin) return;
+  const path = target.pathname.replace(/\/$/, "");
+  const base = withBasePath("/").replace(/\/$/, "");
+  if (path === "/branchline") return "sales";
+  if (path === base || path === base + "/login" || path === base + "/products") return "ptg";
+  if (path === base + "/data-desk") return "desk";
+  if (path === base + "/studios/megapost") return "megapost";
+  if (path === base + "/studios") {
+    if (target.searchParams.get("studio") === "megaframe") return "megaframe";
+    if (target.searchParams.get("studio") === "flyer") return "flyer";
+  }
+}
+
+// A launcher inside an embedded page must switch the outer frame rather
+// than replace its own document. Cross-origin/protected frames stay opaque.
+const wiredDocuments = new WeakSet<Document>();
+function wireAppNavigation(frame: HTMLIFrameElement, open: (app: App) => void) {
+  try {
+    const doc = frame.contentDocument;
+    if (!doc || frame.contentWindow?.location.origin !== window.location.origin || wiredDocuments.has(doc)) return;
+    wiredDocuments.add(doc);
+    doc.addEventListener("click", event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target as Element | null;
+      const anchor = target?.closest?.("a");
+      if (!anchor || !anchor.closest(".mp-header, .ptg-universal-app-rail, .ptg-universal-drawer, .bl-app-rail, .bl-app-drawer, .bl-protected-app-rail, .bl-protected-app-drawer")) return;
+      const app = applicationForLink(anchor);
+      if (!app) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      open(app);
+    }, true);
+  } catch { /* inaccessible document; leave its navigation untouched */ }
+}
+
 export default function MobileWorkspace() {
   const [current, setCurrent] = useState<App | null>(null);
   const [opened, setOpened] = useState<App[]>([]);
@@ -37,6 +78,33 @@ export default function MobileWorkspace() {
     setCurrent(app);
     setListOpen(false);
   }
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("app");
+    const app = apps.find(item => item.key === requested);
+    if(app)open(app.key);
+  }, []);
+  // A logout or replaced PTG identity invalidates cached application frames.
+  // Drafts remain on disk; never reveal the previous user's mounted document.
+  useEffect(() => {
+    let previous = getPtgAppSessionId();
+    const checkIdentity = () => {
+      const next = getPtgAppSessionId();
+      if (previous && previous !== next) {
+        setCurrent(app => app === "sales" ? app : null);
+        setOpened(apps => apps.filter(app => app === "sales"));
+        setListOpen(false);
+      }
+      previous = next;
+    };
+    window.addEventListener("storage", checkIdentity);
+    window.addEventListener("focus", checkIdentity);
+    const timer = window.setInterval(checkIdentity, 1000);
+    return () => {
+      window.removeEventListener("storage", checkIdentity);
+      window.removeEventListener("focus", checkIdentity);
+      window.clearInterval(timer);
+    };
+  }, []);
   // Relay only the existing public update button on the active same-origin
   // application document. The protected editor iframe stays opaque.
   useEffect(()=>{
@@ -103,8 +171,13 @@ export default function MobileWorkspace() {
     <header className="mobile-workspace-header">
       <button type="button" className="mobile-workspace-brand" onClick={() => setListOpen(value=>!value)} aria-label={listOpen?"Close application list":"Open application list"} aria-expanded={listOpen} aria-controls="mobile-app-list">
         <img src={withBasePath("/icons/official/branchline.png")} width="34" height="34" alt="" />
-        <span>{apps.find(app=>app.key===current)?.name ?? "Branchline Workspace"}</span>
+        <span>Branchline Workspace</span>
       </button>
+      <div className="workspace-desktop-apps" aria-label="Workspace shortcuts">
+        {apps.map(app=><button key={app.key} type="button" title={app.name} aria-label={"Switch to "+app.name} aria-current={current===app.key?"page":undefined} onClick={()=>open(app.key)}>
+          <span className={"ptg-official-app-icon "+app.icon} aria-hidden="true"/><span>{app.name}</span>
+        </button>)}
+      </div>
     </header>
     <div className="mobile-workspace-content">
       {current === null && <section className="mobile-workspace-home">
@@ -113,7 +186,7 @@ export default function MobileWorkspace() {
         <InstallApp name="Branchline Workspace" />
       </section>}
       {apps.filter(app => opened.includes(app.key)).map(app => <iframe key={app.key} title={app.name}
-        src={app.src} hidden={current !== app.key} onLoad={event=>markEmbedded(event.currentTarget)} allow="camera; clipboard-write; web-share" />)}
+        src={app.src} hidden={current !== app.key} onLoad={event=>{markEmbedded(event.currentTarget);wireAppNavigation(event.currentTarget, open);}} allow="camera; clipboard-write; web-share" />)}
       {listOpen && <div className="mobile-app-overlay" onClick={event=>{if(event.target===event.currentTarget)setListOpen(false);}}>
         <section id="mobile-app-list" className="mobile-app-list" aria-label="Branchline applications">
           <h2>Branchline applications</h2><div className="mobile-workspace-choices">{choices}</div>

@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
 import {layerKeys,removeEdgeWhite,removeConnectedGap,preserveWhiteCutout,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
@@ -22,9 +22,11 @@ const isCustomSize=(value:unknown):value is CanvasSize=>Array.isArray(value)&&va
 const canvasSize=(layout:Layout,custom?:CanvasSize):CanvasSize=>layout==="custom"?custom??defaultCustomSize:layouts[layout];
 const studioMenus = [["Projects","▱"],["Templates","▧"],["Product Lookup","⌕"],["Product Photos","▣"],["Canvas & Layout","▤"],["Text & WordArt","T"],["Background & Decorations","◈"],["Branch Information","⌂"],["Export Artwork","↓"],["Settings","⚙"]] as const;
 type StudioMenu = (typeof studioMenus)[number][0];
-type SavedProject={version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
+type SavedProject={localUi?:{title:string;panel:StudioMenu;zoom:number;format:ExportFormat;scale:number;quality:number};version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
 function projectDb(){return new Promise<IDBDatabase>((resolve,reject)=>{const req=indexedDB.open("megapost-projects-v1",1);req.onupgradeneeded=()=>{req.result.createObjectStore("drafts");};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(Error("Local project storage unavailable."));});}
-async function projectAccess(key:string,value?:SavedProject){const db=await projectDb();try{return await new Promise<SavedProject|undefined>((resolve,reject)=>{const tx=db.transaction("drafts",value?"readwrite":"readonly"),store=tx.objectStore("drafts"),req=value?store.put(value,key):store.get(key);let result:SavedProject|undefined;req.onsuccess=()=>{if(!value)result=req.result;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(Error("Project storage failed."));tx.onabort=()=>reject(Error("Project storage aborted."));});}finally{db.close();}}
+let localWriteChain:Promise<unknown>=Promise.resolve();
+function writeLocalProject(key:string,value:SavedProject|null){const pending=localWriteChain.catch(()=>{}).then(()=>projectAccess(key,value));localWriteChain=pending;return pending;}
+async function projectAccess(key:string,value?:SavedProject|null){const db=await projectDb();try{return await new Promise<SavedProject|undefined>((resolve,reject)=>{const tx=db.transaction("drafts",value!==undefined?"readwrite":"readonly"),store=tx.objectStore("drafts"),req=value===null?store.delete(key):value?store.put(value,key):store.get(key);let result:SavedProject|undefined;req.onsuccess=()=>{if(!value)result=req.result;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(Error("Project storage failed."));tx.onabort=()=>reject(Error("Project storage aborted."));});}finally{db.close();}}
 type CloudProject={id:string;title:string;revision:number;updated_at:string;can_edit:boolean};
 type CatalogProduct={barcode:string;description:string;brand:string|null;category:string|null;sub_category:string|null};
 type CloudPhoto={id:string;barcode:string;description:string;source:string;created_at:string};
@@ -315,6 +317,13 @@ export default function MegaPostStudio(){
   void invokePtgAuth("session").then(r=>{if(active&&allowed(r.account)){setAccount(r.account);const code=r.account?.branchCode??"";const footer=branchFooter(code,r.account?.branchName??"");setBranch(code);setBranchName(footer.name);setContact(footer.contact);}else if(active)setMessage("Studio access requires an active Team Leader or higher account.");}).catch(()=>{if(active)setMessage("Sign in to PTG to open MegaPost.");}).finally(()=>{if(active)setChecking(false);});
   return()=>{active=false;};
  },[]);
+ useEffect(()=>{
+  if(!account)return;
+  const check=()=>{if(session.current!==getPtgAppSessionId()){setAccount(undefined);setMessage("Your sign-in changed. Sign in again to continue.");}};
+  window.addEventListener("storage",check);window.addEventListener("focus",check);
+  const timer=window.setInterval(check,1000);
+  return()=>{window.removeEventListener("storage",check);window.removeEventListener("focus",check);window.clearInterval(timer);};
+ },[account]);
  const [lookupMode,setLookupMode]=useState<"barcode"|"catalog"|"advanced">("barcode");
  const [catalogField,setCatalogField]=useState<"brand"|"description"|"category"|"sub_category">("category");
  const [memoFilter,setMemoFilter]=useState("");
@@ -331,19 +340,23 @@ export default function MegaPostStudio(){
  const brandLogo=brandLogos["aircon:"+logoKey]?.url;
  const [photoURL,setPhotoURL]=useState(""),[savedHint,setSavedHint]=useState(""),[photoModel,setPhotoModel]=useState(""),[sitePhotos,setSitePhotos]=useState<OfficialPhoto[]>([]),[siteSelected,setSiteSelected]=useState(""),[siteConfirmed,setSiteConfirmed]=useState(false);
  const draftScope=account&&branch?account.username+"::"+branch.trim():"";
+ const [recoveredScope,setRecoveredScope]=useState("");
+ const autoRecoverScope=account?.branchCode&&account.branchCode===branch?draftScope:"";
+ const leaving=useRef(false),draftGeneration=useRef(0);
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
  function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang};}
+ function localSnapshot():SavedProject{return {...snapshot(),localUi:{title:projectTitle,panel,zoom,format,scale:exportScale,quality:jpegQuality}};}
  function validateProject(p:SavedProject){if(!p||p.version!==1||p.branch!==branch.trim()||!validDesign(p.design)||!(p.layout==="custom"?isCustomSize(p.customSize):Object.hasOwn(layouts,p.layout))||!Object.hasOwn(templates,p.template)||!["Taglish","English","Filipino"].includes(p.captionLang)||!p.barcode||p.barcode.length>80||!p.offerId||![p.photo,p.original].every(v=>typeof v==="string"&&v.length<25*1024*1024&&(!v||/^data:image\/(png|jpeg|webp);base64,/.test(v)))||![p.branchName,p.contact,p.terms,p.freebie].every(v=>typeof v==="string"&&v.length<=200))throw Error("Invalid project or different branch.");}
  useEffect(()=>{
-  if(!draftScope||!offer||!validDesign(design))return;
-  let current=true;
+  if(!draftScope||!offer||!validDesign(design)||(autoRecoverScope&&recoveredScope!==autoRecoverScope))return;
+  let current=true;const generation=draftGeneration.current;
   const timer=window.setTimeout(()=>{
-   if(session.current!==getPtgAppSessionId())return;
+   if(generation!==draftGeneration.current||session.current!==getPtgAppSessionId())return;
    setSavedHint("Saving on this device…");
-   void projectAccess(draftScope,snapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
-  },1000);
+   void writeLocalProject(draftScope,localSnapshot()).then(()=>{if(current)setSavedHint("Auto-saved on this device");}).catch(()=>{if(current)setSavedHint("Auto-save failed. Save a backup.");});
+  },300);
   return()=>{current=false;window.clearTimeout(timer);};
- },[draftScope,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang]);
+ },[draftScope,autoRecoverScope,recoveredScope,barcode,offer,selected,photo,original,design,template,layout,customSize,branchName,contact,terms,freebie,captionLang,projectTitle,panel,zoom,format,exportScale,jpegQuality]);
  useEffect(()=>{
   if(!account)return;
   let current=true;
@@ -396,13 +409,14 @@ export default function MegaPostStudio(){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage("");
   try{await checkAccount();await fn();}catch(e){setMessage(e instanceof Error?e.message:"MegaPost operation failed.");}finally{lock.current=false;setBusy(false);}
  }
- async function retrieveProject(p?:SavedProject){
+ async function retrieveProject(p?:SavedProject,restoreLocalUi=false){
   let restored=false;
   await task(async()=>{
    const v=p??await projectAccess(draftScope);
    if(!v)throw Error("No saved project for this branch and account.");
    validateProject(v);
-   const rows=await candidates(v.barcode,v.branch);
+   const rows=await candidates(v.barcode,v.branch).catch(error=>{if(!restoreLocalUi)throw error;return [] as ArtworkOffer[];});
+   if(session.current!==getPtgAppSessionId())throw Error("Session changed during project recovery.");
    const active=rows.some(o=>o.offer_id===v.offerId);
    if(v.photo)await image(v.photo);
    setHistorical(active?undefined:{
@@ -410,14 +424,77 @@ export default function MegaPostStudio(){
     campaign:"",valid_from:"",valid_to:"",source_file:"Original offer unavailable",
     source_page:0,price_conflict:false,approval_id:null,advertised_price:null,
    });
-   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);const footer=branchFooter(v.branch,account?.branchName||v.branchName);setBranchName(footer.name);
-   setContact(v.contact||footer.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
+   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setBranchName(v.branchName);
+   setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
    setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
    invalidate();resetLibrary();
+   if(restoreLocalUi&&v.localUi){
+    const ui=v.localUi;
+    if(typeof ui.title==="string")setProjectTitle(ui.title.slice(0,100));
+    if(studioMenus.some(([name])=>name===ui.panel))setPanel(ui.panel);
+    if(Number.isFinite(ui.zoom)&&ui.zoom>=25&&ui.zoom<=200)setZoom(ui.zoom);
+    if(["png","jpg","pdf"].includes(ui.format))setFormat(ui.format);
+    if([1,2,3].includes(ui.scale))setExportScale(ui.scale);
+    if(Number.isFinite(ui.quality)&&ui.quality>=10&&ui.quality<=100)setJpegQuality(ui.quality);
+   }
    setMessage(active?"Project restored. Review the current offer and reconfirm before export.":"Historical project restored as a draft. Choose a current offer for this barcode before exporting.");
    restored=true;
   });
   return restored;
+ }
+ // Restore the local draft only after the signed-in account and its assigned
+ // branch are known. Existing retrieval revalidates prices and clears approval.
+ useEffect(()=>{
+  if(!autoRecoverScope)return;
+  let active=true;
+  void (async()=>{
+   try{
+    const saved=await projectAccess(autoRecoverScope);
+    if(!active||session.current!==getPtgAppSessionId())return;
+    if(saved){
+     if(await retrieveProject(saved,true)){if(active)setSavedHint("Previous local project recovered. Reconfirm the offer before export.");}
+    }
+   }catch{if(active)setSavedHint("Local recovery unavailable. Use Projects to retrieve a backup.");}
+   finally{if(active)setRecoveredScope(autoRecoverScope);}
+  })();
+  return()=>{active=false;};
+  // Recovery intentionally runs on scope change, not on every editor render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[autoRecoverScope]);
+
+ async function newProject(){
+  if(busy||lock.current)return;
+  if((offer||photo||projectTitle.trim()||queue.length)&&!window.confirm("Start a new project and discard the current local draft? Saved cloud projects are kept."))return;
+  lock.current=true;setBusy(true);draftGeneration.current++;
+  try{
+   if(draftScope)await writeLocalProject(draftScope,null);
+   setBarcode("");setOffers([]);setSelected("");setHistorical(undefined);
+   setPhoto("");setOriginal("");setFreebie("");setTerms("Subject to product availability and applicable promotion terms.");
+   setTemplate("payday");setLayout("square");setCustomSize(defaultCustomSize);setDesign(structuredClone(initialDesign));
+   setProjectTitle("");setCloudCurrent(undefined);setCloudSelection("");setExportName("");
+   setQueue([]);setGridIds([]);setGridPreview(undefined);setCaptionLang("Taglish");resetLibrary();invalidate();
+   setPanel("Product Lookup");setSavedHint("New project");setMessage("New project started.");
+  }catch{setMessage("Could not clear the local draft. Your project was kept.");}
+  finally{lock.current=false;setBusy(false);}
+ }
+ async function persistBeforeLeaving(){
+  if(!draftScope||!offer||!validDesign(design))return true;
+  try{
+   if(session.current!==getPtgAppSessionId())return true;
+   await writeLocalProject(draftScope,localSnapshot());
+   return true;
+  }catch{return window.confirm("Your current project could not be saved. Leave MegaPost anyway?");}
+ }
+ async function saveBeforeNavigation(event:MouseEvent<HTMLAnchorElement>){
+  if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+  const destination=event.currentTarget.href;
+  if(destination===window.location.href){event.preventDefault();return;}
+  if(!draftScope||!offer||!validDesign(design))return;
+  event.preventDefault();
+  if(leaving.current)return;
+  leaving.current=true;
+  if(!await persistBeforeLeaving()){leaving.current=false;return;}
+  window.location.assign(destination);
  }
  async function loadBackup(file:File|undefined){if(!file)return;try{if(file.size>50*1024*1024)throw Error("Backup exceeds safe size.");await retrieveProject(JSON.parse(await file.text()));}catch(e){setMessage(e instanceof Error?e.message:"Invalid project backup.");}}
  async function resources(action:string,operation:string,fields:Record<string,unknown>={}){const data=await invokePtgData("ptg-products",{action,operation,branchCode:branch.trim(),...fields},AbortSignal.timeout(30000));return data.result;}
@@ -555,6 +632,7 @@ export default function MegaPostStudio(){
  }
  if(!enabled)return <main className="shell"><section className="panel"><h1>MegaPost Studio</h1><p>This development module is not enabled.</p><Link href="/studios/">Back to Creative Studios</Link></section></main>;
  if(checking)return <main className="shell"><p role="status">Checking Studio authorization…</p></main>;
+ if(autoRecoverScope&&recoveredScope!==autoRecoverScope)return <main className="shell"><p role="status">Recovering your MegaPost project…</p></main>;
  if(!account)return <main className="shell"><section className="panel"><p role="alert">{message}</p><Link href="/login/">Return to PTG login</Link></section></main>;
  const applications=[{name:"Price Tag Generator",href:withBasePath("/"),icon:"r6/Approved.ptg.png"},{name:"Sales Tracker",href:"/branchline/",icon:"r6/Approved.sales.png"},{name:"MegaFrame Studio",href:withBasePath("/studios/?studio=megaframe"),icon:"r6/Approved.megaframe.png"},{name:"MegaFlyer Studio",href:withBasePath("/studios/?studio=flyer"),icon:"r6/Approved.megaflyer.png"},{name:"MegaPost Studio",href:withBasePath("/studios/megapost/"),icon:"r6/Approved.megapost.svg"}];
  const [canvasWidth,canvasHeight]=canvasSize(layout,customSize);
@@ -565,13 +643,13 @@ export default function MegaPostStudio(){
  const savings=eligible&&srp&&amount!==null&&srp>amount?srp-amount:0;
  return <main className={"mp-shell"+(focus?" mp-focus":"")}>
   <header className="mp-header">
-   <a className="mp-brand-home" href="/branchline/apps/" aria-label="Branchline Workspace Home"><img src={withBasePath("/icons/r6/Approved.branchline.png")} alt=""/></a>
-   <a className="mp-wordmark" href="/branchline/apps/"><img src={withBasePath("/icons/r6/BranchlineWordartFull.png")} alt="Branchline Workspace"/></a>
+   <a onClick={saveBeforeNavigation} className="mp-brand-home" href="/branchline/apps/" aria-label="Branchline Workspace Home"><img src={withBasePath("/icons/r6/Approved.branchline.png")} alt=""/></a>
+   <a onClick={saveBeforeNavigation} className="mp-wordmark" href="/branchline/apps/"><img src={withBasePath("/icons/r6/BranchlineWordartFull.png")} alt="Branchline Workspace"/></a>
    <img className="mp-megasaver" src={withBasePath("/icons/r6/FirstMegasaverHeader.png")} alt="1st Megasaver"/>
    <nav className="mp-header-apps" aria-label="Branchline applications">
-    {applications.map(app=><a key={app.name} href={app.href} title={app.name} aria-label={"Open "+app.name} aria-current={app.name==="MegaPost Studio"?"page":undefined}><img src={withBasePath("/icons/"+app.icon)} alt=""/></a>)}
+    {applications.map(app=><a onClick={saveBeforeNavigation} key={app.name} href={app.href} title={app.name} aria-label={"Open "+app.name} aria-current={app.name==="MegaPost Studio"?"page":undefined}><img src={withBasePath("/icons/"+app.icon)} alt=""/></a>)}
    </nav>
-   <details className="mp-account"><summary><strong>{account.displayName||account.username}</strong><small>{account.legacyRole||account.role}</small></summary><LogoutButton/></details>
+   <details className="mp-account"><summary><strong>{account.displayName||account.username}</strong><small>{account.legacyRole||account.role}</small></summary><LogoutButton beforeLogout={persistBeforeLeaving}/></details>
   </header>
   <nav className={"mp-sidebar "+(sidebar?"expanded":"")} aria-label="MegaPost tools">
    <button type="button" onClick={()=>setSidebar(!sidebar)} aria-label="Toggle sidebar" aria-expanded={sidebar}><span>☰</span>{sidebar&&"Studio tools"}</button>
@@ -582,6 +660,7 @@ export default function MegaPostStudio(){
     <div className="mp-studio-title"><img src={withBasePath("/icons/r6/Approved.megapost.svg")} alt=""/><h1>MegaPost Studio</h1></div>
     <input aria-label="Project name" placeholder="Untitled project" value={projectTitle} maxLength={100} onChange={e=>setProjectTitle(e.target.value)}/>
     <span className="mp-save-status">{savedHint||"Unsaved changes"}</span>
+    <button type="button" disabled={busy} onClick={()=>void newProject()}>New Project</button>
     <button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save</button>
     <button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Save As</button>
     <button disabled={busy||!offer} onClick={()=>{if(eligible&&confirmed&&photo)void previewDraft(false);else void designPreview();openPanel("Export Artwork");}}>Preview</button>
@@ -692,7 +771,7 @@ export default function MegaPostStudio(){
     <button className="admin-button" type="button" disabled={!requiredVisible||!eligible||!confirmed||!photo||!branchName.trim()||!terms.trim()||queue.length>=20} onClick={()=>void previewDraft(true)}>Add to batch</button>
    </section>
   {preview&&<section className="mp-controls" hidden={panel!=="Export Artwork"}><h3>Artwork preview</h3><img src={preview} alt="Approved promotion artwork preview" style={{width:"100%",maxWidth:500,height:"auto"}}/><textarea readOnly rows={9} value={previewCaption}/><button disabled={busy} onClick={()=>void navigator.clipboard.writeText(previewCaption).then(()=>setMessage("Caption copied.")).catch(()=>setMessage("Select caption text to copy."))}>Copy caption</button></section>}
-  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts are scoped to the signed-in account and selected branch on this device. Use a project backup to transfer to another device; price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||!offer||!draftScope} onClick={()=>void task(async()=>{await projectAccess(draftScope,snapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject()}>Retrieve saved project</button><button disabled={busy||!offer} onClick={()=>download(new Blob([JSON.stringify(snapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
+  <section className="mp-controls" id="mp-projects" hidden={panel!=="Projects"}><div className="mp-row"><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud()}>Save to branch cloud</button><button disabled={busy||!offer||!projectTitle.trim()} onClick={()=>void saveCloud(true)}>Duplicate as new project</button><button disabled={busy||!draftScope} onClick={()=>void refreshProjects()}>List branch projects</button></div><label>Saved cloud project <select value={cloudSelection} onChange={e=>setCloudSelection(e.target.value)}><option value="">Choose project</option>{cloudProjects.map(p=><option key={p.id} value={p.id}>{p.title} · r{p.revision}{p.can_edit?"":" (read-only)"}</option>)}</select></label><button disabled={busy||!cloudSelection} onClick={()=>void openCloud()}>Retrieve cloud project</button><button disabled={busy||!cloudCurrent?.can_edit} onClick={()=>void deleteCloud()}>Delete saved cloud project</button><p>Local drafts are scoped to the signed-in account and selected branch on this device. Use a project backup to transfer to another device; price approval is always checked again.</p><p>{savedHint}</p><div className="mp-row"><button disabled={busy||!offer||!draftScope} onClick={()=>void task(async()=>{await writeLocalProject(draftScope,localSnapshot());setSavedHint("Saved on this device.");})}>Save project</button><button disabled={busy||!draftScope} onClick={()=>void retrieveProject(undefined,true)}>Retrieve saved project</button><button disabled={busy||!offer} onClick={()=>download(new Blob([JSON.stringify(snapshot())],{type:"application/json"}),"MegaPost-"+safeFileName(barcode)+".json")}>Download project backup</button></div><label>Import project backup <input disabled={busy||!draftScope} type="file" accept=".json,application/json" onChange={e=>void loadBackup(e.target.files?.[0])}/></label></section>
   <section className="mp-controls" id="mp-export" hidden={panel!=="Export Artwork"}><h3>Export queue ({queue.length}/20)</h3><p>Every export checks the live selected memo, price and dates. Changed or expired promotions are blocked.</p>
    <label>File format <select disabled={busy} value={format} onChange={e=>setFormat(e.target.value as ExportFormat)}><option value="png">PNG</option><option value="jpg">JPEG</option><option value="pdf">PDF</option></select></label>
    {format==="jpg"&&(design.backgroundMode==="transparent"||queue.some(item=>item.design.backgroundMode==="transparent"))&&<p>Choose PNG or PDF to export artwork with a transparent background.</p>}
