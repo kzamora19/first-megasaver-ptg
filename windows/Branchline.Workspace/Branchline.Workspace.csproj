@@ -6,9 +6,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>Branchline.Workspace.Preview</AssemblyName>
+    <AssemblyName>Branchline.Workspace.R6</AssemblyName>
     <RootNamespace>Branchline.Workspace</RootNamespace>
-    <Version>0.2.0-preview.2</Version>
+    <Version>0.6.0-test.1</Version>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>
