@@ -1,5 +1,5 @@
-; Branchline Workspace Preview — isolated user-level install.
-; ONLY staging.github.io. Same preview AppId supports preview-to-preview upgrades.
+; R6 only: independent user-level installer.
+; R6-specific AppId and profile; no preview or production upgrades.
 ; NEVER overwrite or migrate the legacy production Branchline Workspace install.
 #ifndef AppSource
   #error AppSource is required (publish output)
@@ -8,17 +8,17 @@
   #error OutputDir is required (CI artifacts)
 #endif
 
-#define AppVersion "0.2.0-preview.2"
+#define AppVersion "0.6.0-test.1"
 
 [Setup]
-AppId={{DD67574D-6DB8-4F31-AD3F-F519C17A2215}
-AppName=Branchline Workspace Preview
+AppId={{A146DB5B-5117-45A5-A962-E9E1C9CDBB64}
+AppName=Branchline Workspace R6
 AppVersion={#AppVersion}
-AppVerName=Branchline Workspace Preview {#AppVersion}
+AppVerName=Branchline Workspace R6 {#AppVersion}
 AppPublisher=Branchline
-DefaultDirName={localappdata}\Programs\Branchline Workspace Preview
-DefaultGroupName=Branchline Workspace Preview
-UninstallDisplayIcon={app}\Branchline.Workspace.Preview.exe
+DefaultDirName={localappdata}\Programs\Branchline Workspace R6
+DefaultGroupName=Branchline Workspace R6
+UninstallDisplayIcon={app}\Branchline.Workspace.R6.exe
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -27,15 +27,15 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 OutputDir={#OutputDir}
-OutputBaseFilename=Branchline-Unified-Staging-Preview-Setup-x64
-VersionInfoProductName=Branchline Workspace Preview
-VersionInfoVersion=0.2.0.2
+OutputBaseFilename=Branchline-Workspace-R6-Setup-x64
+VersionInfoProductName=Branchline Workspace R6
+VersionInfoVersion=0.6.0.1
 
 [Files]
 Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Branchline Workspace Preview"; Filename: "{app}\Branchline.Workspace.Preview.exe"
+Name: "{autoprograms}\Branchline Workspace R6"; Filename: "{app}\Branchline.Workspace.R6.exe"
 
 [Run]
-Filename: "{app}\Branchline.Workspace.Preview.exe"; Description: "Launch Branchline Workspace Preview"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Branchline.Workspace.R6.exe"; Description: "Launch Branchline Workspace R6"; Flags: nowait postinstall skipifsilent
