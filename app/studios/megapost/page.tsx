@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
-import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
+import {sharpenOpaque,layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import TemplateManager,{type CustomTemplate} from "./template-manager";
 import Link from "next/link";
@@ -143,12 +143,12 @@ function visiblePhotoBounds(photo:HTMLImageElement){
  return {x:left,y:top,w:Math.min(w,Math.ceil((r+3)*w/c.width))-left,h:Math.min(h,Math.ceil((b+3)*h/c.height))-top};
 }
 // Sharpen only opaque interior pixels at the actual output size; do not alter cutout alpha.
-function sharpenedProduct(photo:HTMLImageElement,b:{x:number;y:number;w:number;h:number},width:number,height:number){
+function sharpenedProduct(photo:HTMLImageElement,b:{x:number;y:number;w:number;h:number},width:number,height:number,strength:number){
+ if(strength===0)return null;
  const c=document.createElement("canvas"),factor=Math.min(1,4096/Math.max(width,height),Math.sqrt(12000000/(width*height)));c.width=Math.max(1,Math.round(width*factor));c.height=Math.max(1,Math.round(height*factor));
  const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return null;
  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(photo,b.x,b.y,b.w,b.h,0,0,c.width,c.height);
- try{const px=ctx.getImageData(0,0,c.width,c.height),data=px.data,src=new Uint8ClampedArray(data),stride=c.width*4;
- for(let y=1;y<c.height-1;y++)for(let x=1;x<c.width-1;x++){const i=y*stride+x*4;if(src[i+3]<248||[i-4,i+4,i-stride,i+stride].some(k=>src[k+3]<248))continue;for(let channel=0;channel<3;channel++){const k=i+channel,delta=src[k]-(src[k-4]+src[k+4]+src[k-stride]+src[k+stride])/4;data[k]=src[k]+Math.max(-18,Math.min(18,delta*.42));}}
+ try{const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(sharpenOpaque(px.data,c.width,c.height,strength));
  ctx.putImageData(px,0,0);}catch{return null;}
  return c;
 }
@@ -214,7 +214,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
     const iw=b.w*f,ih=b.h*f;
     ctx.save();ctx.beginPath();ctx.rect(x,y,ww,cy-y+1);ctx.clip();
     if(mode!=="cutout"){ctx.shadowColor="#00000055";ctx.shadowBlur=Math.max(1,w*.006);ctx.shadowOffsetY=Math.max(1,w*.002);}
-    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";const sharp=sharpenedProduct(photo,b,iw*scale,ih*scale);if(sharp)ctx.drawImage(sharp,cx-iw/2,cy-ih,iw,ih);else ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";const sharp=sharpenedProduct(photo,b,iw*scale,ih*scale,g.photoSharpness??42);if(sharp)ctx.drawImage(sharp,cx-iw/2,cy-ih,iw,ih);else ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
     ctx.restore();
    }
    ctx.restore();
@@ -352,6 +352,7 @@ function MegaPostLocalDemo(){
  <label>Sample description <input maxLength={100} value={description} onChange={e=>setDescription(e.target.value)}/></label>
  <label>Local photo <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>void importPhoto(e.target.files?.[0])}/></label>
  <button disabled={busy||!original} onClick={()=>void removeBackground()}>Remove white background</button><button disabled={!original||busy} onClick={()=>setPhoto(original)}>Restore original</button>
+ <label>Photo sharpness <select value={design.photoSharpness??42} onChange={e=>setDesign(d=>({...d,photoSharpness:+e.target.value}))}><option value={0}>Off</option><option value={42}>Standard</option><option value={75}>Stronger</option></select></label><small>Improves edge contrast; cannot restore missing image detail.</small>
  <div id="mp-text-controls"/><div id="mp-background-controls"/>
  <button disabled={busy||!preview} onClick={()=>void download()}>Export watermarked sample PNG</button><p role="status">{status}</p></aside>
  <Editor design={design} change={setDesign} preview={preview} ratio={size[0]/size[1]} photoRatio={1} zoom={zoom} setZoom={setZoom} focus={false} openPanel={()=>{}}/>
@@ -860,6 +861,7 @@ function ProtectedMegaPostStudio(){
     <small>For white-on-white photos, protection favors preserving the product. Turn it off only if you need stronger background removal.</small>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
     {photo&&<>
+     <label>Photo sharpness <select value={design.photoSharpness??42} onChange={e=>{setDesign(d=>({...d,photoSharpness:+e.target.value}));invalidate();}}><option value={0}>Off</option><option value={42}>Standard</option><option value={75}>Stronger</option></select></label><small>Non-destructive preview and export enhancement. Use a higher-resolution source if details are missing.</small>
      {photoInfo&&<p role="status" className="mp-cutout-status">{photoInfo.width} × {photoInfo.height} px · {Math.min(photoInfo.width,photoInfo.height)<400?"Low-resolution source: use a larger original for more detail. ":""} {photoInfo.status==="review"?"Cutout needs review — background may remain or product may touch the edges. Compare with the original or use Precise product outline.":"Transparent margins detected. Inspect the product edges before export."}</p>}
      <div className="mp-row"><button type="button" disabled={!original||busy} aria-pressed={outlineMode} onClick={()=>{setOutlineMode(v=>!v);setOutlinePoints([]);setGapMode(false);}}>{outlineMode?"Cancel outline":"Precise product outline"}</button></div>
      {outlineMode&&original&&<div className="mp-controls">
