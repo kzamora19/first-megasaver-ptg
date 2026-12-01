@@ -23,7 +23,7 @@ const canvasSize=(layout:Layout,custom?:CanvasSize):CanvasSize=>layout==="custom
 const studioMenus = [["Projects","▱"],["Templates","▧"],["Product Lookup","⌕"],["Product Photos","▣"],["Canvas & Layout","▤"],["Text & WordArt","T"],["Background & Decorations","◈"],["Branch Information","⌂"],["Export Artwork","↓"],["Settings","⚙"]] as const;
 type StudioMenu = (typeof studioMenus)[number][0];
 type Slide={project:SavedProject;thumbnail?:string;label?:string};
-type SavedProject={slides?:Slide[];activeSlide?:number;localUi?:{title:string;panel:StudioMenu;zoom:number;format:ExportFormat;scale:number;quality:number};version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
+type SavedProject={slides?:Slide[];activeSlide?:number;catalogLabel?:string;catalogBrand?:string;localUi?:{title:string;panel:StudioMenu;zoom:number;format:ExportFormat;scale:number;quality:number};version:1;branch:string;barcode:string;offerId:string;branchName:string;contact:string;photo:string;original:string;template:Template;layout:Layout;customSize?:CanvasSize;terms:string;freebie:string;design:Design;captionLang:string};
 function projectDb(){return new Promise<IDBDatabase>((resolve,reject)=>{const req=indexedDB.open("megapost-projects-v1",1);req.onupgradeneeded=()=>{req.result.createObjectStore("drafts");};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(Error("Local project storage unavailable."));});}
 let localWriteChain:Promise<unknown>=Promise.resolve();
 function writeLocalProject(key:string,value:SavedProject|null){const pending=localWriteChain.catch(()=>{}).then(()=>projectAccess(key,value));localWriteChain=pending;return pending;}
@@ -143,7 +143,7 @@ function visiblePhotoBounds(photo:HTMLImageElement){
 }
 // Sharpen only opaque interior pixels at the actual output size; do not alter cutout alpha.
 function sharpenedProduct(photo:HTMLImageElement,b:{x:number;y:number;w:number;h:number},width:number,height:number){
- const c=document.createElement("canvas");c.width=Math.max(1,Math.round(width));c.height=Math.max(1,Math.round(height));
+ const c=document.createElement("canvas"),factor=Math.min(1,4096/Math.max(width,height),Math.sqrt(12000000/(width*height)));c.width=Math.max(1,Math.round(width*factor));c.height=Math.max(1,Math.round(height*factor));
  const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return null;
  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(photo,b.x,b.y,b.w,b.h,0,0,c.width,c.height);
  try{const px=ctx.getImageData(0,0,c.width,c.height),data=px.data,src=new Uint8ClampedArray(data),stride=c.width*4;
@@ -381,7 +381,7 @@ export default function MegaPostStudio(){
  const autoRecoverScope=account?.branchCode&&account.branchCode===branch?draftScope:"";
  const leaving=useRef(false),draftGeneration=useRef(0);
  const [projectTitle,setProjectTitle]=useState(""),[cloudProjects,setCloudProjects]=useState<CloudProject[]>([]),[cloudCurrent,setCloudCurrent]=useState<CloudProject>(),[cloudSelection,setCloudSelection]=useState(""),[sharedPhotos,setSharedPhotos]=useState<CloudPhoto[]>([]),[sharedSelection,setSharedSelection]=useState(""),[sharedConfirmed,setSharedConfirmed]=useState(false),[imageSource,setImageSource]=useState("");
- function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang};}
+ function snapshot():SavedProject{return {version:1,branch:branch.trim(),barcode,offerId:selected,branchName,contact,photo,original,template,layout,customSize,terms,freebie,design,captionLang,...(historical?.offer_id==="catalog-only"?{catalogLabel:historical.description,catalogBrand:historical.brand??""}:{})};}
  function captureSlide():Slide{
   let thumbnail:string|undefined;
   const source=document.querySelector<HTMLImageElement>(".mp-board>img");
@@ -459,7 +459,7 @@ export default function MegaPostStudio(){
    const v=p??await projectAccess(draftScope);
    if(!v)throw Error("No saved project for this branch and account.");
    validateProject(v,restoreLocalUi||slideSwitch||Array.isArray(v.slides));
-   const deck=!slideSwitch&&Array.isArray(v.slides)&&v.slides.length>0&&v.slides.length<=20?v.slides:undefined;
+   const deck=!slideSwitch&&Array.isArray(v.slides)&&v.slides.length>0&&v.slides.length<=20?v.slides.map(s=>({project:s.project,thumbnail:typeof s.thumbnail==="string"&&s.thumbnail.length<250000&&s.thumbnail.startsWith("data:image/png;base64,")?s.thumbnail:undefined,label:typeof s.label==="string"?s.label.slice(0,300):undefined})):undefined;
    if(deck){for(const s of deck){if(!s?.project)throw Error("Invalid slide.");validateProject(s.project,true);}if(!Number.isInteger(v.activeSlide)||v.activeSlide!<0||v.activeSlide!>=deck.length)throw Error("Invalid selected slide.");}
    const rows=v.offerId&&v.barcode?await candidates(v.barcode,v.branch,v.offerId.startsWith("srp:")?"regular":"all").catch(error=>{if(!restoreLocalUi&&!slideSwitch)throw error;return [] as ArtworkOffer[];}):[];
    if(session.current!==getPtgAppSessionId())throw Error("Session changed during project recovery.");
@@ -467,11 +467,11 @@ export default function MegaPostStudio(){
    setPromotionScope(v.offerId.startsWith("srp:")?"regular":"active");
    if(v.photo)await image(v.photo);
    setHistorical(active||!v.offerId?undefined:{
-    offer_id:v.offerId,memo_id:"",barcode:v.barcode,description:"Saved product "+v.barcode,
+    offer_id:v.offerId,memo_id:"",barcode:v.barcode,description:v.offerId==="catalog-only"&&typeof v.catalogLabel==="string"?v.catalogLabel.slice(0,300):"Saved product "+v.barcode,brand:v.offerId==="catalog-only"&&typeof v.catalogBrand==="string"?v.catalogBrand.slice(0,100):undefined,
     campaign:"",valid_from:"",valid_to:"",source_file:"Original offer unavailable",
     source_page:0,price_conflict:false,approval_id:null,advertised_price:null,
    });
-   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setBranchName(v.branchName);
+   setBarcode(v.barcode);setOffers(rows);setSelected(v.offerId);setPhotoModel(rows.find(o=>o.offer_id===v.offerId)?.description??(typeof v.catalogLabel==="string"?v.catalogLabel.slice(0,100):""));setBranchName(v.branchName);
    setContact(v.contact);setPhoto(v.photo);setOriginal(v.original);setTemplate(v.template);setLayout(v.layout);setCustomSize(isCustomSize(v.customSize)?v.customSize:defaultCustomSize);
    setTerms(v.terms);setFreebie(v.freebie);setDesign(v.design);setCaptionLang(v.captionLang);
    invalidate();resetLibrary();
@@ -518,11 +518,11 @@ export default function MegaPostStudio(){
  function addSlide(duplicate=false){
   if(busy||lock.current||!branch.trim()||Math.max(1,slides.length)>=20)return;
   const deck=currentDeck(),current=deck[activeSlide];
-  const blank:SavedProject={...current.project,barcode:"",offerId:"",photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:{...structuredClone(initialDesign),background:templates[template].background,accent:templates[template].accent,headline:templates[template].label.toUpperCase(),subtitle:templates[template].headline}};
+  const blank:SavedProject={...current.project,barcode:"",offerId:"",catalogLabel:undefined,catalogBrand:undefined,photo:"",original:"",freebie:"",terms:"Subject to product availability and applicable promotion terms.",design:{...structuredClone(initialDesign),background:templates[template].background,accent:templates[template].accent,headline:templates[template].label.toUpperCase(),subtitle:templates[template].headline}};
   const next=duplicate?{...current,project:structuredClone(current.project)}:{project:blank,label:templates[template].label};
   deck.push(next);setSlides(deck);setActiveSlide(deck.length-1);
   setCloudCurrent(undefined);setCloudSelection("");setExportName("");resetLibrary();invalidate();
-  if(!duplicate){setBarcode("");setOffers([]);setSelected("");setHistorical(undefined);setPhoto("");setOriginal("");setFreebie("");setTerms(blank.terms);setDesign(blank.design);setPanel("Product Lookup");}
+  if(!duplicate){setBarcode("");setOffers([]);setSelected("");setHistorical(undefined);setPhotoModel("");setPhoto("");setOriginal("");setFreebie("");setTerms(blank.terms);setDesign(blank.design);setPanel("Product Lookup");}
   setMessage(duplicate?"Slide duplicated. Reconfirm the offer before export.":"New slide ready. Select a product or template.");
  }
  async function removeSlide(){
@@ -877,7 +877,7 @@ export default function MegaPostStudio(){
   </section>
     </aside>
     {!contextOpen&&!focus&&<button className="mp-open-context" onClick={()=>setContextOpen(true)}>Editing panel</button>}
-    <Editor design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
+    <Editor key={activeSlide} design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
    </div>
    {!focus&&<section className="mp-tray" aria-label="Promotion slides">
     <div className="mp-tray-bar"><strong>Slides ({Math.max(1,slides.length)}/20)</strong><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide()}>+ Add slide</button><button disabled={busy||!branch.trim()||slides.length>=20} onClick={()=>addSlide(true)}>Duplicate slide</button><button disabled={busy||slides.length<2} onClick={()=>void removeSlide()}>Delete slide</button><button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>
