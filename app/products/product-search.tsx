@@ -816,12 +816,23 @@ export default function ProductSearch({
   const auditAbort=useRef<AbortController|null>(null);
   const [audit,setAudit]=useState<{scope:string;offers:Product[];total:number;pages:number;completeSearch:boolean;checkedAt:string}>();
   const [auditBusy,setAuditBusy]=useState(false),[auditMessage,setAuditMessage]=useState("");
+  const auditSession=useRef("");
+  useEffect(()=>{
+    if(demo)return;
+    const check=()=>{
+      if(auditSession.current&&getPtgAppSessionId()!==auditSession.current){
+        auditSession.current="";auditAbort.current?.abort();auditAbort.current=null;setAudit(undefined);setAuditBusy(false);setAuditMessage("Session changed. Sign in again before reviewing prices.");
+      }
+    };
+    window.addEventListener("storage",check);window.addEventListener("focus",check);return()=>{window.removeEventListener("storage",check);window.removeEventListener("focus",check);};
+  },[demo]);
   useEffect(()=>{auditAbort.current?.abort();auditAbort.current=null;setAudit(undefined);setAuditBusy(false);setAuditMessage("");return()=>{auditAbort.current?.abort();auditAbort.current=null;};},[auditScope]);
   // Use the already authorized search endpoint. No new RPC, role grant or automatic polling.
   async function reviewMatchingOffers(){
     if(auditAbort.current||loading||searchFailed||(!demoProducts&&!usesEdgeData))return;
     const controller=new AbortController();auditAbort.current=controller;
     const scope=auditScope,session=demo?"":getPtgAppSessionId();
+    auditSession.current=session;
     if(!demo&&!session){auditAbort.current=null;setAuditMessage("Sign in again before reviewing prices.");return;}
     setAudit(undefined);setAuditBusy(true);setAuditMessage("Reviewing matching search results…");
     const valid=()=>!controller.signal.aborted&&auditScopeRef.current===scope&&(demo||getPtgAppSessionId()===session);
