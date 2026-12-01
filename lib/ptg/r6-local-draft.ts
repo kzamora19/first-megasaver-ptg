@@ -1,6 +1,6 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
-import {DraftRecoveryError,inspectDraft,nextDraft,encodeDraftBackup,decodeDraftBackup,MAX_BACKUP_BYTES,type DraftRecord,type DraftRevision} from "./r6-draft-recovery.mjs";
+import {DraftRecoveryError,inspectDraft,nextDraft,repairDraft,encodeDraftBackup,decodeDraftBackup,MAX_BACKUP_BYTES,type DraftRecord,type DraftRevision} from "./r6-draft-recovery.mjs";
 
 const dbName="branchline-r6-local-drafts-v1";
 const enabled=process.env.NEXT_PUBLIC_R6_TEST_MODE==="true";
@@ -32,6 +32,24 @@ async function saveRecord<T>(key:string,value:T,expected:number,validate:(v:unkn
   req.onsuccess=()=>{
    try{next=nextDraft(req.result,value,expected,validate);store.put(next,key);}
    catch(error){problem=error instanceof Error?error:problem;tx.abort();}
+  };
+  tx.oncomplete=()=>next?resolve(next):reject(problem);
+  tx.onabort=()=>reject(problem);tx.onerror=()=>reject(problem);
+ });}finally{db.close();}
+}
+async function repairRecord<T>(key:string,value:T,validate:(v:unknown)=>v is T):Promise<DraftRecord<T>>{
+ const db=await database();
+ try{return await new Promise((resolve,reject)=>{
+  const tx=db.transaction("drafts","readwrite"),store=tx.objectStore("drafts"),req=store.get(key);
+  let next:DraftRecord<T>|undefined,problem:Error=Error("Repair failed. Original storage was preserved; check available space.");
+  req.onsuccess=()=>{
+   try{
+    next=repairDraft(req.result,value,validate);
+    // add, not put: a second repair cannot overwrite the first quarantined original.
+    const archived=store.add({quarantinedAt:new Date().toISOString(),original:req.result},"quarantine:"+key);
+    archived.onerror=()=>{problem=Error("Could not quarantine original history. No repair was committed.");};
+    store.put(next,key);
+   }catch(error){problem=error instanceof Error?error:problem;tx.abort();}
   };
   tx.oncomplete=()=>next?resolve(next):reject(problem);
   tx.onabort=()=>reject(problem);tx.onerror=()=>reject(problem);
@@ -138,7 +156,12 @@ export function useLocalLabDraft<T>(key:string,snapshot:T,validate:(value:unknow
    if(file.size>MAX_BACKUP_BYTES)throw Error("Recovery copy exceeds the 96 MB limit.");
    const value=decodeDraftBackup(key,await file.text(),validateRef.current);
    const latest=inspectDraft(await readRecord(key),validateRef.current);
-   if(latest.damaged)throw Error("Stored history is damaged; export a surviving version first. Original storage was not overwritten.");
+   if(latest.damaged){
+    if(!window.confirm("Repair damaged sample history using this validated recovery copy? The original damaged record will be quarantined atomically. Existing quarantine is never overwritten."))return;
+    const repaired=await repairRecord(key,value,validateRef.current);
+    reflect(inspectDraft(repaired,validateRef.current));unblock();skipNext.current=true;applyRef.current(value);setRestoreEpoch(n=>n+1);setReady(true);setStatus("Recovery copy restored and committed. Original damaged history is quarantined.");
+    return;
+   }
    if(!window.confirm("Open this recovery copy? The current saved revision will be retained as the previous version after autosave."))return;
    reflect(latest);unblock();skipNext.current=false;applyRef.current(value);setRestoreEpoch(n=>n+1);setReady(true);setStatus("Recovery copy opened. Autosave enabled.");
   }catch(e){setStatus(e instanceof Error?e.message:"Recovery copy could not be opened.");}
