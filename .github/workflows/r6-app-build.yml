@@ -6,10 +6,11 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       GITHUB_PAGES: "true"
+      NEXT_PUBLIC_R6_TEST_MODE: "true"
       NEXT_PUBLIC_BASE_PATH: /first-megasaver-ptg
       NEXT_PUBLIC_SUPABASE_URL: https://rlfdvmiqkbitetatxkju.supabase.co
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_esYvIjnW_CJiP09FN0Pwww_8okkANzw
@@ -52,6 +53,16 @@ jobs:
             echo 'Production backend references found; candidate rejected.'
             exit 1
           fi
+      - name: Install pinned browser test runner
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Verify local project recovery in browser
+        run: |
+          mkdir -p "$RUNNER_TEMP/r6-web"
+          ln -s "$GITHUB_WORKSPACE/out" "$RUNNER_TEMP/r6-web/first-megasaver-ptg"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/r6-web" >/tmp/r6-web.log 2>&1 &
+          node tests/r6-local-draft-browser.cjs
       - name: Record build scope
         run: |
           echo 'Source/build validation only; no hosting, installer distribution, live requests, or database writes.'
