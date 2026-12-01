@@ -228,6 +228,7 @@ try{
  await page.getByLabel("Price corner roundness (%)",{exact:true}).fill("50");
  await page.getByLabel("SRP font size (%)",{exact:true}).fill("90");
  await page.getByLabel("Automatic text contrast",{exact:true}).check();
+ await page.getByRole("button",{name:"Layers",exact:true}).click();
  await page.getByRole("button",{name:"Hide Promo period",exact:true}).click();
  await page.getByRole("button",{name:"Hide Footer / terms",exact:true}).click();
  await page.getByText("Hidden or transparent required layers: Promo period, Footer / terms.",{exact:true}).waitFor();
