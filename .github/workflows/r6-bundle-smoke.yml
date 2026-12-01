@@ -1,0 +1,79 @@
+name: R6 Integrated Bundle Browser Smoke (NO DEPLOY)
+on:
+  push:
+    branches: [r6-windows-installer-20261201]
+    paths: ['.github/workflows/r6-bundle-smoke.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: r6-local-bundle-build-validation
+          run-id: 46649750122
+          github-token: ${{ github.token }}
+          path: bundle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.57.0
+      - run: npx playwright install --with-deps chromium
+      - name: Verify official shell and persistent six-entry navigation with all networks blocked
+        run: |
+          cat > smoke.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs');
+          const path=require('node:path');
+          (async()=>{
+            const browser=await chromium.launch();
+            try {
+              const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}});
+              const root=path.resolve('bundle'),origin='https://branchline-staging.github.io';
+              await context.route('**/*',async route=>{
+                const u=new URL(route.request().url());
+                if(u.origin!==origin)return route.abort();
+                let file=path.resolve(root,'.'+decodeURIComponent(u.pathname));
+                if(!file.startsWith(root+path.sep))return route.abort();
+                if(fs.existsSync(file)&&fs.statSync(file).isDirectory())file=path.join(file,'index.html');
+                if(!fs.existsSync(file))return route.fulfill({status:404,body:'Not found'});
+                const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json','.txt':'text/plain','.woff2':'font/woff2'};
+                return route.fulfill({path:file,contentType:types[path.extname(file)]||'application/octet-stream'});
+              });
+              const page=await context.newPage();
+              await page.goto(origin+'/branchline/apps/persistent/');
+              await page.getByRole('heading',{name:'Welcome to Branchline R6 — TEST ONLY'}).waitFor();
+              const header=page.locator('#workspace-header');
+              const frameCounts={};
+              for(const id of ['ptg','sales','megaframe','flyer','megapost']){
+                await header.locator('#workspace-apps button[data-app="'+id+'"]').click();
+                await page.locator('iframe[data-app="'+id+'"]').waitFor({state:'attached'});
+                frameCounts[id]=await page.locator('iframe[data-app="'+id+'"]').count();
+              }
+              await page.locator('#workspace-account > summary').click();
+              await page.locator('#workspace-account-tools > summary').click();
+              await page.locator('#workspace-desk').click();
+              await page.locator('iframe[data-app="desk"]').waitFor({state:'attached'});
+              frameCounts.desk=await page.locator('iframe[data-app="desk"]').count();
+              assert.deepEqual(Object.values(frameCounts),[1,1,1,1,1,1]);
+              await header.locator('#workspace-apps button[data-app="sales"]').click();
+              assert.equal(await page.locator('iframe[data-app]').count(),6);
+              assert.equal(await header.count(),1);
+              const sales=page.frameLocator('iframe[data-app="sales"]');
+              await sales.locator('#enter-demo').click();
+              await sales.locator('#demo-role').waitFor();
+              await sales.locator('#demo-role').selectOption('admin');
+              await sales.getByRole('region',{name:'Executive Management Dashboard'}).waitFor();
+              await header.locator('#workspace-apps button[data-app="ptg"]').click();
+              await header.locator('#workspace-apps button[data-app="sales"]').click();
+              await sales.getByRole('region',{name:'Executive Management Dashboard'}).waitFor();
+              assert.equal(await sales.locator('#demo-role').inputValue(),'admin');
+              console.log('PASS: all six entry frames persist; isolated Sales demo retains administrator dashboard on switching. This does not authenticate protected editors or validate backend writes.');
+            }finally{await browser.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node smoke.cjs
