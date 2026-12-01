@@ -13,12 +13,21 @@ try{
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  await ctx.route("**/*",async route=>{
   const u=new URL(route.request().url());
+  if(u.hostname==="tzklsscoiwnmeantcefw.supabase.co"&&u.pathname.endsWith("/flyer-catalog")){
+   if(u.searchParams.get("mode")==="photos"){
+    assert.equal(u.searchParams.get("sku"),"00000528");
+    const uri="https://www.1stmegasaver.com.ph/wp-content/uploads/qa.png";
+    return route.fulfill({status:200,headers:cors,body:JSON.stringify({photos:[{title:"QA photo",sku:"00000528",match:"barcode",source:"https://www.1stmegasaver.com.ph/product/qa/",original:uri,preview:uri}]})});
+   }
+   return route.fulfill({status:200,headers:{"access-control-allow-origin":host,"content-type":"image/png"},body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
+  }
+  if(u.hostname==="www.1stmegasaver.com.ph"&&u.pathname==="/wp-content/uploads/qa.png")return route.fulfill({status:200,contentType:"image/png",body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
   if(u.hostname==="example.supabase.co"){
    if(u.pathname==="/test-brand.png")return route.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":host},body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
    const body=route.request().postDataJSON()||{};let payload={ok:true};
    if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:systemAdmin?"SYSTEM_ADMIN":"BRANCH_ADMIN",legacyRole:systemAdmin?"SYSTEM ADMIN":"BRANCH MANAGER",branchCode:systemAdmin?null:"STG",branchName:systemAdmin?null:"TEST BRANCH",mustChangePassword:false};
-   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;const row=body.barcode==="00000529"?{...offer,offer_id:"00000000-0000-0000-0000-000000000005",barcode:"00000529",description:"DEMO-65"}:offer;payload.offers=historical||catalogOnly?[]:conflictingBundle?(body.barcode==="00061500"?[1939,1869].map((price,i)=>({...offer,offer_id:"bundle-"+i,barcode:"00061500",description:"ASAHI bundle",campaign:"Pre-Christmas",source_file:"Synthetic bundle memo "+i+".pdf",tag_price:price,display_srp:2120,price_conflict:true,approval_id:null,advertised_price:null})):[]):[{...row,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
+   else if(body.action==="megapost-candidates"){payload.branchCode="STG";payload.preview=true;const row=body.barcode==="00000529"?{...offer,offer_id:"00000000-0000-0000-0000-000000000005",barcode:"00000529",description:"DEMO-65"}:offer;payload.offers=body.scope==="regular"?[{...offer,offer_id:"srp:00000000-0000-0000-0000-000000000009",source_kind:"srp",source_page:0,valid_from:"",valid_to:"",campaign:"Regular SRP",tag_price:32999,approval_id:null,advertised_price:null}]:body.scope==="upcoming"?[{...offer,offer_id:"future-qa",valid_from:"2099-12-01",valid_to:"2099-12-13",tag_price:24495,approval_id:null,advertised_price:null}]:historical||catalogOnly?[]:conflictingBundle?(body.barcode==="00061500"?[1939,1869].map((price,i)=>({...offer,offer_id:"bundle-"+i,barcode:"00061500",description:"ASAHI bundle",campaign:"Pre-Christmas",source_file:"Synthetic bundle memo "+i+".pdf",tag_price:price,display_srp:2120,price_conflict:true,approval_id:null,advertised_price:null})):[]):[{...row,approval_id:approved?"synthetic-approval":null,advertised_price:approved?24495:null}];}
    else if(u.pathname.endsWith("/ptg-logos"))payload.logos={"aircon:DEMO":{url:"https://example.supabase.co/test-brand.png"}};
    else if(body.action==="registry-ad-approval"){assert.equal(systemAdmin,true);assert.equal(body.offerId,offer.offer_id);assert.equal(body.branchCode,"STG");assert.equal(body.price,24495);assert.equal(body.evidence,"Synthetic test.pdf, page 1, approved public price");approved=true;}
    else if(body.action==="registry-branches"){payload.branches=[{branch_code:"STG",branch_name:"Santiago"}];}
@@ -55,6 +64,13 @@ try{
  assert.equal(await page.getByRole("button",{name:"Add to batch"}).isEnabled(),false,"Unapproved offer cannot enter export queue");
  const data=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=240;c.height=160;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,240,160);x.fillStyle="#17364a";x.fillRect(30,30,180,100);x.fillStyle="#fff";x.fillRect(90,60,60,40);x.fillStyle="#f4f4f4";x.fillRect(25,70,18,20);return c.toDataURL("image/png").split(",")[1];});
  await tool("Product Photos");
+ await page.getByRole("button",{name:"Search official product photos"}).click();
+ await page.getByText("QA photo · Exact barcode",{exact:true}).waitFor();
+ await page.locator('input[name="site-photo"]').check();
+ await page.getByLabel("I verified the exact product model.").check();
+ await page.getByRole("button",{name:"Use selected official photo"}).click();
+ await page.getByAltText("Selected product photo").waitFor();
+ assert.equal(ctx.pages().length,1,"Photo search stays inside editor");
  await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  const photo=page.getByAltText("Selected product photo");await photo.waitFor();
  const readAlpha=()=>photo.evaluate(async i=>{await i.decode();const c=document.createElement("canvas");c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext("2d");x.drawImage(i,0,0);return [[0,0],[110,80],[27,80]].map(([px,py])=>x.getImageData(px,py,1,1).data[3]);});
@@ -421,11 +437,38 @@ try{
  await page.locator(".mp-template-strip .mp-artwork-thumb").first().waitFor();
  await page.getByRole("complementary",{name:"Editing panel"}).getByRole("button",{name:"Appliance Promotion",exact:true}).click();
  await page.getByAltText("Last generated artwork").waitFor();
+ await tool("Product Lookup");
+ await page.getByLabel("Promotion availability").selectOption("upcoming");
+ await page.getByLabel("Exact product barcode").fill("00000528");
+ await page.getByRole("button",{name:"Find upcoming offers"}).click();
+ await page.locator("input[name=offer]").check();
+ await page.getByText("Upcoming promotion — draft only",{exact:true}).waitFor();
+ await page.getByText("December 1, 2099 to December 13, 2099",{exact:true}).waitFor();
+ await tool("Export Artwork");
+ assert.equal(await page.getByRole("button",{name:"Export current artwork"}).isEnabled(),false);
+ await tool("Product Lookup");
+ await page.getByLabel("Promotion availability").selectOption("regular");
+ await page.getByRole("button",{name:"Find regular SRP"}).click();
+ await page.locator("input[name=offer]").check();
+ await page.getByText("Regular SRP",{exact:true}).waitFor();
+ await page.getByText("Regular selling price",{exact:true}).waitFor();
+ await tool("Product Photos");
+ await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({name:"regular.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
+ await page.getByAltText("Selected product photo").waitFor();
+ await tool("Export Artwork");
+ await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
+ await page.getByRole("button",{name:"Generate preview"}).click();
+ await page.getByAltText("Approved promotion artwork preview").waitFor();
+ await tool("Product Lookup");
+ await page.getByLabel("Promotion availability").selectOption("active");
  // Return to an assigned branch, exercise automatic local draft recovery.
  systemAdmin=false;catalogOnly=false;
  await page.reload();
  await studio.waitFor();
  await tool("Product Lookup");
+ // The saved regular-price draft may legitimately restore its own lookup scope.
+ // Select Active explicitly before starting a different product lookup.
+ await page.getByLabel("Promotion availability").selectOption("active");
  await page.getByLabel("Exact product barcode").fill("00000528");
  await page.getByRole("button",{name:"Find active offers"}).click();
  await page.locator("input[name=offer]").check();
