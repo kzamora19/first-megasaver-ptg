@@ -60,6 +60,20 @@ internal sealed class WorkspaceForm : Form
             Directory.CreateDirectory(profile);
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
             await browser.EnsureCoreWebView2Async(environment);
+            // This is the dedicated R6 profile only. Remove obsolete HTTP cache
+            // and service-worker registrations; preserve IndexedDB, local storage,
+            // cookies and user-created local projects.
+            await browser.CoreWebView2.Profile.ClearBrowsingDataAsync(
+                CoreWebView2BrowsingDataKinds.ServiceWorkers |
+                CoreWebView2BrowsingDataKinds.DiskCache |
+                CoreWebView2BrowsingDataKinds.CacheStorage);
+            await browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+            await browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.setBypassServiceWorker", "{\"bypass\":true}");
+            // Prevent the bundled web/PWA scripts from registering new workers.
+            // Dedicated workers (e.g. PDF processing) remain available.
+            await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                "try { if (navigator.serviceWorker) Object.defineProperty(navigator.serviceWorker, 'register', { value: () => Promise.reject(new Error('R6 bundled mode: service workers disabled')) }); } catch (_) {}");
+
 
             // The bundled application snapshot, not the live staging website, supplies all application documents.
             var bundle = Path.Combine(AppContext.BaseDirectory, "r6-web");
