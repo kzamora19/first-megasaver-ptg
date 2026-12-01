@@ -418,6 +418,7 @@ try{
  assert.equal(await page.getByLabel("Branch",{exact:true}).inputValue(),"");
  await tool("Templates");
  const noBranchLibrary=page.getByRole("region",{name:"Custom templates"});
+ await noBranchLibrary.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]:enabled').waitFor();
  await noBranchLibrary.getByLabel("Upload background artwork").setInputFiles({name:"Branch-free artwork.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  await noBranchLibrary.getByText("Artwork added as a reusable template.",{exact:true}).waitFor();
  await noBranchLibrary.getByRole("button",{name:"Apply Branch-free artwork"}).waitFor();
