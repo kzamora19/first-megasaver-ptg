@@ -561,7 +561,7 @@ export default function MegaPostStudio(){
   const blob=await response.blob();if(blob.size>20*1024*1024)throw Error("Photo exceeds 20 MB.");
   const src=await dataURL(blob);const img=await image(src);if(img.naturalWidth*img.naturalHeight>30000000)throw Error("Image exceeds 30 megapixels.");
   const next=autoRemove?await cleanPhoto(src,tolerance,protectWhite):src;
-  setOriginal(src);setPhoto(next);setImageSource(url);invalidate();setMessage("Official image loaded. Confirm the exact product before export.");
+  setOriginal(src);setPhoto(next);setImageSource(url);setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);invalidate();setMessage("Official photo selected.");
  });}
  async function lookup(code=barcode.trim()){
   if(!code||!branch.trim())return;
@@ -790,12 +790,12 @@ export default function MegaPostStudio(){
      <div className="mp-row"><button type="button" className="admin-button" onClick={()=>changePhotoAdjustments({...autoPhotoAdjustments})}>Auto Enhance</button><button type="button" onClick={()=>changePhotoAdjustments({...neutralPhotoAdjustments})} disabled={!Object.values(adjustments).some(Boolean)}>Reset enhancement</button></div>
      <details className="mp-photo-adjust"><summary>Adjust photo</summary>
       {(["sharpness","clarity","contrast","brightness"] as const).map(k=><label key={k}>{k[0].toUpperCase()+k.slice(1)} <output>{adjustments[k]}</output><input aria-label={k[0].toUpperCase()+k.slice(1)} type="range" min={k==="sharpness"||k==="clarity"?0:-50} max={k==="sharpness"||k==="clarity"?100:50} value={adjustments[k]} onChange={e=>changePhotoAdjustments({...adjustments,[k]:Number(e.target.value)})}/></label>)}
-      <small>Changes appear on the artwork preview and export. Reset returns to the unenhanced photo.</small>
+      <small>Adjustments appear on the artwork and export. Low-resolution originals may still look soft.</small>
      </details>
      <div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);changePhotoAdjustments({...neutralPhotoAdjustments});setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
 
      {photoInfo?.status==="review"&&<small>Background needs review. Advanced tools can refine the cutout.</small>}
-         {original&&photo!==original&&<details><summary>Compare with original photo</summary><img className="mp-photo" src={original} alt="Original product photo"/></details>}
+         {original&&(photo!==original||Object.values(adjustments).some(Boolean))&&<details><summary>Compare with original photo</summary><img className="mp-photo" src={original} alt="Original product photo"/></details>}
 
     </>}
 
