@@ -19,3 +19,8 @@ export function visibleDailyPriceChanges<T extends VisibleOffer & {selling_start
   replacements:null;
   tomorrow:string;
 }|null;
+
+export function collectVisibleOfferPages<T extends VisibleOffer>(
+ readPage:(page:number,signal?:AbortSignal)=>Promise<{ok:boolean;page:number;total:number;products:readonly T[]}>,
+ options?:{maxPages?:number;pageSize?:5;signal?:AbortSignal;onProgress?:(progress:{pages:number;loaded:number;total:number})=>void}
+):Promise<{offers:T[];total:number;pages:number;completeSearch:boolean}>;
