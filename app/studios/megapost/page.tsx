@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
-import {layerKeys,removeEdgeWhite,removeConnectedGap,preserveWhiteCutout,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
+import {layerKeys,removeEdgeWhite,removeConnectedGap,prepareProductCutout,cutoutStatus,smoothCutout,photoWorkingSize,adaptiveLogoPanel} from "@/lib/ptg/megapost-editor.mjs";
 import "./megapost.css";
 import Link from "next/link";
 import LogoutButton from "@/app/dashboard/logout-button";
@@ -91,7 +91,7 @@ function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:
  const baseline=y+(height-(bottom-top))/2-top;
  result.forEach((line,i)=>{const xx=align==="left"?x:align==="right"?x+width:x+width/2,yy=baseline+i*step;if(effect==="outline")ctx.strokeText(line,xx,yy);ctx.fillText(line,xx,yy);});ctx.restore();
 }
-async function cleanPhoto(src:string,tolerance:number,protect=true){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(smoothCutout(protect?preserveWhiteCutout(px.data,c.width,c.height,tolerance):removeEdgeWhite(px.data,c.width,c.height,tolerance),c.width,c.height));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
+async function cleanPhoto(src:string,tolerance:number,protect=true){const img=await image(src),c=document.createElement("canvas");const [width,height]=photoWorkingSize(img.naturalWidth,img.naturalHeight);c.width=width;c.height=height;const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)throw Error("Photo editing unavailable.");ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(img,0,0,c.width,c.height);const px=ctx.getImageData(0,0,c.width,c.height);px.data.set(prepareProductCutout(px.data,c.width,c.height,tolerance,protect));ctx.putImageData(px,0,0);return c.toDataURL("image/png");}
 type OutlinePoint={x:number;y:number};
 async function outlinePhoto(src:string,points:OutlinePoint[]){
  if(points.length<3||points.length>100)throw Error("Mark at least three outline points.");
@@ -177,13 +177,13 @@ async function render(d:Draft,draftOnly=false,scale=1){
    // A platform is a reusable part of the photo layer, not baked into the photo.
    const cx=x+ww/2, cy=y+hh*.91, rx=ww*.48, ry=hh*.065;
    const mode=g.photoBackdrop??"blend";
-   ctx.save();
+   ctx.save();ctx.beginPath();ctx.rect(x,y,ww,hh);ctx.clip();
    if(mode!=="cutout"){
    const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.max(ww,hh)*.55);
    const tint=mixColor(g.background,[255,255,255],mode==="spotlight"?.65:.35);
    glow.addColorStop(0,tint);glow.addColorStop(1,"transparent");
    ctx.globalAlpha=mode==="spotlight"?.8:mode==="matched"?.20:.40;
-   ctx.fillStyle=glow;ctx.fillRect(x-ww*.1,y,ww*1.2,hh);ctx.globalAlpha=1;
+   ctx.fillStyle=glow;ctx.fillRect(x,y,ww,hh);ctx.globalAlpha=1;
    if(mode==="matched"){const panel=ctx.createRadialGradient(cx,y+hh*.5,0,cx,y+hh*.5,Math.max(ww,hh)*.6);panel.addColorStop(0,mixColor(g.background,[255,255,255],.12));panel.addColorStop(1,"transparent");ctx.fillStyle=panel;ctx.fillRect(x,y,ww,hh); }
    const base=ctx.createLinearGradient(0,cy,0,cy+ry*2);
    base.addColorStop(0,mixColor(g.background,[255,255,255],.25));base.addColorStop(1,mixColor(g.background,[0,0,0],.65));
@@ -201,7 +201,7 @@ async function render(d:Draft,draftOnly=false,scale=1){
     const iw=b.w*f,ih=b.h*f;
     ctx.save();ctx.beginPath();ctx.rect(x,y,ww,cy-y+1);ctx.clip();
     if(mode!=="cutout"){ctx.shadowColor="#00000055";ctx.shadowBlur=Math.max(1,w*.006);ctx.shadowOffsetY=Math.max(1,w*.002);}
-    ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(photo,b.x,b.y,b.w,b.h,cx-iw/2,cy-ih,iw,ih);
     ctx.restore();
    }
    ctx.restore();
@@ -213,18 +213,22 @@ async function render(d:Draft,draftOnly=false,scale=1){
    const size=Math.min(w*.04,h*.042);
    if(brandArtwork){
     const [x,y,width,height]=rect("details");
-    const logoHeight=height*.42;
+    const horizontal=width/height>=3.2;
+    const logoWidth=horizontal?width*.27:width,logoHeight=horizontal?height*.90:height*.31;
+    ctx.save();ctx.beginPath();ctx.rect(x,y,width,height);ctx.clip();
     const treatment=g.logoTreatment??"auto";
-    if(treatment==="original"||!preparedBrand){fit(ctx,brandArtwork,x+8,y+3,Math.max(1,width-16),logoHeight);}
+    if(treatment==="original"||!preparedBrand){fit(ctx,brandArtwork,x+8,y+3,Math.max(1,logoWidth-16),logoHeight);}
     else{
      const source=preparedBrand.source,sw=source instanceof HTMLImageElement?source.naturalWidth:source.width,sh=source instanceof HTMLImageElement?source.naturalHeight:source.height;
-     const f=Math.min(Math.max(1,width-28)/sw,Math.max(1,logoHeight-12)/sh),iw=sw*f,ih=sh*f,lx=x+(width-iw)/2,ly=y+3+(logoHeight-ih)/2;
+     const f=Math.min(Math.max(1,logoWidth-28)/sw,Math.max(1,logoHeight-12)/sh),iw=sw*f,ih=sh*f,lx=x+(logoWidth-iw)/2,ly=y+3+(logoHeight-ih)/2;
      const tone=treatment==="auto"?(preparedBrand.opaque||preparedBrand.hasDarkDetail&&luminance(hexRGB(g.background))<.35?"light":adaptiveLogoPanel(preparedBrand.ink,luminance(hexRGB(g.background)))):treatment;
      if(tone!=="none"){ctx.fillStyle=tone==="light"?"#f7f9fc":"#182333";ctx.beginPath();ctx.roundRect(lx-6,ly-5,iw+12,ih+10,Math.min(12,ih*.18));ctx.fill();}
      ctx.drawImage(source,lx,ly,iw,ih);
     }
-    text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","right",12);
-   }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"right");
+    if(horizontal)text(ctx,description,x+logoWidth+8,y+3,width-logoWidth-16,height-6,size,g.ink,800,g.font,"flat","left",12);
+    else text(ctx,description,x+8,y+logoHeight+7,width-16,height-logoHeight-9,size,g.ink,800,g.font,"flat","center",12);
+    ctx.restore();
+   }else label("details",[d.offer.brand,description].filter(Boolean).join("\n"),size,g.ink,800,"center");
   },
   price:()=>{
    const [x,y,ww,hh]=rect("price");
@@ -326,6 +330,8 @@ export default function MegaPostStudio(){
  const lock=useRef(false),session=useRef("");
  const [gapMode,setGapMode]=useState(false),[gapUndo,setGapUndo]=useState<string[]>([]),[outlineMode,setOutlineMode]=useState(false),[outlinePoints,setOutlinePoints]=useState<OutlinePoint[]>([]),[protectWhite,setProtectWhite]=useState(true);
  const [design,setDesign]=useState<Design>(()=>structuredClone(initialDesign)),[original,setOriginal]=useState(""),[autoRemove,setAutoRemove]=useState(true),[tolerance,setTolerance]=useState(8),[sidebar,setSidebar]=useState(true),[panel,setPanel]=useState<StudioMenu>("Product Lookup"),[captionLang,setCaptionLang]=useState("Taglish"),[livePreview,setLivePreview]=useState("");
+ const [photoInfo,setPhotoInfo]=useState<{ratio:number;status:"clean"|"review";width:number;height:number}>();
+ useEffect(()=>{let current=true;setPhotoInfo(undefined);if(!photo)return;void image(photo).then(img=>{const c=document.createElement("canvas"),f=Math.min(1,640/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*f));c.height=Math.max(1,Math.round(img.naturalHeight*f));const ctx=c.getContext("2d",{willReadFrequently:true});if(!ctx)return;ctx.drawImage(img,0,0,c.width,c.height);const b=visiblePhotoBounds(img);if(current)setPhotoInfo({ratio:b.w/b.h,status:cutoutStatus(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height),width:img.naturalWidth,height:img.naturalHeight});}).catch(()=>{});return()=>{current=false;};},[photo]);
  const [library,setLibrary]=useState<SharedPhotoResult>(),[librarySelection,setLibrarySelection]=useState("");
  const [libraryConfirmed,setLibraryConfirmed]=useState(false);
  function resetLibrary(){setLibrary(undefined);setLibrarySelection("");setLibraryConfirmed(false);setSitePhotos([]);setSiteSelected("");setSiteConfirmed(false);setSharedPhotos([]);setSharedSelection("");setSharedConfirmed(false);setImageSource("");}
@@ -760,11 +766,12 @@ export default function MegaPostStudio(){
     <label>Official image URL <input type="url" value={photoURL} onChange={e=>setPhotoURL(e.target.value)} placeholder="https://www.1stmegasaver.com.ph/..."/></label><button type="button" disabled={!photoURL.trim()} onClick={()=>void importURL()}>Import official image URL</button><small>If the official catalog or image service is unavailable, upload the exact product photo manually.</small>
     <label>Photo background integration <select value={design.photoBackdrop??"blend"} onChange={e=>{setDesign(d=>({...d,photoBackdrop:e.target.value as Design["photoBackdrop"]}));invalidate();}}><option value="cutout">Transparent cutout</option><option value="blend">Blend with template</option><option value="matched">Template-matched fill</option><option value="spotlight">Soft spotlight / stage</option></select></label>
     <label><input type="checkbox" checked={autoRemove} onChange={e=>setAutoRemove(e.target.checked)}/> Remove white background on import (optional)</label>
-    <small>Safe cutout is enabled by default; the original is always retained. Compare the result or restore the original if any product detail is affected.</small>
+    <small>Safe cutout is enabled by default; existing transparent catalog photos are preserved and the original is always retained. Compare the result or restore the original if any product detail is affected.</small>
     <label><input type="checkbox" checked={protectWhite} onChange={e=>setProtectWhite(e.target.checked)}/> Protect white appliance casing (recommended)</label>
     <small>For white-on-white photos, protection favors preserving the product. Turn it off only if you need stronger background removal.</small>
     <label>Background sensitivity <input type="range" min={0} max={70} value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label><div className="mp-row"><button type="button" disabled={!original} onClick={()=>void task(async()=>{setPhoto(await cleanPhoto(original,tolerance,protectWhite));setGapUndo([]);invalidate();})}>Remove white background</button><button type="button" disabled={!original} onClick={()=>{setPhoto(original);setGapUndo([]);setGapMode(false);invalidate();}}>Restore original</button></div>
     {photo&&<>
+     {photoInfo&&<p role="status" className="mp-cutout-status">{photoInfo.width} × {photoInfo.height} px · {photoInfo.status==="review"?"Cutout needs review — background may remain or product may touch the edges. Compare with the original or use Precise product outline.":"Transparent margins detected. Inspect the product edges before export."}</p>}
      <div className="mp-row"><button type="button" disabled={!original||busy} aria-pressed={outlineMode} onClick={()=>{setOutlineMode(v=>!v);setOutlinePoints([]);setGapMode(false);}}>{outlineMode?"Cancel outline":"Precise product outline"}</button></div>
      {outlineMode&&original&&<div className="mp-controls">
       <small>Mark points along the product’s true outer edge on the original photo. Follow curves with extra points. Apply to keep everything inside; nothing is reconstructed or recolored.</small>
@@ -792,7 +799,7 @@ export default function MegaPostStudio(){
     <label>Search templates <input value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)}/></label>
     <div className="mp-template-list">{Object.entries(templates).filter(([,t])=>t.label.toLowerCase().includes(templateSearch.toLowerCase())).map(([key,t])=><button type="button" key={key} aria-pressed={template===key} onClick={()=>applyTemplate(key as Template)}>{t.label}</button>)}</div>
    </section>
-   <section className="mp-controls" id="mp-layout" hidden={panel!=="Canvas & Layout"}><p>Select a layer to edit its geometry. The size selector keeps each layer in the same relative position.</p></section>
+   <section className="mp-controls" id="mp-layout" hidden={panel!=="Canvas & Layout"}><p>Use Smart Arrange in the canvas toolbar to separate product and details based on the photo and canvas proportions. Your existing manual layout is retained until you choose it; Undo restores the previous arrangement.</p></section>
    <section className="mp-controls" id="mp-text" hidden={panel!=="Text & WordArt"}><div id="mp-text-controls"/></section>
    <section className="mp-controls" id="mp-background" hidden={panel!=="Background & Decorations"}><div id="mp-background-controls"/></section>
    <section className="mp-controls" id="mp-settings" hidden={panel!=="Settings"}><label>Caption language <select value={captionLang} onChange={e=>{setCaptionLang(e.target.value);invalidate();}}>{["Taglish","English","Filipino"].map(v=><option key={v}>{v}</option>)}</select></label></section>
@@ -831,7 +838,7 @@ export default function MegaPostStudio(){
   </section>
     </aside>
     {!contextOpen&&!focus&&<button className="mp-open-context" onClick={()=>setContextOpen(true)}>Editing panel</button>}
-    <Editor design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
+    <Editor design={design} change={d=>{setDesign(d);invalidate();}} preview={preview||livePreview} ratio={canvasWidth/canvasHeight} photoRatio={photoInfo?.ratio??1} zoom={zoom} setZoom={setZoom} focus={focus} openPanel={openPanel}/>
    </div>
    {!focus&&<section className="mp-tray" aria-label="Templates and projects">
     <div className="mp-tray-bar">{["Templates","Recent Projects","Saved Projects"].map(name=><button key={name} aria-pressed={tray===name&&trayOpen} onClick={()=>{setTray(name);setTrayOpen(true);if(name!=="Templates"&&draftScope)void refreshProjects();}}>{name}</button>)}<button className="mp-tray-toggle" aria-expanded={trayOpen} onClick={()=>setTrayOpen(!trayOpen)}>{trayOpen?"Collapse tray":"Expand tray"}</button></div>

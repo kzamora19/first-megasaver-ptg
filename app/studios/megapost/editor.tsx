@@ -1,7 +1,7 @@
 "use client";
 import {createPortal} from "react-dom";
 import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
-import {clampLayer,resizeLayer,layerKeys,layerDefaults,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
+import {clampLayer,resizeLayer,layerKeys,layerDefaults,smartProductLayout,type LayerRect,type LayerKey} from "@/lib/ptg/megapost-editor.mjs";
 type LayerOptions={hidden?:boolean;locked?:boolean;rotation?:number;opacity?:number;aspectLocked?:boolean;imageFit?:"fit"|"fill"};
 export type BackgroundMode="gradient"|"solid"|"transparent";
 const copyableLayers=["logo","headline","subtitle","photo","details"] as const;
@@ -62,8 +62,8 @@ export function validDesign(d:unknown):d is Design{
  }
  return !!v&&typeof v==="object"&&layerKeys.every(k=>{const z=v.layers?.[k];return !!z&&[z.x,z.y,z.w,z.h].every(n=>typeof n==="number"&&Number.isFinite(n))&&z.w>=.05&&z.h>=.025&&z.x>=0&&z.y>=0&&z.x+z.w<=1.000001&&z.y+z.h<=1.000001;})&&fonts.includes(v.font)&&["flat","shadow","outline"].includes(v.effect)&&[v.ink,v.accent,v.background,v.wordartColor].every(c=>typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c))&&[v.headline,v.subtitle,v.wordart].every(t=>typeof t==="string"&&t.length<=180)&&[v.wordartX,v.wordartY].every(n=>typeof n==="number"&&n>=0&&n<=.8);
 }
-type EditorProps={design:Design;change:(d:Design)=>void;preview:string;ratio:number;zoom:number;setZoom:(zoom:number)=>void;focus:boolean;openPanel:(name:"Text & WordArt"|"Product Photos"|"Background & Decorations")=>void};
-export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,openPanel}:EditorProps){
+type EditorProps={design:Design;change:(d:Design)=>void;preview:string;ratio:number;photoRatio:number;zoom:number;setZoom:(zoom:number)=>void;focus:boolean;openPanel:(name:"Text & WordArt"|"Product Photos"|"Background & Decorations")=>void};
+export default function Editor({design,change,preview,ratio,photoRatio,zoom,setZoom,focus,openPanel}:EditorProps){
  const [inspector,setInspector]=useState(true),[tab,setTab]=useState<"layers"|"properties">("layers");
  const [textTarget,setTextTarget]=useState<HTMLElement|null>(null),[backgroundTarget,setBackgroundTarget]=useState<HTMLElement|null>(null);
  const stage=useRef<HTMLDivElement>(null);
@@ -154,6 +154,9 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
   const rect=clampLayer({...copy.rect,[axis]:value});
   patch({copies:copies.map(item=>item.id===copy.id?{...item,rect}:item)});
  };
+ const smartLayout=smartProductLayout(design.layers,ratio,photoRatio);
+ const canSmartArrange=!!smartLayout&&!["photo","details"].some(k=>option(k as LayerKey).locked||option(k as LayerKey).hidden||membersOf(k as LayerKey).length>1)&&!copies.some(c=>c.source==="photo"||c.source==="details");
+ const arrangeProduct=()=>{if(!canSmartArrange||!smartLayout)return;update({...design,layers:smartLayout,layerOptions:{...design.layerOptions,photo:{...option("photo"),rotation:0},details:{...option("details"),rotation:0}}});};
  const selectedIndex=order.indexOf(key);
  const align=(alignment:string)=>{
   const rect=design.layers[key];
@@ -194,6 +197,7 @@ export default function Editor({design,change,preview,ratio,zoom,setZoom,focus,o
   <button type="button" onClick={()=>openPanel("Text & WordArt")}>WordArt</button>
   <button type="button" onClick={()=>openPanel("Product Photos")}>Image</button>
   <button type="button" onClick={()=>openPanel("Background & Decorations")}>Background</button>
+  <button type="button" disabled={!canSmartArrange} title="Arrange photo and description in separate regions; unlock or ungroup them first. Undo restores your layout." onClick={arrangeProduct}>Smart Arrange</button>
   <button type="button" disabled={!undo.length} onClick={undoEdit}>Undo</button>
   <button type="button" disabled={!redo.length} onClick={redoEdit}>Redo</button>
   <button type="button" aria-label="Zoom out" onClick={()=>setZoom(Math.max(40,zoom-10))}>−</button>

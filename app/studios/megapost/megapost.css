@@ -121,3 +121,11 @@ body:has(.mp-shell)>.bl-startup-host{display:none}
 .mp-account summary strong{font-size:clamp(12px,1.05vw,16px);font-weight:700}
 .mp-account summary small{font-size:clamp(11px,.8vw,12px);margin-top:3px}
 @media(max-width:760px){.mp-account summary strong{font-size:12px}.mp-account summary small{font-size:11px}}
+
+/* Mobile editor tools must remain reachable when the editing drawer is open. */
+@media(max-width:850px){
+ .mp-canvas-toolbar{position:relative;z-index:5;box-sizing:border-box;height:44px;min-width:0;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:thin;padding:4px 6px}
+ .mp-canvas-toolbar button{flex:0 0 auto;white-space:nowrap}
+ .mp-context{top:46px}
+}
+@media(max-width:560px){.mp-context{top:auto;max-height:min(75%,calc(100% - 46px))}}
