@@ -68,6 +68,10 @@ type ProductSalesInsights = StockInfo & {
 type StockSerial = { serial: string; receivedOn: string | null; branch: string };
 type MemoFilter = "all" | "regular" | "promotion";
 
+function productSearchKey(query: string, page: number, inStock: boolean, filter: MemoFilter, campaign: string, subdealer: boolean) {
+  return JSON.stringify([query.trim(), page, inStock, filter, campaign, subdealer]);
+}
+
 const formats: { key: FormatKey; label: string }[] = [
   { key: "ONE", label: "1 WHOLE" },
   { key: "TWO", label: "1/2" },
@@ -297,6 +301,9 @@ export default function ProductSearch({
   const [searchQuery, setSearchQuery] = useState("");
   const searchRequest = useRef(0);
   const searchAbort = useRef<AbortController | null>(null);
+  const pendingSearchKey = useRef<string | null>(null);
+  const [lastSearchKey, setLastSearchKey] = useState(() => productSearchKey("", 1, false, "all", "", false));
+  const [searchFailed, setSearchFailed] = useState(false);
   const [queuePage, setQueuePage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -345,10 +352,18 @@ export default function ProductSearch({
   }
 
   const loadProducts = useCallback(async (query: string, requestedPage: number, onlyStock = false, filter: MemoFilter = "all", selectedCampaign = "", includeSubdealer = false) => {
+    const key = productSearchKey(query, requestedPage, onlyStock, filter, selectedCampaign, includeSubdealer);
+    if (pendingSearchKey.current === key && searchAbort.current && !searchAbort.current.signal.aborted) return;
     const request = ++searchRequest.current;
     searchAbort.current?.abort();
     const controller = new AbortController();
     searchAbort.current = controller;
+    pendingSearchKey.current = key;
+    setLastSearchKey(key);
+    setSearchFailed(false);
+    setResults([]);
+    setTotal(0);
+    setMessage("");
     setLoading(true);
     try {
       let payload: { ok: boolean; products: Product[]; total: number; page: number; campaigns?: string[] };
@@ -396,17 +411,21 @@ export default function ProductSearch({
         setResults([]);
         setTotal(0);
         setPage(1);
+        setSearchFailed(true);
         setMessage(error instanceof Error ? error.message : "Search failed.");
       }
     } finally {
-      if (searchAbort.current === controller) searchAbort.current = null;
+      if (searchAbort.current === controller) {
+        searchAbort.current = null;
+        pendingSearchKey.current = null;
+      }
       if (!controller.signal.aborted && request === searchRequest.current) setLoading(false);
     }
   }, [demoProducts]);
 
   useEffect(() => {
     void loadProducts("", 1);
-    return () => { ++searchRequest.current; searchAbort.current?.abort(); searchAbort.current = null; };
+    return () => { ++searchRequest.current; searchAbort.current?.abort(); searchAbort.current = null; pendingSearchKey.current = null; };
   }, [loadProducts]);
 
   const detailBarcode = detailProduct?.barcode;
@@ -782,6 +801,8 @@ export default function ProductSearch({
     return url ? url + (url.includes("?") ? "&" : "?") + "refresh=" + logoVersion : undefined;
   }
 
+  const matchesCurrentSearch = lastSearchKey === productSearchKey(term, 1, inStock, memoFilter, campaign, showSubdealer);
+  const submittingSearch = loading && matchesCurrentSearch;
   const currentBranchLabel = branchName || ({ CAU: "Cauayan", ILA: "Ilagan", STG: "Santiago", TUG: "Tuguegarao" } as Record<string, string>)[branchCode.toUpperCase()] || branchCode;
   const visibleBrands = [...new Set(results.map(item => String(item.brand || "").trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
@@ -810,7 +831,7 @@ export default function ProductSearch({
           <div className="legacy-search-fields">
             <form onSubmit={submitSearch} className="legacy-search-form">
               <label htmlFor="legacy-product-search">SEARCH PRODUCT</label>
-              <div><input id="legacy-product-search" value={term} onChange={event => setTerm(event.target.value)} placeholder="Search brand, model, barcode, description..." aria-label="Search brand, model, barcode, description" /><button type="submit" aria-busy={loading}>{loading ? "SEARCH AGAIN" : "SEARCH"}</button></div>
+              <div><input id="legacy-product-search" value={term} onChange={event => setTerm(event.target.value)} placeholder="Search brand, model, barcode, description..." aria-label="Search brand, model, barcode, description" /><button type="submit" disabled={submittingSearch} aria-busy={submittingSearch}>{submittingSearch ? "SEARCHING…" : searchFailed && matchesCurrentSearch ? "RETRY" : "SEARCH"}</button></div>
             </form>
             {inventoryEnabled && <div className="legacy-search-filters">
               <label className="legacy-stock-filter"><input type="checkbox" checked={inStock} onChange={event => {
@@ -883,12 +904,12 @@ export default function ProductSearch({
                 <td className="ptg-srp-amount"><span className="ptg-search-offer-amount">{peso(product.srp)}</span></td>
                 <td className="ptg-tag-this-amount"><span className="ptg-search-offer-amount">{peso(priceNow(product))}</span></td>
                 <td><span className={"legacy-status-pill " + (displayStatus(product) === "YES" ? "eligible" : "")}>{displayStatus(product)}</span></td>
-              </tr>) : <tr><td colSpan={7} className="legacy-empty-row">No products found.</td></tr>}
+              </tr>) : searchFailed ? <tr><td colSpan={7} className="legacy-empty-row">Search failed. Please retry.</td></tr> : <tr><td colSpan={7} className="legacy-empty-row">No products found.</td></tr>}
               <BlankRows used={Math.max(1, results.length)} columns={7} />
             </tbody>
           </table>
         </div>
-        <p className="legacy-result-count" role="status">{loading ? "Loading products…" : `Search Results ${firstResult}–${lastResult} of ${total}`}</p>
+        <p className="legacy-result-count" role="status">{loading ? "Loading products…" : searchFailed ? "Search unsuccessful." : `Search Results ${firstResult}–${lastResult} of ${total}`}</p>
         <Pagination page={page} totalPages={totalPages} label="Product results" busy={loading} onPage={next => void loadProducts(searchQuery, next, inStock, memoFilter, campaign, showSubdealer)} />
       </section>
 
