@@ -43,7 +43,7 @@ jobs:
           npm ci
       - name: Source and pricing regression
         run: |
-          node --experimental-strip-types --test lib/ptg/promotion-pdf-layout.test.mjs lib/ptg/promotion-pdf-import.test.mjs
+          node --experimental-strip-types --test lib/ptg/promotion-pdf-layout.test.mjs lib/ptg/promotion-pdf-import.test.mjs lib/ptg/catalog-pilot.test.mjs
           node --test lib/ptg/subdealer-layout.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/pwa-cache.test.cjs tests/r6-web-updates.test.cjs lib/ptg/offer-comparison.test.mjs lib/ptg/revision-diff.test.mjs lib/ptg/installed-tag-review.test.mjs lib/ptg/revision-security.test.mjs lib/ptg/catalog-recovery.test.mjs lib/ptg/catalog-reconciliation.test.mjs lib/ptg/campaign-reference.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-editor.test.mjs
       - name: Substitute known production project references in isolated runner sources
         run: |
