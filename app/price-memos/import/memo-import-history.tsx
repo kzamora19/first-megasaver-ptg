@@ -182,14 +182,14 @@ function MemoPriceRevisionHistory({ memoNumber }: { memoNumber: string }) {
     {loaded && !error && <>
       <div className="admin-table-wrap"><table className="admin-table">
         <thead><tr><th>Recorded</th><th>Barcode</th><th>Change</th><th>Previous SRP</th><th>New SRP</th>
-          <th>Previous Tag This</th><th>New Tag This</th><th>Period</th><th>Imported by</th></tr></thead>
+          <th>Previous Tag This</th><th>New Tag This</th><th>Recorded price change</th><th>Period</th><th>Imported by</th></tr></thead>
         <tbody>{pairs.length ? pairs.map(row => <tr key={row.key}>
           <td>{row.recordedAt ? new Date(row.recordedAt).toLocaleString("en-PH") : "—"}</td>
           <td>{row.barcode}</td><td>{row.status}</td>
           <td>{currency(row.oldSrp)}</td><td>{currency(row.newSrp)}</td>
-          <td>{currency(row.oldPrice)}</td><td>{currency(row.newPrice)}</td>
+          <td>{currency(row.oldPrice)}</td><td>{currency(row.newPrice)}</td><td>{row.priceDelta===null?"Unavailable":(row.priceDelta>0?"+":"")+currency(row.priceDelta)}</td>
           <td>{row.sourcePeriod || "—"}</td><td>{row.importedBy || "—"}</td>
-        </tr>) : <tr><td colSpan={9}>No recorded revisions for this memo on this page.</td></tr>}</tbody>
+        </tr>) : <tr><td colSpan={10}>No recorded revisions for this memo on this page.</td></tr>}</tbody>
       </table></div>
       <div className="ptg-memo-history-pages">
         <span>Revision records {entries.length ? offset + 1 : 0}–{offset + entries.length}</span>
