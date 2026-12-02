@@ -338,6 +338,8 @@ try{
    await oldPage.goto(host+base+"studios/megapost/");
    const oldTools=oldPage.getByRole("navigation",{name:"MegaPost tools"});
    await oldTools.getByRole("button",{name:"Projects",exact:true}).click();
+   await oldPage.getByRole("button",{name:"List branch projects"}).click();
+   await oldPage.getByLabel("Saved cloud project").selectOption(preserved.id);
    await oldPage.getByRole("button",{name:"Retrieve cloud project"}).click();
    await oldPage.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
    assert.equal(await oldPage.getByLabel("Canvas size").inputValue(),"custom");
