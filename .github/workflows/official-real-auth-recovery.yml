@@ -50,22 +50,45 @@ jobs:
           set +a
           test "$API_URL" = 'http://127.0.0.1:54321'
           export SUPABASE_URL="$API_URL" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" SUPABASE_ANON_KEY="$ANON_KEY"
-          export PTG_STUDIO_ISSUER_ORIGIN='https://qa-branchline.invalid'
+          export PTG_STUDIO_ISSUER_ORIGIN='https://qa-branchline.invalid' PTG_ALLOWED_ORIGINS='https://qa-branchline.invalid'
           export PTG_STUDIO_GATEWAY_SECRET="$(openssl rand -hex 48)"
           export PTG_STUDIO_DRAFT_RECOVERY_SECRET="$(openssl rand -hex 48)"
           export PTG_ENABLE_PROMOTION_REGISTRY_READ=false
-          # Deno-only fixture outside Next's project/package dependency tree.
+          # Test-only copies of candidate controllers. Restrict networking to
+          # loopback; no production Sales relay or external services.
           cp -R tests/official-real-auth/edge "$RUNNER_TEMP/studio-edge"
-          sed -i 's/Deno.serve(async request=>{/Deno.serve({hostname:"127.0.0.1",port:8000},async request=>{/' "$RUNNER_TEMP/studio-edge/index.ts"
-          (cd "$RUNNER_TEMP/studio-edge" && deno cache --node-modules-dir=auto index.ts)
-          (cd "$RUNNER_TEMP/studio-edge" && exec deno run --node-modules-dir=auto --cached-only --allow-env --allow-net=127.0.0.1:54321,127.0.0.1:8000 index.ts) > "$RUNNER_TEMP/studio-edge.log" 2>&1 &
-          edge_pid=$!
-          trap 'kill "$edge_pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 40); do
-            if curl -s -o /dev/null http://127.0.0.1:8000; then break; fi
-            sleep 1
+          cp supabase/functions/ptg-auth/index.ts "$RUNNER_TEMP/studio-edge/auth.ts"
+          cp supabase/functions/ptg-products/index.ts "$RUNNER_TEMP/studio-edge/products.ts"
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"studio-edge"
+          for name,port in (("index.ts",8000),("auth.ts",8001),("products.ts",8002)):
+              p=root/name
+              text=p.read_text()
+              text=text.replace('npm:@supabase/supabase-js@2"', 'npm:@supabase/supabase-js@2.89.0"')
+              text,n=re.subn(r'Deno\.serve\(async\s+request\s*=>\s*\{',f'Deno.serve({{hostname:"127.0.0.1",port:{port}}},async request=>{{',text)
+              if n!=1: raise SystemExit("Unexpected edge entrypoint: "+name)
+              if name=="products.ts":
+                  text=re.sub(r'const salesInventoryUrl = "[^"]+";', 'const salesInventoryUrl = "http://127.0.0.1:9/disabled";',text)
+                  text=re.sub(r'const salesPublicKey = "[^"]+";', 'const salesPublicKey = "disabled-qa-only";',text)
+              p.write_text(text)
+          PY
+          (cd "$RUNNER_TEMP/studio-edge" && deno cache --node-modules-dir=auto index.ts auth.ts products.ts)
+          pids=()
+          for file in index auth products; do
+            (cd "$RUNNER_TEMP/studio-edge" && exec deno run --node-modules-dir=auto --cached-only --allow-env --allow-net=127.0.0.1:54321,127.0.0.1:8000,127.0.0.1:8001,127.0.0.1:8002 "$file.ts") > "$RUNNER_TEMP/studio-edge-$file.log" 2>&1 &
+            pids+=("$!")
           done
-          if ! kill -0 "$edge_pid" 2>/dev/null; then cat "$RUNNER_TEMP/studio-edge.log"; exit 1; fi
+          trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+          for port in 8000 8001 8002; do
+            ready=false
+            for i in $(seq 1 40); do
+              if curl -s -o /dev/null "http://127.0.0.1:$port"; then ready=true; break; fi
+              sleep 1
+            done
+            if [ "$ready" != true ]; then echo "Local service unavailable: $port"; exit 1; fi
+          done
           node tests/official-real-auth/recovery.mjs
       - name: Destroy all local test accounts and services
         if: always()

@@ -5,7 +5,7 @@ import {fileURLToPath} from "node:url";
 import {chromium} from "playwright";
 const {subtle}=webcrypto;
 const api=process.env.SUPABASE_URL,adminKey=process.env.SUPABASE_SERVICE_ROLE_KEY,publicKey=process.env.SUPABASE_ANON_KEY;
-const edge="http://127.0.0.1:8000",issuer="https://qa-branchline.invalid",gateway=process.env.PTG_STUDIO_GATEWAY_SECRET;
+const edge="http://127.0.0.1:8000",authEdge="http://127.0.0.1:8001",productEdge="http://127.0.0.1:8002",issuer="https://qa-branchline.invalid",gateway=process.env.PTG_STUDIO_GATEWAY_SECRET;
 assert.equal(new URL(api).hostname,"127.0.0.1");
 assert.ok(adminKey&&publicKey&&gateway);
 const b64=b=>Buffer.from(b).toString("base64url");
@@ -19,19 +19,23 @@ async function request(url,{method="POST",headers={},body}={}){
 function ok(r,name){assert.ok(r.status>=200&&r.status<300,name+" HTTP "+r.status);return r.data;}
 const serviceHeaders={apikey:adminKey,authorization:"Bearer "+adminKey,prefer:"return=representation"};
 async function insert(table,data){return ok(await request(api+"/rest/v1/"+table,{headers:serviceHeaders,body:data}),"Fixture "+table)[0];}
-const branch=await insert("branches",{branch_code:"QA"});
-async function createUser(){
- const email="qa-"+randomBytes(12).toString("hex")+"@example.invalid",password=randomBytes(32).toString("base64url")+"!1A";
+const branch=await insert("branches",{branch_code:"QA",branch_name:"Synthetic QA branch"}),otherBranch=await insert("branches",{branch_code:"QB",branch_name:"Synthetic QA other branch"});
+async function createUser(assignedBranch=branch){
+ const suffix=randomBytes(12).toString("hex"),email="qa-"+suffix+"@example.invalid",username="QA-"+suffix.toUpperCase(),password=randomBytes(32).toString("base64url")+"!1A";
  const u=ok(await request(api+"/auth/v1/admin/users",{headers:serviceHeaders,body:{email,password,email_confirm:true}}),"Create synthetic Auth user");
- await insert("user_profiles",{id:u.id,role_key:"BRANCH_ADMIN",legacy_role:"BRANCH MANAGER",display_name:"Synthetic recovery tester"});
- return {id:u.id,email,password};
+ await insert("user_profiles",{id:u.id,role_key:"BRANCH_ADMIN",legacy_role:"BRANCH MANAGER",display_name:"Synthetic recovery tester",branch_id:assignedBranch.id});
+ ok(await request(api+"/rest/v1/rpc/qa_seed_login",{headers:serviceHeaders,body:{p_actor:u.id,p_branch:assignedBranch.id,p_username:username,p_email:email}}),"Synthetic identity provisioning");
+ return {id:u.id,email,username,password,branch:assignedBranch.branch_code};
 }
 async function signIn(user){
- const token=ok(await request(api+"/auth/v1/token?grant_type=password",{headers:{apikey:publicKey},body:{email:user.email,password:user.password}}),"Actual Auth sign-in");
- assert.equal(token.user.id,user.id);
- const session=await insert("app_sessions",{user_id:user.id,branch_id:branch.id,session_version:1,expires_at:new Date(Date.now()+3600000).toISOString()});
- return {id:session.id,token:token.access_token};
+ const login=ok(await request(authEdge,{headers:{origin:issuer,apikey:publicKey},body:{action:"login",username:user.username,password:user.password,branchCode:user.branch,rememberMe:false}}),"Actual official PTG login");
+ assert.equal(login.ok,true);assert.equal(login.account.branchCode,user.branch);assert.ok(login.appSessionId&&login.authSession.accessToken);
+ const session={id:login.appSessionId,token:login.authSession.accessToken};
+ const active=ok(await request(authEdge,{headers:sessionHeaders(session),body:{action:"session"}}),"Official PTG session");
+ assert.equal(active.account.username,user.username);
+ return session;
 }
+function sessionHeaders(session){return {origin:issuer,apikey:publicKey,authorization:"Bearer "+session.token,"x-ptg-session-id":session.id};}
 async function action(body,headers={}){return request(edge,{body,headers});}
 async function openStudio(user,studio){
  const session=await signIn(user);
@@ -98,7 +102,7 @@ async function restoreVault(page,studio,recordKey,record){
  return readVault(page,studio,recordKey);
 }
 try{
-const owner=await createUser(),other=await createUser();
+const owner=await createUser(),other=await createUser(otherBranch);
 for(const studio of ["megaframe","flyer"]){
  const recordKey=studio==="megaframe"?"project_qa_recovery":"p:current";
  const one=await openStudio(owner,studio),two=await openStudio(owner,studio),different=await openStudio(other,studio);
@@ -133,9 +137,31 @@ for(const studio of ["megaframe","flyer"]){
  assert.deepEqual(await readVault(p1,studio,recordKey),updated,"Failed recovery preserves local draft");
  const direct=await request(api+"/rest/v1/ptg_studio_cloud_backups",{method:"GET",headers:{apikey:publicKey,authorization:"Bearer "+one.session.token}});
  assert.ok(direct.status===401||direct.status===403,"Authenticated browser cannot bypass gateway");
- ok(await request(api+"/rest/v1/app_sessions?id=eq."+one.session.id,{method:"PATCH",headers:serviceHeaders,body:{revoked_at:new Date().toISOString()}}),"Revoke fixture session");
+ ok(await request(authEdge,{headers:sessionHeaders(one.session),body:{action:"logout"}}),"Official PTG logout");
  assert.equal((await action(await signedBody(one,{operation:"read",recordKey}),{"x-ptg-studio-secret":gateway})).status,403,"Revoked session cannot recover a project");
  console.log("PASS: "+studio+" real Auth sign-in, ticket/proof, encrypted cross-session recovery, conflict, isolation, revocation.");
 }
+// Actual candidate PTG products controller, real login and branch-scoped
+// MegaPost project SQL. Two independently signed-in sessions recover revisions.
+const mp1=await signIn(owner),mp2=await signIn(owner),mpOther=await signIn(other);
+async function project(session,operation,fields={},branchCode="QA"){
+ return request(productEdge,{headers:sessionHeaders(session),body:{action:"megapost-project",operation,branchCode,...fields}});
+}
+const mpDoc={version:1,branch:"QA",barcode:"99999999",design:{headline:"Synthetic project",layers:[{x:12,y:34}]}};
+const mpSave=ok(await project(mp1,"save",{title:"Synthetic MegaPost",document:mpDoc}),"Actual MegaPost save").result;
+assert.equal(mpSave.revision,1);
+const mpRead=ok(await project(mp2,"get",{id:mpSave.id}),"Cross-session MegaPost read").result;
+assert.deepEqual(mpRead.document,mpDoc);
+const mpDoc2={...mpDoc,design:{...mpDoc.design,headline:"Revision two"}};
+assert.equal(ok(await project(mp2,"save",{id:mpSave.id,title:"Synthetic MegaPost",revision:1,document:mpDoc2}),"Revision update").result.revision,2);
+assert.equal((await project(mp1,"save",{id:mpSave.id,title:"Stale version",revision:1,document:mpDoc})).status,400);
+assert.deepEqual(ok(await project(mp1,"get",{id:mpSave.id}),"Verify current revision").result.document,mpDoc2);
+assert.equal((await project(mpOther,"get",{id:mpSave.id})).status,403,"Cross-branch project retrieval forbidden");
+assert.deepEqual(ok(await project(mpOther,"list",{},"QB"),"Other branch list").result,[]);
+const rawProject=await request(api+"/rest/v1/rpc/megapost_project_action",{headers:sessionHeaders(mp1),body:{p_actor:owner.id,p_branch:"QA",p_action:"get",p_id:mpSave.id}});
+assert.ok([401,403,404].includes(rawProject.status),"Client cannot call service-only project RPC directly");
+ok(await request(authEdge,{headers:sessionHeaders(mp1),body:{action:"logout"}}),"Official MegaPost logout");
+assert.equal((await project(mp1,"get",{id:mpSave.id})).status,401);
+console.log("PASS: official PTG login and MegaPost cloud revision, cross-session retrieval, branch isolation, RPC restriction and logout.");
 console.log("PASS: isolated actual Auth/API/Edge protocol and candidate browser vault recovery; no production/staging data, no published packages.");
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
