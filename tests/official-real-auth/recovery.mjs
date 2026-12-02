@@ -211,7 +211,7 @@ async function launcherRecovery(studio){
    // The operation service is outside this fixture; consume a real signed
    // proof and return explicitly denied synthetic permissions, not a network
    // failure that correctly locks the launcher.
-   if(studio==="flyer"&&url===endpoint.replace(/flyer-editor-delivery$/,"flyer-studio-operations")&&route.request().method()==="POST"){
+   if(studio==="flyer"&&(url===endpoint.replace(/flyer-editor-delivery$/,"flyer-studio-operations")||url==="https://tzklsscoiwnmeantcefw.supabase.co/functions/v1/flyer-product-photos")&&route.request().method()==="POST"){
     const payload=route.request().postDataJSON();
     const proof=payload.studioProof;
     const reply=await action({action:"prove",studio,...proof},{"x-ptg-studio-secret":gateway});
@@ -227,7 +227,7 @@ async function launcherRecovery(studio){
     if(reply.status===200&&a==="load")data={ok:true,html:tamper?bundle+"<!-- tampered -->":bundle,sha256:digest,expiresAt:data.expiresAt,sessionId:data.sessionId,challenge:data.challenge,draftScope:data.draftScope,draftKey:data.draftKey,workspaceIdentity:data.workspaceIdentity};
     return route.fulfill({status:reply.status,contentType:"application/json",headers:{"Access-Control-Allow-Origin":"*","Cache-Control":"no-store"},body:JSON.stringify(data)});
    }
-   if(url===endpoint&&route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:{"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST,OPTIONS","Access-Control-Allow-Headers":"content-type,apikey"}});
+   if((url===endpoint||studio==="flyer"&&(url===endpoint.replace(/flyer-editor-delivery$/,"flyer-studio-operations")||url==="https://tzklsscoiwnmeantcefw.supabase.co/functions/v1/flyer-product-photos"))&&route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:{"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST,OPTIONS","Access-Control-Allow-Headers":"content-type,apikey"}});
    return route.abort();
   });
   await page.goto(origin+"/qa-launcher#ptg_studio_ticket="+issue.ticket);
