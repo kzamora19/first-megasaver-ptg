@@ -44,6 +44,18 @@ jobs:
           ref: 8906c710de8f72f0607109c142518588df87e207
           path: qa-studio-sources/flyer-build
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/megaframe-studio
+          ref: 63e70efdf5a701473b610fe0c7b07cdcde2551bc
+          path: qa-studio-sources/baseline-megaframe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/flyer-studio
+          ref: 0ecc8e9f435995503680ec40d55fa5c6407d33b1
+          path: qa-studio-sources/baseline-flyer
+          persist-credentials: false
       - name: Build complete protected editors privately for isolated tests
         run: |
           node qa-studio-sources/megaframe/private-release/build-private-package.mjs "$RUNNER_TEMP/qa-megaframe"
@@ -51,17 +63,22 @@ jobs:
           cp qa-studio-sources/flyer-build/scripts/build-private-flyer.mjs qa-studio-sources/flyer/scripts/
           cp qa-studio-sources/flyer-build/staging/editor-storage-bridge.js qa-studio-sources/flyer/staging/
           node qa-studio-sources/flyer/scripts/build-private-flyer.mjs "$RUNNER_TEMP/qa-flyer"
+          node qa-studio-sources/baseline-megaframe/private-release/build-private-package.mjs "$RUNNER_TEMP/qa-baseline-megaframe"
+          mkdir -p qa-studio-sources/baseline-flyer/scripts qa-studio-sources/baseline-flyer/staging
+          cp qa-studio-sources/flyer-build/scripts/build-private-flyer.mjs qa-studio-sources/baseline-flyer/scripts/
+          cp qa-studio-sources/flyer-build/staging/editor-storage-bridge.js qa-studio-sources/baseline-flyer/staging/
+          node qa-studio-sources/baseline-flyer/scripts/build-private-flyer.mjs "$RUNNER_TEMP/qa-baseline-flyer"
           node --input-type=module <<'NODE'
           import {readFileSync,writeFileSync} from 'node:fs';
           import {createHash} from 'node:crypto';
           import assert from 'node:assert/strict';
           import {enableProtectedPtgLookup} from './qa-studio-sources/flyer-build/supabase/functions/_shared/flyer-protected-ptg-compat.mjs';
-          for(const studio of ['megaframe','flyer']){
+          for(const studio of ['megaframe','flyer','baseline-megaframe','baseline-flyer']){
             const root=process.env.RUNNER_TEMP+'/qa-'+studio;
             const file=root+'/private/studio.html';
             const raw=readFileSync(file,'utf8');
             assert.equal(createHash('sha256').update(raw).digest('hex'),JSON.parse(readFileSync(root+'/manifest.json','utf8')).sha256);
-            if(studio==='flyer')writeFileSync(file,enableProtectedPtgLookup(raw));
+            if(studio.endsWith('flyer'))writeFileSync(file,enableProtectedPtgLookup(raw));
           }
           NODE
           cmp qa-studio-sources/megaframe/studio/draft-vault.js tests/official-real-auth/vault-megaframe.js
