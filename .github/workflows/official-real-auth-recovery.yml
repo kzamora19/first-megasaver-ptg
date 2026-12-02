@@ -38,6 +38,10 @@ jobs:
           test "${API_URL}" = 'http://127.0.0.1:54321'
           case "${DB_URL}" in postgresql://*@127.0.0.1:54322/postgres) ;; *) echo 'Nonlocal DB rejected'; exit 1;; esac
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$GITHUB_WORKSPACE/tests/official-real-auth/schema.sql"
+      - name: Install isolated browser for actual candidate vault implementations
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.57.0
+          npx playwright install --with-deps chromium
       - name: Real Auth and encrypted Studio proof recovery
         run: |
           set -euo pipefail

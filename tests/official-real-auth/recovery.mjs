@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import {randomBytes,webcrypto} from "node:crypto";
+import {createServer} from "node:http";
+import {fileURLToPath} from "node:url";
+import {chromium} from "playwright";
 const {subtle}=webcrypto;
 const api=process.env.SUPABASE_URL,adminKey=process.env.SUPABASE_SERVICE_ROLE_KEY,publicKey=process.env.SUPABASE_ANON_KEY;
 const edge="http://127.0.0.1:8000",issuer="https://qa-branchline.invalid",gateway=process.env.PTG_STUDIO_GATEWAY_SECRET;
@@ -55,16 +58,46 @@ async function cloud(device,fields){
  assert.equal((await action(body,{"x-ptg-studio-secret":gateway})).status,403,"Signed challenge is one-use");
  return response.cloud;
 }
-async function cipher(device,value){
- const key=await subtle.importKey("raw",bytes(device.draftKey),"AES-GCM",false,["encrypt","decrypt"]);
- const iv=randomBytes(12),encrypted=await subtle.encrypt({name:"AES-GCM",iv},key,enc(JSON.stringify(value)));
- return {iv:b64(iv),encrypted:b64(encrypted)};
+// Use the actual candidate browser vault implementations and independent
+// browser contexts, not a substitute AES implementation or simulated Auth.
+const server=createServer((req,res)=>{res.writeHead(200,{"Content-Type":"text/html"});res.end("<!doctype html><title>Disposable recovery test</title>");});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+const browser=await chromium.launch({headless:true});
+const origin="http://127.0.0.1:"+server.address().port;
+async function browserVault(device){
+ const context=await browser.newContext({serviceWorkers:"block"});
+ await context.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ const page=await context.newPage();await page.goto(origin);
+ await page.addScriptTag({path:fileURLToPath(new URL("./vault-"+device.studio+".js",import.meta.url))});
+ await page.evaluate(({scope,key,studio})=>{
+  const module=studio==="megaframe"?window.MEGAFRAME_LOCAL_DRAFT_VAULT:window.MEGAFLYER_LOCAL_DRAFT_VAULT;
+  window.qaVault=module.session(scope,key);
+ },{scope:device.draftScope,key:device.draftKey,studio:device.studio});
+ return page;
 }
-async function restore(device,record){
- const key=await subtle.importKey("raw",bytes(device.draftKey),"AES-GCM",false,["decrypt"]);
- const plain=await subtle.decrypt({name:"AES-GCM",iv:bytes(record.iv)},key,bytes(record.encrypted));
- return JSON.parse(new TextDecoder().decode(plain));
+function makeDoc(studio,recordKey,revision){
+ if(studio==="megaframe") return {format:"MegaFrameProjectV1",id:recordKey,name:"Synthetic draft",savedAt:revision,photoCount:0,payload:{format:"MegaFrameDraftV1",photos:[],caption:"Synthetic recovery caption",layers:[{x:12,y:30}],revision}};
+ return {format:"MegaFlyerSyntheticQA",caption:"Synthetic draft",layers:[{x:12,y:30}],revision};
 }
+async function writeVault(page,studio,recordKey,doc){
+ return page.evaluate(async({studio,recordKey,doc})=>{
+  const v=window.qaVault;
+  if(studio==="megaframe"){await v["project-write"](doc);return v["cloud-export"](recordKey);}
+  await v.write(recordKey,doc);return v.cloudExport(recordKey);
+ },{studio,recordKey,doc});
+}
+async function readVault(page,studio,recordKey){
+ return page.evaluate(({studio,recordKey})=>studio==="megaframe"?window.qaVault["project-read"](recordKey):window.qaVault.read(recordKey),{studio,recordKey});
+}
+async function restoreVault(page,studio,recordKey,record){
+ await page.evaluate(async({studio,recordKey,record})=>{
+  const v=window.qaVault;
+  if(studio==="megaframe")await v["cloud-import"](recordKey,record);
+  else await v.cloudImport(recordKey,record);
+ },{studio,recordKey,record});
+ return readVault(page,studio,recordKey);
+}
+try{
 const owner=await createUser(),other=await createUser();
 for(const studio of ["megaframe","flyer"]){
  const recordKey=studio==="megaframe"?"project_qa_recovery":"p:current";
@@ -73,24 +106,36 @@ for(const studio of ["megaframe","flyer"]){
  assert.equal(one.draftScope,two.draftScope);
  assert.notEqual(one.draftKey,different.draftKey);
  assert.notEqual(one.draftScope,different.draftScope);
- const doc={studio,caption:"Synthetic draft",layers:[{x:12,y:30}],revision:1};
- const sealed=await cipher(one,doc);
+ const p1=await browserVault(one),p2=await browserVault(two),p3=await browserVault(different);
+ const doc=makeDoc(studio,recordKey,1);
+ const sealed=await writeVault(p1,studio,recordKey,doc);
+ assert.deepEqual(await readVault(p1,studio,recordKey),doc);
+ assert.equal(await readVault(p2,studio,recordKey),null,"Fresh device starts without local draft");
+ assert.equal(await readVault(p3,studio,recordKey),null);
+ assert.ok(sealed.encrypted&&!sealed.encrypted.includes("Synthetic"));
  assert.deepEqual(await cloud(one,{operation:"write",recordKey,...sealed,expectedVersion:0}),{status:"ok",version:1});
  assert.equal((await cloud(two,{operation:"write",recordKey,...sealed,expectedVersion:0})).status,"conflict");
  const read=await cloud(two,{operation:"read",recordKey});
  assert.equal(read.status,"ok");
- assert.deepEqual(await restore(two,read.record),doc);
+ assert.deepEqual(await restoreVault(p2,studio,recordKey,read.record),doc);
+ await assert.rejects(()=>restoreVault(p3,studio,recordKey,read.record),"Other account cannot decrypt copied ciphertext");
+ assert.equal(await readVault(p3,studio,recordKey),null);
  assert.equal((await cloud(different,{operation:"read",recordKey})).status,"missing");
  assert.equal((await cloud(different,{operation:"list"})).items.length,0);
- const updated={...doc,revision:2};
- const sealed2=await cipher(two,updated);
+ const updated=makeDoc(studio,recordKey,2);
+ const sealed2=await writeVault(p2,studio,recordKey,updated);
  assert.deepEqual(await cloud(two,{operation:"write",recordKey,...sealed2,expectedVersion:1}),{status:"ok",version:2});
  assert.equal((await cloud(one,{operation:"write",recordKey,...sealed,expectedVersion:1})).status,"conflict");
- assert.deepEqual(await restore(one,(await cloud(one,{operation:"read",recordKey})).record),updated);
+ const recovered=(await cloud(one,{operation:"read",recordKey})).record;
+ assert.deepEqual(await restoreVault(p1,studio,recordKey,recovered),updated);
+ const tampered={...recovered,encrypted:(recovered.encrypted[0]==="A"?"B":"A")+recovered.encrypted.slice(1)};
+ await assert.rejects(()=>restoreVault(p1,studio,recordKey,tampered),"Corrupted cloud envelope is rejected");
+ assert.deepEqual(await readVault(p1,studio,recordKey),updated,"Failed recovery preserves local draft");
  const direct=await request(api+"/rest/v1/ptg_studio_cloud_backups",{method:"GET",headers:{apikey:publicKey,authorization:"Bearer "+one.session.token}});
  assert.ok(direct.status===401||direct.status===403,"Authenticated browser cannot bypass gateway");
  ok(await request(api+"/rest/v1/app_sessions?id=eq."+one.session.id,{method:"PATCH",headers:serviceHeaders,body:{revoked_at:new Date().toISOString()}}),"Revoke fixture session");
  assert.equal((await action(await signedBody(one,{operation:"read",recordKey}),{"x-ptg-studio-secret":gateway})).status,403,"Revoked session cannot recover a project");
  console.log("PASS: "+studio+" real Auth sign-in, ticket/proof, encrypted cross-session recovery, conflict, isolation, revocation.");
 }
-console.log("PASS: isolated actual Auth/API/Edge protocol; no production/staging data, no published packages.");
+console.log("PASS: isolated actual Auth/API/Edge protocol and candidate browser vault recovery; no production/staging data, no published packages.");
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
