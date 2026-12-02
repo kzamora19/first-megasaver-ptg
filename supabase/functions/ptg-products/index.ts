@@ -566,6 +566,15 @@ Deno.serve(async request => {
       case "insights": return await productInsights(origin, session, body, request);
       case "master-search": return await searchProductMaster(origin, session, body);
       case "master-import": return await importProductMaster(origin, session, body);
+      case "master-import-reviewed": {
+        if(session.role!=="SYSTEM_ADMIN"||session.mustChangePassword)return respond(origin,fail("Active System Admin required."),403);
+        if(Deno.env.get("PTG_ENABLE_REVIEWED_CATALOG_WRITES")!=="true")return respond(origin,fail("Reviewed catalog writes are disabled pending controlled release."),403);
+        const result=await admin.rpc("ptg_reviewed_catalog_receipt",{p_actor:session.userId,p_session:session.id,p_source:body.sourceFile,p_rows:body.rows});
+        if(result.error)return respond(origin,fail("Reviewed catalog receipt unavailable. Do not use the legacy writer to retry."),result.error.code==="22023"?400:result.error.code==="42501"?403:503);
+        const receipt=result.data;
+        if(!receipt||typeof receipt.receiptId!=="string"||!Number.isSafeInteger(receipt.products)||receipt.products<1||receipt.products>25)return respond(origin,fail("Receipt could not be verified."),503);
+        return respond(origin,{ok:true,receipt});
+      }
       default: return respond(origin, fail("Unknown product action."), 400);
     }
   } catch {
