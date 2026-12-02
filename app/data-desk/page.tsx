@@ -1,4 +1,5 @@
 "use client";
+import CampaignReferenceReview from "@/components/campaign-reference-review";
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -353,7 +354,7 @@ function DataDeskView() {
     unifiedInvites ? <WorkspaceInvitations /> :
     invitationDrafts ? <UnifiedInvitations verifyPtg={verifyPtg} verifySales={verifySales} /> :
     centralPromotion && centralAvailable ? <>
-      <section className="admin-card"><Link href="/data-desk/?mode=promotion-pdf">Return to existing Promotion PDF Import</Link>
+      <section className="admin-card"><CampaignReferenceReview/><Link href="/data-desk/?mode=promotion-pdf">Return to existing Promotion PDF Import</Link>
         <p><strong>Controlled central registry release.</strong> This tool stores offers once in the central registry. It does not replace existing PTG selling prices or create Sales Tracker branch records. Do not assume central-only offers are active in other applications until their integrations are released.</p></section>
       <PromotionRegistryConverter verifyPtg={verifyPtg} />
     </> :
