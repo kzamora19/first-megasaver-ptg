@@ -1,0 +1,1 @@
+export function recoverSalesCatalog(rows: readonly object[], rpc: (name:string, params:Record<string,unknown>)=>PromiseLike<{data:unknown,error: {message:string}|null}>, authorize:()=>Promise<void>, cryptoApi?:Crypto):Promise<{products:number,recovered:boolean}>;
