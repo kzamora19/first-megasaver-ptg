@@ -235,7 +235,13 @@ async function launcherRecovery(studio){
   await frameLocator.waitFor({timeout:45000});
   assert.equal(await page.evaluate(()=>location.hash),"","Launcher strips one-time ticket");
   const sandbox=await frameLocator.getAttribute("sandbox");assert.ok(sandbox.includes("allow-scripts")&&!sandbox.includes("allow-same-origin"));
-  const frame=await (await frameLocator.elementHandle()).contentFrame();
+  let frame=null;
+  for(let i=0;i<200&&!frame;i++){
+   const handle=await frameLocator.elementHandle();
+   frame=await handle.contentFrame();
+   if(!frame)await delay(100);
+  }
+  assert.ok(frame,"Protected iframe must attach to the browser frame tree");
   await frame.waitForFunction(studio=>studio==="megaframe"?typeof serializeDraft==="function"&&!!serializeDraft():typeof state==="object"&&!!database,studio,{timeout:45000});
   return {page,frame,session:current};
  }
