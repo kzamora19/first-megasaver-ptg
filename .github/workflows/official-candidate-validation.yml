@@ -45,22 +45,36 @@ jobs:
         run: |
           node --experimental-strip-types --test lib/ptg/promotion-pdf-layout.test.mjs lib/ptg/promotion-pdf-import.test.mjs
           node --test lib/ptg/subdealer-layout.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/pwa-cache.test.cjs tests/r6-web-updates.test.cjs lib/ptg/offer-comparison.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-editor.test.mjs
-      - name: Substitute isolated photo-library fixture endpoints (runner only)
+      - name: Substitute known production project references in isolated runner sources
         run: |
           test -z "${NEXT_PUBLIC_MEGAPOST_PHOTO_LIBRARY_KEY:-}"
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("lib/ptg/megapost-photo-library.ts")
-          s = p.read_text()
-          replacements = {
-              "https://agknxlowackphvwyvxge.supabase.co": "https://example.supabase.co",
-              "https://tzklsscoiwnmeantcefw.supabase.co": "https://photo-test.supabase.co",
+          import subprocess
+          refs = {
+              "agknxlowackphvwyvxge": "example",
+              "psoopubvdpwztzkdyifa": "sales-test",
+              "tzklsscoiwnmeantcefw": "photo-test",
           }
-          for source, target in replacements.items():
-              if s.count(source) != 1:
-                  raise SystemExit("Photo library fixture source changed; review isolation before building")
-              s = s.replace(source, target)
-          p.write_text(s)
+          changed = []
+          for name in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"):
+              p = Path(name)
+              if not name or not p.is_file():
+                  continue
+              if not (name.startswith(("app/", "lib/", "components/", "public/")) or name in ("next.config.ts", ".env.example")):
+                  continue
+              if p.suffix not in (".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".html", ".css", ".example"):
+                  continue
+              original = p.read_text(encoding="utf-8")
+              isolated = original
+              for source, target in refs.items():
+                  isolated = isolated.replace(source, target)
+              if isolated != original:
+                  p.write_text(isolated, encoding="utf-8")
+                  changed.append(name)
+          if "lib/ptg/megapost-photo-library.ts" not in changed:
+              raise SystemExit("Expected photo-library fixture substitution missing")
+          print("Runner-only endpoint substitutions:", *changed, sep="\n")
           PY
       - name: Build official sign-in and protected UI with synthetic service endpoints
         run: npm run build
@@ -71,7 +85,7 @@ jobs:
           test -f out/data-desk/index.html
           test ! -d out/studios/local-demo
           test ! -d out/data-desk/local-demo
-          if grep -RIlE 'agknxlowackphvwyvxge\.supabase\.co|psoopubvdpwztzkdyifa\.supabase\.co|tzklsscoiwnmeantcefw\.supabase\.co' out; then
+          if grep -RIlE 'agknxlowackphvwyvxge|psoopubvdpwztzkdyifa|tzklsscoiwnmeantcefw' out; then
             echo "Production DB references detected; do not run browser tests"
             exit 1
           fi
