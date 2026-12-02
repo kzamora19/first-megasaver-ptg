@@ -75,6 +75,60 @@ async function verifySales() {
 
 type Review = { sourceNames: string[]; rows: CatalogRow[]; sales?: Awaited<ReturnType<typeof verifySales>>["scope"] };
 
+type PendingImport = { id: string; created_at: string; committed: number; total_steps: number };
+
+function SalesImportReconciliation({ sessionId }: { sessionId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [rows, setRows] = useState<PendingImport[]>();
+  const [error, setError] = useState("");
+
+  async function load() {
+    setBusy(true);
+    setError("");
+    setRows(undefined);
+    try {
+      await verifyPtg(sessionId);
+      const { scope, client } = await verifySales();
+      const date = new Date().toISOString().slice(0, 10);
+      const { data, error: failure } = await client.rpc("branchline_quality_source_checks", {
+        p_branches: scope.branches.map(branch => branch.id),
+        p_from: date,
+        p_to: date,
+      });
+      await verifyPtg(sessionId);
+      const current = await verifySales();
+      if (JSON.stringify(current.scope) !== JSON.stringify(scope)) {
+        throw new Error("The Sales Tracker account or branch scope changed. Check again.");
+      }
+      if (failure || !Array.isArray(data?.pending_imports)) {
+        throw new Error("Pending plans could not be verified for this Sales Tracker account.");
+      }
+      setRows(data.pending_imports.map(({ id, created_at, committed, total_steps }: PendingImport) =>
+        ({ id, created_at, committed, total_steps })));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not verify pending plans.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="admin-card" aria-label="Sales Tracker import reconciliation">
+    <h2>Sales Tracker import reconciliation</h2>
+    <button className="admin-button" type="button" disabled={busy} onClick={() => void load()}>
+      {busy ? "Checking…" : "Check pending import plans"}
+    </button>
+    {error && <p role="alert">{error}</p>}
+    {rows && (rows.length ? <>
+      <p>Up to 200 recent incomplete plans across the authorized dealer. To resume, reopen the same source file in Sales Tracker Import Center.</p>
+      <div className="admin-table-wrap"><table className="admin-table">
+        <thead><tr><th>Plan ID</th><th>Created</th><th>Confirmed steps</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.id}><td>{row.id}</td>
+          <td>{new Date(row.created_at).toLocaleString("en-PH")}</td><td>{row.committed} / {row.total_steps}</td></tr>)}</tbody>
+      </table></div>
+    </> : <p role="status">No pending import plans.</p>)}
+  </section>;
+}
+
 function CatalogPilot() {
   const router = useRouter();
   const [files, setFiles] = useState<File[]>([]);
@@ -199,6 +253,7 @@ function CatalogPilot() {
   const uncertain = Object.values(results).some(result => result.state === "verify");
   return <main className="ptg-main">
     <h1>Cross-App Catalog Review</h1>
+    <SalesImportReconciliation sessionId={sessionId} />
     <p>Check product details and barcodes before sending a catalog to Sales Tracker, PTG, or both. This review reads the Products sheet and checks for missing fields and duplicate barcodes across workbooks.</p>
     {!writes && <p role="status"><strong>Dry run only.</strong> Live saving is disabled in this build.</p>}
     <section className="admin-card">
