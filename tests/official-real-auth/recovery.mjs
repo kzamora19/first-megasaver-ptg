@@ -207,6 +207,18 @@ async function launcherRecovery(studio){
   await page.route("**/*",async route=>{
    const url=route.request().url();
    if(url.startsWith(origin+"/qa-launcher"))return route.fulfill({contentType:"text/html",body:shell});
+   // The complete Flyer editor requests protected permissions at startup.
+   // The operation service is outside this fixture; consume a real signed
+   // proof and return explicitly denied synthetic permissions, not a network
+   // failure that correctly locks the launcher.
+   if(studio==="flyer"&&url===endpoint.replace(/flyer-editor-delivery$/,"flyer-studio-operations")&&route.request().method()==="POST"){
+    const payload=route.request().postDataJSON();
+    const proof=payload.studioProof;
+    const reply=await action({action:"prove",studio,...proof},{"x-ptg-studio-secret":gateway});
+    const d=reply.data;
+    const data=reply.status===200?{ok:false,error:"QA fixture: protected operations are not enabled",studioProof:{sessionId:d.sessionId,challenge:d.challenge,expiresAt:d.expiresAt}}:d;
+    return route.fulfill({status:reply.status===200?403:reply.status,contentType:"application/json",headers:{"Access-Control-Allow-Origin":"*","Cache-Control":"no-store"},body:JSON.stringify(data)});
+   }
    if(url===endpoint&&route.request().method()==="POST"){
     const payload=route.request().postDataJSON(),a=payload.action;
     const fields={...payload,action:a==="load"?"exchange":a==="check"?"prove":a,studio};
@@ -237,7 +249,8 @@ async function launcherRecovery(studio){
   const sandbox=await frameLocator.getAttribute("sandbox");assert.ok(sandbox.includes("allow-scripts")&&!sandbox.includes("allow-same-origin"));
   let frame=null;
   for(let i=0;i<200&&!frame;i++){
-   const handle=await frameLocator.elementHandle();
+   if(!await frameLocator.count())throw Error("Launcher closed during startup: "+await page.locator("#status").textContent());
+   const handle=await frameLocator.elementHandle({timeout:2000});
    frame=await handle.contentFrame();
    if(!frame)await delay(100);
   }
