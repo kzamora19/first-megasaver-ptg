@@ -71,6 +71,9 @@ export async function publishCatalog(
   const results = { ...previous };
   for (const destination of destinations) {
     const state = results[destination]?.state;
+    // Never advance the second destination after an uncertain first write. A
+    // deliberate same-input receipt reconciliation must resolve that outcome first.
+    if (Object.values(results).some(result=>result?.state==="verify")) break;
     if (state !== "pending" && state !== "blocked") continue;
     try {
       await authorize(destination);
