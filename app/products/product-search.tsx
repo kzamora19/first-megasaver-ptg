@@ -268,7 +268,7 @@ export default function ProductSearch({
   const [batchDefaultFormat, setBatchDefaultFormat] = useState<FormatKey>("ONE");
   const [printPreferences, setPrintPreferences] = useState<Record<string, { format: FormatKey; copies: number }>>({});
   const [bulkBrand, setBulkBrand] = useState("");
-  const [priceChangeView,setPriceChangeView]=useState<"newToday"|"expiringTomorrow"|"conflicts"|"replacements">("newToday");
+  const [priceChangeView,setPriceChangeView]=useState<"newToday"|"expiringToday"|"expiringTomorrow"|"conflicts"|"replacements">("newToday");
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [registryOffers,setRegistryOffers]=useState<{offer_id:string;campaign:string;source_file:string;source_page:number;tag_price:number|null;cash_price?:number|null;valid_from:string;valid_to:string;price_conflict:boolean}[]>([]);
   const [registryMessage,setRegistryMessage]=useState("");
@@ -858,7 +858,7 @@ export default function ProductSearch({
   }
   const currentAudit=audit?.scope===auditScope&&!loading&&!searchFailed?audit:undefined;
   const dailyChanges=useMemo(()=>loading||searchFailed?null:visibleDailyPriceChanges(currentAudit?.offers??results,reviewDay),[currentAudit,results,loading,searchFailed,reviewDay]);
-  const priceChangeCards=[["newToday","New prices today"],["expiringTomorrow","Expiring tomorrow"],["conflicts","Conflicting prices"],["replacements","Tags for replacement"]] as const;
+  const priceChangeCards=[["newToday","Offers starting today"],["expiringToday","Expiring today"],["expiringTomorrow","Expiring tomorrow"],["conflicts","Conflicting prices"],["replacements","Tags for replacement"]] as const;
   return (
     <main className="ptg-main legacy-ptg-main" data-demo={demo || undefined}>
 

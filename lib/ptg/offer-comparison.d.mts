@@ -14,6 +14,7 @@ export function visiblePriceTimeline(offers: readonly (VisibleOffer & {selling_s
 
 export function visibleDailyPriceChanges<T extends VisibleOffer & {selling_starts_on?:string|null;selling_ends_on?:string|null;tag_this?:number;early_print_only?:boolean}>(offers:readonly T[],today:string):{
   newToday:{barcode:string;offers:T[]}[];
+  expiringToday:{barcode:string;offers:T[]}[];
   expiringTomorrow:{barcode:string;offers:T[]}[];
   conflicts:{barcode:string;offers:T[]}[];
   replacements:null;
