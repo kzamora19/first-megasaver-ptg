@@ -187,6 +187,100 @@ async function fullEditorRecovery(studio){
  await p1.context().close();await p2.context().close();
 }
 
+
+// Actual launcher, actual signing key and cloud controls, actual private editor
+// in a separate Chromium context. Only the network delivery relay is synthetic:
+// it forwards to the real isolated proof gateway, never to a hosted endpoint.
+async function launcherRecovery(studio){
+ const source=join(process.cwd(),"qa-studio-sources",studio,studio==="flyer"?"site/studio":"studio");
+ const bundle=readFileSync(join(process.env.RUNNER_TEMP,"qa-"+studio,"private","studio.html"),"utf8");
+ const digest=Array.from(new Uint8Array(await subtle.digest("SHA-256",enc(bundle))),v=>v.toString(16).padStart(2,"0")).join("");
+ const endpoint="https://qa-delivery.supabase.co/functions/v1/"+(studio==="megaframe"?"megaframe":"flyer")+"-editor-delivery";
+ const user=await createUser();
+ const key=studio==="megaframe"?"project_qa_launcher":"p:current",marker="QA launcher recovery "+studio;
+ const shell='<!doctype html><meta charset="utf-8"><div id="status"></div><details id="workspace-account" hidden><summary><strong></strong><small></small></summary></details><section id="cloudPanel" hidden><button id="cloudRefresh">Refresh</button><select id="cloudLocalProject"></select><button id="cloudBackup">Backup</button><select id="cloudRemoteProject"></select><button id="cloudRestore">Restore</button><output id="cloudMessage"></output></section><div id="mount"></div>';
+ async function launch(context,{tamper=false,session=null}={}){
+  const current=session||await signIn(user);
+  const issue=ok(await action({action:"issue",studio},sessionHeaders(current)),"Real PTG launch ticket");
+  const page=await context.newPage();
+  page.on("dialog",d=>d.accept());
+  await page.route("**/*",async route=>{
+   const url=route.request().url();
+   if(url.startsWith(origin+"/qa-launcher"))return route.fulfill({contentType:"text/html",body:shell});
+   if(url===endpoint&&route.request().method()==="POST"){
+    const payload=route.request().postDataJSON(),a=payload.action;
+    const fields={...payload,action:a==="load"?"exchange":a==="check"?"prove":a,studio};
+    const reply=await action(fields,{"x-ptg-studio-secret":gateway});
+    let data=reply.data;
+    if(reply.status===200&&a==="load")data={ok:true,html:tamper?bundle+"<!-- tampered -->":bundle,sha256:digest,expiresAt:data.expiresAt,sessionId:data.sessionId,challenge:data.challenge,draftScope:data.draftScope,draftKey:data.draftKey,workspaceIdentity:data.workspaceIdentity};
+    return route.fulfill({status:reply.status,contentType:"application/json",headers:{"Access-Control-Allow-Origin":"*","Cache-Control":"no-store"},body:JSON.stringify(data)});
+   }
+   if(url===endpoint&&route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:{"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST,OPTIONS","Access-Control-Allow-Headers":"content-type,apikey"}});
+   return route.abort();
+  });
+  await page.goto(origin+"/qa-launcher#ptg_studio_ticket="+issue.ticket);
+  await page.evaluate(({studio,endpoint})=>{
+   const cfg={endpoint,publishableKey:"local-fixture",checkIntervalMs:700};
+   if(studio==="megaframe")window.MEGAFRAME_STUDIO_PRIVATE_CONFIG=cfg;else window.STUDIO_ACCESS_CONFIG=cfg;
+  },{studio,endpoint});
+  await page.addScriptTag({path:join(source,"draft-vault.js")});
+  await page.addScriptTag({path:join(source,"device-layout.js")});
+  await page.addScriptTag({path:join(source,"launch.js")});
+  if(tamper){
+   await page.waitForFunction(()=>document.getElementById("status").textContent.includes("Could not verify"));
+   assert.equal(await page.locator("#studio-editor-frame").count(),0,"Tampered package must never mount");
+   await page.close();return null;
+  }
+  const frameLocator=page.locator("#studio-editor-frame");
+  await frameLocator.waitFor({timeout:45000});
+  assert.equal(await page.evaluate(()=>location.hash),"","Launcher strips one-time ticket");
+  const sandbox=await frameLocator.getAttribute("sandbox");assert.ok(sandbox.includes("allow-scripts")&&!sandbox.includes("allow-same-origin"));
+  const frame=await (await frameLocator.elementHandle()).contentFrame();
+  await frame.waitForFunction(studio=>studio==="megaframe"?typeof serializeDraft==="function"&&!!serializeDraft():typeof state==="object"&&!!database,studio,{timeout:45000});
+  return {page,frame,session:current};
+ }
+ const c1=await browser.newContext({serviceWorkers:"block"}),c2=await browser.newContext({serviceWorkers:"block"}),bad=await browser.newContext({serviceWorkers:"block"});
+ try{
+  await launch(bad,{tamper:true});
+  const first=await launch(c1);
+  if(studio==="megaframe"){
+   await first.frame.evaluate(async({key,marker})=>{
+    document.getElementById("prefix").value=marker;
+    const payload=serializeDraft();
+    await projectWrite({format:"MegaFrameProjectV1",id:key,name:marker,savedAt:Date.now(),photoCount:payload.photos.length,payload});
+   },{key,marker});
+   await first.page.locator("#cloudRefresh").click();
+   await first.page.waitForFunction(key=>Array.from(document.querySelector("#cloudLocalProject").options).some(o=>o.value===key),key);
+   await first.page.locator("#cloudLocalProject").selectOption(key);
+  }else{
+   await first.frame.evaluate(async marker=>{
+    state.campaign.title=marker;save();
+    await window.__MEGAFLYER_PRIVATE_DB__.request("write","p:current",state);
+   },marker);
+  }
+  await first.page.locator("#cloudBackup").click();
+  await first.page.waitForFunction(()=>/Encrypted (backup|cloud project) saved/.test(document.getElementById("cloudMessage").textContent),undefined,{timeout:30000});
+  let second=await launch(c2);
+  if(studio==="megaframe"){
+   await second.page.locator("#cloudRefresh").click();
+   await second.page.waitForFunction(key=>Array.from(document.querySelector("#cloudRemoteProject").options).some(o=>o.value===key),key);
+   await second.page.locator("#cloudRemoteProject").selectOption(key);
+  }
+  await second.page.locator("#cloudRestore").click();
+  await second.page.waitForFunction(()=>document.getElementById("cloudMessage").textContent.includes("Encrypted project retrieved"),undefined,{timeout:30000});
+  if(studio==="megaframe"){
+   assert.equal(await second.frame.evaluate(async key=>{const record=await projectRead(key);await restoreLocalDraft(record.payload);return serializeDraft().prefix;},key),marker);
+  }else{
+   await second.page.close();
+   second=await launch(c2);
+   await second.frame.waitForFunction(marker=>state.campaign.title===marker,marker,{timeout:30000});
+  }
+  ok(await request(authEdge,{headers:sessionHeaders(first.session),body:{action:"logout"}}),"Revoke actual launcher session");
+  await first.page.locator("#studio-editor-frame").waitFor({state:"detached",timeout:15000});
+  console.log("PASS: "+studio+" actual launcher digest rejection, private editor mount, manual backup/retrieve and revoked session lock.");
+ }finally{await c1.close();await c2.close();await bad.close();}
+}
+
 try{
 const owner=await createUser(),other=await createUser(otherBranch);
 for(const studio of ["megaframe","flyer"]){
@@ -228,6 +322,7 @@ for(const studio of ["megaframe","flyer"]){
  console.log("PASS: "+studio+" real Auth sign-in, ticket/proof, encrypted cross-session recovery, conflict, isolation, revocation.");
 }
 for(const studio of ["megaframe","flyer"])await fullEditorRecovery(studio);
+for(const studio of ["megaframe","flyer"])await launcherRecovery(studio);
 // Actual candidate PTG products controller, real login and branch-scoped
 // MegaPost project SQL. Two independently signed-in sessions recover revisions.
 const mp1=await signIn(owner),mp2=await signIn(owner),mpOther=await signIn(other);
