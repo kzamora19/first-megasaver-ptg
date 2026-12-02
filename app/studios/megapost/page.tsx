@@ -1,4 +1,5 @@
 "use client";
+import CampaignReferenceReview from "@/components/campaign-reference-review";
 import {useEffect,useMemo,useRef,useState,type MouseEvent} from "react";
 import Editor,{initialDesign,validDesign,priceStyleOf,type Design} from "./editor";
 import {fontStack,loadArtworkFonts} from "./font-library";
@@ -990,7 +991,7 @@ export default function MegaPostStudio(){
     <label>Authorized freebie description (optional) <input maxLength={100} value={freebie} onChange={e=>{setFreebie(e.target.value);invalidate();}}/></label>
     <label>Public promotional restrictions / terms <textarea maxLength={200} value={terms} onChange={e=>{setTerms(e.target.value);invalidate();}}/></label>
    </section>
-  <section className="mp-controls" id="mp-preflight" hidden={panel!=="Export Artwork"}>
+  <section className="mp-controls" id="mp-preflight" hidden={panel!=="Export Artwork"}><CampaignReferenceReview branch={branch}/>
     {panel==="Export Artwork"&&<MultiFormatPreview draft={formatPreviewDraft} disabled={busy}/>}
     {!requiredVisible&&<p>Show the product photo, details, price, promotion period and footer before exporting.</p>}
     <button type="button" onClick={()=>void designPreview()} disabled={!offer||busy}>Refresh draft preview</button>
