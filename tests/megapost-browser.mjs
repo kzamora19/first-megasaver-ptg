@@ -11,7 +11,7 @@ try{
  let approved=false;let saved=null;const sharedTemplates=[];let historical=false;let systemAdmin=false;let catalogOnly=false;let conflictingBundle=false;
  const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"DEMO-55",brand:"DEMO",product_description:'55 inch UHD Smart TV',campaign:"PAYDAY SALE",category:"TV",memo_srp:32999,display_srp:32999,srp_source:"memo",valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false};
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
- await ctx.route("**/*",async route=>{
+ const routeFixture=async (route,assetDir=dir,legacyReadOnly=false)=>{
   const u=new URL(route.request().url());
   if(u.hostname===(process.env.NEXT_PUBLIC_SUPABASE_URL==="https://example.supabase.co"?"photo-test.supabase.co":"tzklsscoiwnmeantcefw.supabase.co")&&u.pathname.endsWith("/flyer-catalog")){
    if(u.searchParams.get("mode")==="photos"){
@@ -19,11 +19,11 @@ try{
     const uri="https://www.1stmegasaver.com.ph/wp-content/uploads/qa.png";
     return route.fulfill({status:200,headers:cors,body:JSON.stringify({photos:[{title:"QA photo",sku:"00000528",match:"barcode",source:"https://www.1stmegasaver.com.ph/product/qa/",original:uri,preview:uri}]})});
    }
-   return route.fulfill({status:200,headers:{"access-control-allow-origin":host,"content-type":"image/png"},body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
+   return route.fulfill({status:200,headers:{"access-control-allow-origin":host,"content-type":"image/png"},body:await readFile(path.join(assetDir,"icons/r6/Approved.branchline.png"))});
   }
-  if(u.hostname==="www.1stmegasaver.com.ph"&&u.pathname==="/wp-content/uploads/qa.png")return route.fulfill({status:200,contentType:"image/png",body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
+  if(u.hostname==="www.1stmegasaver.com.ph"&&u.pathname==="/wp-content/uploads/qa.png")return route.fulfill({status:200,contentType:"image/png",body:await readFile(path.join(assetDir,"icons/r6/Approved.branchline.png"))});
   if(u.hostname==="example.supabase.co"){
-   if(u.pathname==="/test-brand.png")return route.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":host},body:await readFile(path.join(dir,"icons/r6/Approved.branchline.png"))});
+   if(u.pathname==="/test-brand.png")return route.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":host},body:await readFile(path.join(assetDir,"icons/r6/Approved.branchline.png"))});
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
    const body=route.request().postDataJSON()||{};let payload={ok:true};
    if(u.pathname.endsWith("/ptg-auth"))payload.account={username:"synthetic",displayName:"Synthetic tester",role:systemAdmin?"SYSTEM_ADMIN":"BRANCH_ADMIN",legacyRole:systemAdmin?"SYSTEM ADMIN":"BRANCH MANAGER",branchCode:systemAdmin?null:"STG",branchName:systemAdmin?null:"TEST BRANCH",mustChangePassword:false};
@@ -43,7 +43,7 @@ try{
     }
    }
    else if(body.action==="megapost-project"){
-    if(body.operation==="save"){saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
+    if(body.operation==="save"){assert.equal(legacyReadOnly,false,"Previous editor must not write to the new project during read-only verification");saved={id:"00000000-0000-0000-0000-000000000003",title:body.title,revision:1,can_edit:true,document:body.document};payload.result=saved;}
     else if(body.operation==="list")payload.result=saved?[saved]:[];
     else if(body.operation==="get")payload.result=saved;
    }else if(body.action==="megapost-shared-photo")payload.result=[];
@@ -51,9 +51,10 @@ try{
    return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});
   }
   if(u.origin!==host||!u.pathname.startsWith(base))return route.abort();
-  let f=path.resolve(dir,u.pathname.slice(base.length));if(!f.startsWith(dir+path.sep))return route.fulfill({status:404,body:""});
+  let f=path.resolve(assetDir,u.pathname.slice(base.length));if(!f.startsWith(assetDir+path.sep))return route.fulfill({status:404,body:""});
   try{if((await stat(f)).isDirectory())f=path.join(f,"index.html");const bytes=await readFile(f);const type=f.endsWith(".html")?"text/html":f.endsWith(".js")?"application/javascript":f.endsWith(".css")?"text/css":f.endsWith(".json")?"application/json":f.endsWith(".png")?"image/png":f.endsWith(".svg")?"image/svg+xml":"application/octet-stream";return route.fulfill({status:200,contentType:type,body:bytes});}catch{return route.fulfill({status:404,body:""});}
- });
+ };
+ await ctx.route("**/*",route=>routeFixture(route));
  const page=await ctx.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await page.goto(host+base+"studios/megapost/");
  const studio=page.getByRole("navigation",{name:"MegaPost tools"});
@@ -305,6 +306,10 @@ try{
  assert.equal(cornerAlpha,0,"Transparent background is preserved in the exported PNG");
  await tool("Background & Decorations");
  await page.locator("#mp-background-controls select").selectOption("gradient");
+ if(process.env.MEGAPOST_BASELINE_OUT){
+  await tool("Product Photos");
+  await page.getByLabel("Photo sharpness").selectOption("75");
+ }
  await page.getByLabel("Project name").fill("Synthetic project");
  await tool("Projects");
  await page.getByRole("button",{name:"Save to branch cloud"}).click();
@@ -321,6 +326,32 @@ try{
  assert.equal(saved.document.design.photoBackdrop,"matched");
  assert.equal(saved.document.design.logoTreatment,"light");
  assert.ok(!("offer" in saved.document),"Project saves source identity, not cached private price");
+ if(process.env.MEGAPOST_BASELINE_OUT){
+  assert.equal(saved.document.design.photoSharpness,75);
+  const preserved=structuredClone(saved);
+  const previous=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});
+  try{
+   await previous.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-test-session"));
+   const baselineDir=path.resolve(process.env.MEGAPOST_BASELINE_OUT);
+   await previous.route("**/*",route=>routeFixture(route,baselineDir,true));
+   const oldPage=await previous.newPage();
+   await oldPage.goto(host+base+"studios/megapost/");
+   const oldTools=oldPage.getByRole("navigation",{name:"MegaPost tools"});
+   await oldTools.getByRole("button",{name:"Projects",exact:true}).click();
+   await oldPage.getByRole("button",{name:"Retrieve cloud project"}).click();
+   await oldPage.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
+   assert.equal(await oldPage.getByLabel("Canvas size").inputValue(),"custom");
+   await oldPage.getByRole("button",{name:"Layers",exact:true}).click();
+   await oldPage.getByRole("complementary",{name:"Layer inspector"}).getByRole("button",{name:"Price box",exact:true}).click();
+   await oldPage.getByRole("button",{name:"Properties",exact:true}).click();
+   assert.equal(await oldPage.getByLabel("Promo price background",{exact:true}).inputValue(),"#168849");
+   await oldTools.getByRole("button",{name:"Product Photos",exact:true}).click();
+   await oldPage.getByAltText("Selected product photo").waitFor();
+   assert.deepEqual(saved,preserved,"Baseline read must retain entire newer cloud record including new-only design properties");
+   console.log("PASS: previous MegaPost browser retrieves newer synthetic project; cloud record and new-only sharpness setting unchanged. New rendering effect is not certified in the old editor.");
+  }finally{await previous.close();}
+ }
+
  await page.getByRole("button",{name:"Retrieve cloud project"}).click();
  await page.getByText("Project restored. Review the current offer and reconfirm before export.",{exact:true}).waitFor();
  assert.equal(await page.getByLabel("Canvas size").inputValue(),"custom");
