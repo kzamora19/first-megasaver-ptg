@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import {randomBytes,webcrypto} from "node:crypto";
 import {createServer} from "node:http";
+import {readFileSync} from "node:fs";
+import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright";
 const {subtle}=webcrypto;
@@ -101,6 +104,89 @@ async function restoreVault(page,studio,recordKey,record){
  },{studio,recordKey,record});
  return readVault(page,studio,recordKey);
 }
+
+// Full candidate editor HTML, built privately in the runner, connected to the
+// actual encrypted parent vault via its own injected MessagePort protocol.
+// This deliberately uses a test parent rather than pretending to exercise
+// the hosted delivery endpoint. The Auth and cloud RPCs above remain real.
+async function mountEditor(page,studio){
+ const html=readFileSync(join(process.env.RUNNER_TEMP,"qa-"+studio,"private","studio.html"),"utf8");
+ await page.evaluate(({html,studio})=>{
+  document.querySelector("#qa-protected-editor")?.remove();
+  const iframe=document.createElement("iframe");
+  iframe.id="qa-protected-editor";iframe.sandbox="allow-scripts allow-downloads allow-modals";iframe.width="1400";iframe.height="900";
+  iframe.addEventListener("load",()=>{
+   const channel=new MessageChannel(),vault=window.qaVault;
+   const allowed=studio==="megaframe"?["read","write","delete","project-list","project-read","project-write","project-delete","template-list","template-write","template-delete"]:["read","write","delete"];
+   channel.port1.onmessage=async({data})=>{
+    if(!data||!Number.isSafeInteger(data.id))return;
+    try{
+     if(!allowed.includes(data.action))throw Error("Denied QA bridge operation");
+     const value=studio==="megaframe"?await vault[data.action](data.record):await vault[data.action](data.key,data.record);
+     channel.port1.postMessage({id:data.id,ok:true,value});
+    }catch{channel.port1.postMessage({id:data.id,ok:false});}
+   };
+   channel.port1.start();
+   iframe.contentWindow.postMessage({kind:studio==="megaframe"?"megaframe-private-draft-port":"megaflyer-private-storage-port"},"*",[channel.port2]);
+  },{once:true});
+  iframe.srcdoc=html;document.body.append(iframe);
+ },{html,studio});
+ const locator=page.locator("#qa-protected-editor");
+ assert.equal(await locator.getAttribute("sandbox"),"allow-scripts allow-downloads allow-modals");
+ const element=await locator.elementHandle();
+ const frame=await element.contentFrame();
+ assert.ok(frame);
+ await frame.waitForFunction(studio=>studio==="megaframe"?
+  typeof serializeDraft==="function"&&typeof restoreLocalDraft==="function"&&!!serializeDraft()&&!!window.__MEGAFRAME_PRIVATE_DRAFT__:
+  typeof save==="function"&&typeof state==="object"&&!!database&&!!window.__MEGAFLYER_PRIVATE_DB__,studio,{timeout:45000});
+ assert.equal(await frame.evaluate(()=>{try{void parent.document.body;return false;}catch{return true;}}),true,"Editor must remain opaque-origin");
+ return frame;
+}
+async function waitForDraft(page,studio,key,predicate){
+ for(let i=0;i<100;i++){
+  const value=await readVault(page,studio,key);
+  if(value&&predicate(value))return value;
+  await delay(150);
+ }
+ throw Error("Actual editor save did not reach encrypted vault");
+}
+async function fullEditorRecovery(studio){
+ const user=await createUser(),one=await openStudio(user,studio),two=await openStudio(user,studio);
+ const key=studio==="megaframe"?"project_qa_full_editor":"p:current";
+ const p1=await browserVault(one),p2=await browserVault(two);
+ const editor=await mountEditor(p1,studio),marker="QA full protected editor "+studio;
+ if(studio==="megaframe"){
+  await editor.evaluate(async({key,marker})=>{
+   // Use the real editor serializer and actual injected named-project bridge.
+   document.getElementById("prefix").value=marker;
+   const payload=serializeDraft();
+   await projectWrite({format:"MegaFrameProjectV1",id:key,name:marker,savedAt:Date.now(),photoCount:payload.photos.length,payload});
+  },{key,marker});
+ }else{
+  await editor.evaluate(marker=>{state.campaign.title=marker;save();},marker);
+ }
+ const stored=await waitForDraft(p1,studio,key,v=>studio==="megaframe"?v.payload?.prefix===marker:v.campaign?.title===marker);
+ const sealed=await p1.evaluate(({studio,key})=>studio==="megaframe"?window.qaVault["cloud-export"](key):window.qaVault.cloudExport(key),{studio,key});
+ assert.deepEqual(await cloud(one,{operation:"write",recordKey:key,...sealed,expectedVersion:0}),{status:"ok",version:1});
+ assert.equal(await readVault(p2,studio,key),null);
+ const downloaded=await cloud(two,{operation:"read",recordKey:key});
+ assert.equal(downloaded.status,"ok");
+ assert.deepEqual(await restoreVault(p2,studio,key,downloaded.record),stored);
+ const restored=await mountEditor(p2,studio);
+ if(studio==="megaframe"){
+  const value=await restored.evaluate(async key=>{
+   const record=await projectRead(key);
+   await restoreLocalDraft(record.payload);
+   return serializeDraft().prefix;
+  },key);
+  assert.equal(value,marker);
+ }else{
+  await restored.waitForFunction(marker=>state.campaign.title===marker,marker,{timeout:30000});
+ }
+ console.log("PASS: "+studio+" full private editor package, actual editor state, opaque MessagePort and encrypted cross-session restoration.");
+ await p1.context().close();await p2.context().close();
+}
+
 try{
 const owner=await createUser(),other=await createUser(otherBranch);
 for(const studio of ["megaframe","flyer"]){
@@ -141,6 +227,7 @@ for(const studio of ["megaframe","flyer"]){
  assert.equal((await action(await signedBody(one,{operation:"read",recordKey}),{"x-ptg-studio-secret":gateway})).status,403,"Revoked session cannot recover a project");
  console.log("PASS: "+studio+" real Auth sign-in, ticket/proof, encrypted cross-session recovery, conflict, isolation, revocation.");
 }
+for(const studio of ["megaframe","flyer"])await fullEditorRecovery(studio);
 // Actual candidate PTG products controller, real login and branch-scoped
 // MegaPost project SQL. Two independently signed-in sessions recover revisions.
 const mp1=await signIn(owner),mp2=await signIn(owner),mpOther=await signIn(other);

@@ -10,7 +10,7 @@ permissions:
 jobs:
   isolated-auth:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,6 +24,46 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: 'v2.5.6'
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/megaframe-studio
+          ref: 466c86da45c9f268dfde3ac937b633e47385b8d4
+          path: qa-studio-sources/megaframe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/flyer-studio
+          ref: 0833db614ff0adb05a33740f3962de61c6626453
+          path: qa-studio-sources/flyer
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/flyer-studio
+          ref: 8906c710de8f72f0607109c142518588df87e207
+          path: qa-studio-sources/flyer-build
+          persist-credentials: false
+      - name: Build complete protected editors privately for isolated tests
+        run: |
+          node qa-studio-sources/megaframe/private-release/build-private-package.mjs "$RUNNER_TEMP/qa-megaframe"
+          mkdir -p qa-studio-sources/flyer/scripts qa-studio-sources/flyer/staging
+          cp qa-studio-sources/flyer-build/scripts/build-private-flyer.mjs qa-studio-sources/flyer/scripts/
+          cp qa-studio-sources/flyer-build/staging/editor-storage-bridge.js qa-studio-sources/flyer/staging/
+          node qa-studio-sources/flyer/scripts/build-private-flyer.mjs "$RUNNER_TEMP/qa-flyer"
+          node --input-type=module <<'NODE'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          import {enableProtectedPtgLookup} from './qa-studio-sources/flyer-build/supabase/functions/_shared/flyer-protected-ptg-compat.mjs';
+          for(const studio of ['megaframe','flyer']){
+            const root=process.env.RUNNER_TEMP+'/qa-'+studio;
+            const file=root+'/private/studio.html';
+            const raw=readFileSync(file,'utf8');
+            assert.equal(createHash('sha256').update(raw).digest('hex'),JSON.parse(readFileSync(root+'/manifest.json','utf8')).sha256);
+            if(studio==='flyer')writeFileSync(file,enableProtectedPtgLookup(raw));
+          }
+          NODE
+          cmp qa-studio-sources/megaframe/studio/draft-vault.js tests/official-real-auth/vault-megaframe.js
+          cmp qa-studio-sources/flyer/site/studio/draft-vault.js tests/official-real-auth/vault-flyer.js
       - name: Create disposable local Auth and API services
         run: |
           set -euo pipefail
