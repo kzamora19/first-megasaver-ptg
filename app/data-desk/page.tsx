@@ -16,6 +16,7 @@ import WorkspaceInvitations from "./workspace-invitations";
 import SecurityWorkspace from "@/app/admin/accounts/security-workspace";
 import { deskSalesTools } from "@/lib/ptg/batch-import";
 import { recoverSalesCatalog } from "@/lib/ptg/catalog-recovery.mjs";
+import { reconcileCatalogRows,type CatalogComparison } from "@/lib/ptg/catalog-reconciliation.mjs";
 import { combineCatalogs, destinations, publishCatalog, readCatalog, pilotLimit, workbookLimit, reviewRowLimit, type CatalogRow, type Destination, type ImportResults } from "@/lib/ptg/catalog-pilot";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES === "true";
@@ -139,6 +140,7 @@ function CatalogPilot() {
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
+  const [ptgEvidence,setPtgEvidence]=useState<CatalogComparison[]>();
   const [error, setError] = useState("");
   const running = useRef(false);
   const [sessionId] = useState(getPtgAppSessionId);
@@ -163,6 +165,7 @@ function CatalogPilot() {
   }, [router, sessionId]);
 
   function clearReview() {
+    setPtgEvidence(undefined);
     setReview(undefined);
     setResults({});
     setConfirmed(false);
@@ -206,6 +209,13 @@ function CatalogPilot() {
     }
   }
 
+  async function checkPtgDestination(){
+    if(!review||!selected.includes("ptg")||review.rows.length>pilotLimit||running.current)return;
+    running.current=true;setBusy(true);setPtgEvidence(undefined);setError("");
+    try{await verifyPtg(sessionId);const rows:object[]=[];for(const item of review.rows){await verifyPtg(sessionId);const data=await invokePtgData("ptg-products",{action:"master-search",q:item.barcode,field:"barcode",exact:true});if(!Array.isArray(data.products))throw Error("Product Master comparison unavailable.");rows.push(...data.products);}
+      await verifyPtg(sessionId);setPtgEvidence(reconcileCatalogRows(review.rows,rows));
+    }catch(e){setError(e instanceof Error?e.message:"Destination comparison unavailable.");}finally{running.current=false;setBusy(false);}
+  }
   async function save() {
     if (!writes || !review || review.rows.length > pilotLimit || !confirmed || running.current) return;
     running.current = true;
@@ -296,6 +306,7 @@ function CatalogPilot() {
           <td>{row.barcode}</td><td>{row.description}</td><td>{row.brand}</td><td>{row.category}</td><td>{row.sub_category}</td>
         </tr>)}</tbody>
       </table></div>
+      {selected.includes("ptg")&&review.rows.length<=pilotLimit&&<><button type="button" className="admin-button" disabled={busy} onClick={()=>void checkPtgDestination()}>Check current PTG records (read only)</button>{ptgEvidence&&<><p role="status">{ptgEvidence.filter(r=>r.state==="matches").length} of {ptgEvidence.length} exact current records match. This is not a transaction receipt; uncertain imports remain locked.</p><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Barcode</th><th>Current evidence</th><th>Different fields</th></tr></thead><tbody>{ptgEvidence.map(r=><tr key={r.barcode}><td>{r.barcode}</td><td>{r.state}</td><td>{r.fields.join(", ")||"—"}</td></tr>)}</tbody></table></div></>}</>}
       {review.rows.length > previewLimit && <p className="admin-muted">Showing the first {previewLimit} products. All {review.rows.length.toLocaleString("en-US")} were checked.</p>}
       {writes && review.rows.length > pilotLimit && <p>Live pilot saving is limited to {pilotLimit} products at a time.</p>}
       {writes && review.rows.length <= pilotLimit && canSave && <p><label><input type="checkbox" checked={confirmed} disabled={busy}
