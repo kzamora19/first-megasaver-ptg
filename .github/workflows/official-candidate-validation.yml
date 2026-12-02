@@ -99,8 +99,56 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/out" "$RUNNER_TEMP/candidate-web/first-megasaver-ptg"
           python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/candidate-web" >/tmp/candidate-web.log 2>&1 &
           node tests/official-protected-recovery-browser.cjs
+      - uses: actions/checkout@v4
+        with:
+          ref: c8374d1347be45ec077066a097e1895bc3c076bd
+          path: qa-megapost-baseline
+          persist-credentials: false
+      - name: Substitute known project references in pinned baseline source
+        working-directory: qa-megapost-baseline
+        run: |
+          test -z "${NEXT_PUBLIC_MEGAPOST_PHOTO_LIBRARY_KEY:-}"
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          refs = {
+              "agknxlowackphvwyvxge": "example",
+              "psoopubvdpwztzkdyifa": "sales-test",
+              "tzklsscoiwnmeantcefw": "photo-test",
+          }
+          changed = []
+          for name in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"):
+              p = Path(name)
+              if not name or not p.is_file():
+                  continue
+              if not (name.startswith(("app/", "lib/", "components/", "public/")) or name in ("next.config.ts", ".env.example")):
+                  continue
+              if p.suffix not in (".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".html", ".css", ".example"):
+                  continue
+              original = p.read_text(encoding="utf-8")
+              isolated = original
+              for source, target in refs.items():
+                  isolated = isolated.replace(source, target)
+              if isolated != original:
+                  p.write_text(isolated, encoding="utf-8")
+                  changed.append(name)
+          if "lib/ptg/megapost-photo-library.ts" not in changed:
+              raise SystemExit("Expected photo-library fixture substitution missing")
+          print("Runner-only endpoint substitutions:", *changed, sep="\n")
+          PY
+      - name: Build pinned previous MegaPost with synthetic endpoints only
+        working-directory: qa-megapost-baseline
+        run: |
+          if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
+          npm ci
+          npm run build
+          test -f out/studios/megapost/index.html
+          if grep -RIlE 'agknxlowackphvwyvxge|psoopubvdpwztzkdyifa|tzklsscoiwnmeantcefw' out; then
+            echo "Production DB references in pinned baseline; abort"
+            exit 1
+          fi
       - name: Full official MegaPost browser regression
         run: |
-          CHROME_PATH="$(node -p 'require("playwright").chromium.executablePath()')" node tests/megapost-browser.mjs
+          MEGAPOST_BASELINE_OUT="$GITHUB_WORKSPACE/qa-megapost-baseline/out" CHROME_PATH="$(node -p 'require("playwright").chromium.executablePath()')" node tests/megapost-browser.mjs
       - name: Mobile workspace regression
         run: node tests/mobile-workspace-browser.mjs
