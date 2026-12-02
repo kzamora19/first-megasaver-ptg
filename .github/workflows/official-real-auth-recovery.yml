@@ -54,14 +54,18 @@ jobs:
           export PTG_STUDIO_GATEWAY_SECRET="$(openssl rand -hex 48)"
           export PTG_STUDIO_DRAFT_RECOVERY_SECRET="$(openssl rand -hex 48)"
           export PTG_ENABLE_PROMOTION_REGISTRY_READ=false
-          deno cache tests/official-real-auth/edge/index.ts
-          deno run --cached-only --allow-env --allow-net=127.0.0.1:54321,0.0.0.0:8000,127.0.0.1:8000 tests/official-real-auth/edge/index.ts > "$RUNNER_TEMP/studio-edge.log" 2>&1 &
+          # Deno-only fixture outside Next's project/package dependency tree.
+          cp -R tests/official-real-auth/edge "$RUNNER_TEMP/studio-edge"
+          sed -i 's/Deno.serve(async request=>{/Deno.serve({hostname:"127.0.0.1",port:8000},async request=>{/' "$RUNNER_TEMP/studio-edge/index.ts"
+          (cd "$RUNNER_TEMP/studio-edge" && deno cache --node-modules-dir=auto index.ts)
+          (cd "$RUNNER_TEMP/studio-edge" && exec deno run --node-modules-dir=auto --cached-only --allow-env --allow-net=127.0.0.1:54321,127.0.0.1:8000 index.ts) > "$RUNNER_TEMP/studio-edge.log" 2>&1 &
           edge_pid=$!
           trap 'kill "$edge_pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 40); do
             if curl -s -o /dev/null http://127.0.0.1:8000; then break; fi
             sleep 1
           done
+          if ! kill -0 "$edge_pid" 2>/dev/null; then cat "$RUNNER_TEMP/studio-edge.log"; exit 1; fi
           node tests/official-real-auth/recovery.mjs
       - name: Destroy all local test accounts and services
         if: always()
