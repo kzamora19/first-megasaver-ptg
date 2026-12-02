@@ -71,11 +71,11 @@ const server=createServer((req,res)=>{res.writeHead(200,{"Content-Type":"text/ht
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
 const browser=await chromium.launch({headless:true});
 const origin="http://127.0.0.1:"+server.address().port;
-async function browserVault(device){
+async function browserVault(device,baseline=false){
  const context=await browser.newContext({serviceWorkers:"block"});
  await context.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
  const page=await context.newPage();await page.goto(origin);
- await page.addScriptTag({path:fileURLToPath(new URL("./vault-"+device.studio+".js",import.meta.url))});
+ await page.addScriptTag({path:baseline?join(process.cwd(),"qa-studio-sources","baseline-"+device.studio,device.studio==="flyer"?"site/studio/draft-vault.js":"studio/draft-vault.js"):fileURLToPath(new URL("./vault-"+device.studio+".js",import.meta.url))});
  await page.evaluate(({scope,key,studio})=>{
   const module=studio==="megaframe"?window.MEGAFRAME_LOCAL_DRAFT_VAULT:window.MEGAFLYER_LOCAL_DRAFT_VAULT;
   window.qaVault=module.session(scope,key);
@@ -109,8 +109,8 @@ async function restoreVault(page,studio,recordKey,record){
 // actual encrypted parent vault via its own injected MessagePort protocol.
 // This deliberately uses a test parent rather than pretending to exercise
 // the hosted delivery endpoint. The Auth and cloud RPCs above remain real.
-async function mountEditor(page,studio){
- const html=readFileSync(join(process.env.RUNNER_TEMP,"qa-"+studio,"private","studio.html"),"utf8");
+async function mountEditor(page,studio,baseline=false){
+ const html=readFileSync(join(process.env.RUNNER_TEMP,(baseline?"qa-baseline-":"qa-")+studio,"private","studio.html"),"utf8");
  await page.evaluate(({html,studio})=>{
   document.querySelector("#qa-protected-editor")?.remove();
   const iframe=document.createElement("iframe");
@@ -183,7 +183,23 @@ async function fullEditorRecovery(studio){
  }else{
   await restored.waitForFunction(marker=>state.campaign.title===marker,marker,{timeout:30000});
  }
- console.log("PASS: "+studio+" full private editor package, actual editor state, opaque MessagePort and encrypted cross-session restoration.");
+ // Read the exact same newer cloud record using the pinned pre-release vault
+ // and reconstructed pre-release editor, in a fresh isolated context.
+ const legacy=await openStudio(user,studio),legacyPage=await browserVault(legacy,true);
+ const legacyCopy=await cloud(legacy,{operation:"read",recordKey:key});
+ assert.equal(legacyCopy.status,"ok");
+ assert.deepEqual(legacyCopy.record,downloaded.record,"Cutback must not modify cloud ciphertext");
+ assert.deepEqual(await restoreVault(legacyPage,studio,key,legacyCopy.record),stored,"Old vault must recover complete new-format record");
+ const oldEditor=await mountEditor(legacyPage,studio,true);
+ if(studio==="megaframe"){
+  assert.equal(await oldEditor.evaluate(async key=>{const record=await projectRead(key);await restoreLocalDraft(record.payload);return serializeDraft().prefix;},key),marker);
+ }else{
+  await oldEditor.waitForFunction(marker=>state.campaign.title===marker,marker,{timeout:30000});
+ }
+ const afterLegacy=await cloud(two,{operation:"read",recordKey:key});
+ assert.deepEqual(afterLegacy.record,downloaded.record,"Legacy editor must not overwrite authoritative cloud copy");
+ await legacyPage.context().close();
+ console.log("PASS: "+studio+" full private editor package, actual editor state, opaque MessagePort, encrypted cross-session restoration and pinned baseline cutback read.");
  await p1.context().close();await p2.context().close();
 }
 
