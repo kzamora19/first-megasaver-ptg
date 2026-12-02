@@ -444,13 +444,14 @@ export default function ProductSearch({
     return ()=>{active=false;clearTimeout(timer);controller.abort();};
   },[detailBarcode,registryPreview,branchCode]);
   useEffect(() => {
-    if (!inventoryEnabled || !detailBarcode) return;
+    if (!inventoryEnabled || !detailBarcode || showSerials) return;
     let current = true;
-    void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode })
+    const controller=new AbortController();
+    void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode },controller.signal)
       .then(value => { if (current) setStock(value as StockInfo); })
       .catch(error => { if (current) setStockMessage(error instanceof Error ? error.message : "Inventory unavailable."); });
-    return () => { current = false; };
-  }, [inventoryEnabled, detailBarcode]);
+    return () => { current = false;controller.abort(); };
+  }, [inventoryEnabled, detailBarcode, showSerials]);
 
   useEffect(() => {
     if (!salesInsightsEnabled || !detailBarcode) {
@@ -460,14 +461,15 @@ export default function ProductSearch({
       return;
     }
     let active = true;
+    const controller=new AbortController();
     setInsights(null);
     setInsightsMessage("");
     setInsightsLoading(true);
-    void invokePtgData("ptg-products", { action: "insights", barcode: detailBarcode })
+    void invokePtgData("ptg-products", { action: "insights", barcode: detailBarcode },controller.signal)
       .then(data => { if (active) setInsights(data as unknown as ProductSalesInsights); })
       .catch(error => { if (active) setInsightsMessage(error instanceof Error ? error.message : "Sales activity unavailable."); })
       .finally(() => { if (active) setInsightsLoading(false); });
-    return () => { active = false; };
+    return () => { active = false;controller.abort(); };
   }, [salesInsightsEnabled, detailBarcode]);
 
   useEffect(() => {
@@ -479,6 +481,7 @@ export default function ProductSearch({
       return;
     }
     let current = true;
+    const controller=new AbortController();
     setComparableOffers([]);
     setComparisonMessage("");
     setComparisonPartial(false);
@@ -486,7 +489,7 @@ export default function ProductSearch({
     const permittedSubdealer = showSubdealer && canSeeSubdealer;
     void invokePtgData("ptg-products", {
       action: "comparable-offers", barcode: detailBarcode, include_subdealer: permittedSubdealer,
-    }).then(response => {
+    },controller.signal).then(response => {
       if (!current) return;
       const payload = response as { products?: Product[]; partial?: boolean };
       setComparableOffers(Array.isArray(payload.products) ? payload.products : []);
@@ -494,16 +497,17 @@ export default function ProductSearch({
     }).catch(error => { if (current) setComparisonMessage(
       error instanceof Error ? error.message : "Additional comparable offers could not be checked."
     ); }).finally(() => { if (current) setComparisonLoading(false); });
-    return () => { current = false; };
+    return () => { current = false;controller.abort(); };
   }, [detailBarcode, usesEdgeData, demo, showSubdealer, systemRole, legacyRole]);
 
   useEffect(() => {
     if (!inventoryEnabled || !detailBarcode || !showSerials) return;
     let current = true;
-    void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode, include_serials: true })
+    const controller=new AbortController();
+    void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode, include_serials: true },controller.signal)
       .then(value => { if (current) { setStock(value as StockInfo); setSerials((value.serials ?? []) as StockSerial[]); } })
       .catch(error => { if (current) setSerialMessage(error instanceof Error ? error.message : "Serials unavailable."); });
-    return () => { current = false; };
+    return () => { current = false;controller.abort(); };
   }, [inventoryEnabled, detailBarcode, showSerials]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
