@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient, createCookieClient, withPtgAuthStorage } from "@/lib/supabase/client";
+import {healthSignal,healthResponse,clearHealth} from "@/lib/ptg/health-observation";
 
 export const usesEdgeAuth = process.env.NEXT_PUBLIC_PTG_USE_EDGE_AUTH === "true";
 const appSessionKey = "ptg_app_session_id";
@@ -69,6 +70,7 @@ export function setPtgAppSessionId(value: string, rememberMe: boolean) {
 }
 
 export function clearPtgAppSessionId() {
+  clearHealth();
   window.sessionStorage.removeItem(appSessionKey);
   window.localStorage.removeItem(appSessionKey);
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
@@ -111,8 +113,10 @@ export async function invokePtgAuth(action: string, fields: Record<string, unkno
     method: "POST",
     headers,
     body: JSON.stringify({ ...fields, action }),
-  });
+  }).catch(error=>{healthSignal("auth","unavailable");throw error;});
   const result = await response.json().catch(() => ({})) as EdgeAuthResponse;
+  if(["login","session","session-status"].includes(action))healthResponse("auth",response,result.ok===true,result.availability);
+  if(action==="logout"&&response.ok&&result.ok===true)clearHealth();
   if (!response.ok || result.ok !== true) {
     const error = new Error(result.message ?? "Authentication request failed.") as Error & { status?: number; availability?: string };
     error.status = response.status;

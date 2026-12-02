@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/client";
 import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
+import {healthSignal,healthResponse} from "@/lib/ptg/health-observation";
 
 export const usesEdgeData = process.env.NEXT_PUBLIC_PTG_USE_EDGE_DATA === "true";
 
@@ -25,8 +26,9 @@ export async function invokePtgData(functionName: string, body: Record<string, u
     signal,
     headers,
     body: JSON.stringify(body),
-  });
+  }).catch(error=>{if(!signal?.aborted)healthSignal("data","unavailable");throw error;});
   const result = await response.json().catch(() => ({})) as { ok?: boolean; message?: string };
+  healthResponse("data",response,result.ok===true);
   if (!response.ok || result.ok !== true) {
     const error = new Error(result.message ?? "PTG data request failed.") as Error & { status?: number };
     error.status = response.status;
