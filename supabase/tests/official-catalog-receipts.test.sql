@@ -29,14 +29,14 @@ end $$;
 -- Inject an audit constraint failure only in this disposable fixture.
 alter table public.security_audit_logs add constraint qa_reject_audit check(target_identifier<>'reject-audit.xlsx');
 set role service_role;
-do $begin
+do $$begin
  begin
   perform public.ptg_reviewed_catalog_receipt('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000011','reject-audit.xlsx','[{"barcode":"00000999","description":"Should roll back","brand":"Demo","category":"TV","sub_category":"LED"}]');
   raise exception 'Audit failure unexpectedly committed';
  exception when check_violation then null;end;
  if exists(select 1 from public.product_master where barcode='00000999') then raise exception 'Partial catalog mutation survived';end if;
  if (select count(*) from ptg_recovery_private.catalog_receipts)<>1 then raise exception 'Receipt survived rollback';end if;
-end $;
+end $$;
 reset role;
 update public.app_sessions set revoked_at=now();
 set role service_role;
