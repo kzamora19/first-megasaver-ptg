@@ -860,24 +860,27 @@ export default function ProductSearch({
   const currentAudit=audit?.scope===auditScope&&!loading&&!searchFailed?audit:undefined;
   const dailyChanges=useMemo(()=>loading||searchFailed?null:visibleDailyPriceChanges(currentAudit?.offers??results,reviewDay),[currentAudit,results,loading,searchFailed,reviewDay]);
   const [tagHistory,setTagHistory]=useState<unknown>(null);
+  const tagSession=useRef("");
+  const tagGeneration=useRef(0);
   const [tagReview,setTagReview]=useState<{scope:string;queue:Product[];rows:InstalledTagReview[]}>();
   const [tagReviewBusy,setTagReviewBusy]=useState(false),[tagReviewMessage,setTagReviewMessage]=useState("");
   const tagScope=JSON.stringify([branchCode,username,systemRole,reviewDay]);
   const tagScopeRef=useRef(tagScope);tagScopeRef.current=tagScope;
-  useEffect(()=>{setTagHistory(null);setTagReview(undefined);setTagReviewMessage("");},[tagScope]);
+  useEffect(()=>{tagGeneration.current++;tagSession.current="";setTagHistory(null);setTagReview(undefined);setTagReviewMessage("");},[tagScope]);
+  useEffect(()=>{const check=()=>{if(tagSession.current&&tagSession.current!==getPtgAppSessionId()){tagGeneration.current++;tagSession.current="";setTagHistory(null);setTagReview(undefined);setTagReviewMessage("Session changed. Reopen the confirmed history.");}};window.addEventListener("focus",check);window.addEventListener("storage",check);return()=>{tagGeneration.current++;window.removeEventListener("focus",check);window.removeEventListener("storage",check);};},[]);
   const currentTagReview=tagReview?.scope===tagScope&&tagReview.queue===queue?tagReview:undefined;
   async function loadTagHistory(file:File|undefined){
     setTagHistory(null);setTagReview(undefined);setTagReviewMessage("");if(!file)return;
-    const scope=tagScope,session=getPtgAppSessionId();
-    try{if(file.size>500000)throw Error("History file must be at most 500 KB.");const history:unknown=JSON.parse(await file.text());compareInstalledTags(history,[],branchCode,reviewDay);if(tagScopeRef.current!==scope||getPtgAppSessionId()!==session)return;setTagHistory(history);setTagReviewMessage("Confirmed display records loaded for this review only.");}catch(e){setTagReviewMessage(e instanceof Error?e.message:"Invalid history file.");}
+    const scope=tagScope,session=getPtgAppSessionId(),generation=++tagGeneration.current;tagSession.current=session;
+    try{if(!session)throw Error("Sign in again.");if(file.size>500000)throw Error("History file must be at most 500 KB.");const history:unknown=JSON.parse(await file.text());compareInstalledTags(history,[],branchCode,reviewDay);if(tagGeneration.current!==generation||tagScopeRef.current!==scope||getPtgAppSessionId()!==session)return;setTagHistory(history);setTagReviewMessage("Confirmed display records loaded for this review only.");}catch(e){setTagReviewMessage(e instanceof Error?e.message:"Invalid history file.");}
   }
   async function reviewInstalledTags(){
     if(demo||!canManageBranch||!branchCode||tagHistory===null||tagReviewBusy)return;
-    const scope=tagScope,session=getPtgAppSessionId(),snapshot=queue;
+    const scope=tagScope,session=getPtgAppSessionId(),snapshot=queue,generation=++tagGeneration.current;
     const offers=snapshot.filter(p=>p.registry_offer_id&&p.registry_branch_code===branchCode);
-    if(!session||!offers.length){setTagReviewMessage("Select at least one current central offer using the verified offer picker.");return;}
+    if(!session||session!==tagSession.current||!offers.length||offers.length>50){setTagReviewMessage("Use the same authorized session and select 1–50 verified current central offers.");return;}
     setTagReviewBusy(true);setTagReview(undefined);setTagReviewMessage("");
-    try{await verifyCentralQueue(offers);if(tagScopeRef.current!==scope||getPtgAppSessionId()!==session||queueRef.current!==snapshot)throw Error("Session, branch or queue changed. Start a new review.");const rows=compareInstalledTags(tagHistory,offers,branchCode,philippineToday());setTagReview({scope,queue:snapshot,rows});setTagReviewMessage("Reviewed only the supplied records and explicitly selected, reverified current offers. No queue changes.");}catch(e){setTagReviewMessage(e instanceof Error?e.message:"Review unavailable.");}finally{setTagReviewBusy(false);}
+    try{await verifyCentralQueue(offers);if(tagGeneration.current!==generation||tagScopeRef.current!==scope||getPtgAppSessionId()!==session||queueRef.current!==snapshot)throw Error("Session, branch or queue changed. Start a new review.");const rows=compareInstalledTags(tagHistory,offers,branchCode,philippineToday());setTagReview({scope,queue:snapshot,rows});setTagReviewMessage("Reviewed only the supplied records and explicitly selected, reverified current offers. No queue changes.");}catch(e){setTagReviewMessage(e instanceof Error?e.message:"Review unavailable.");}finally{setTagReviewBusy(false);}
   }
   const priceChangeCards=[["newToday","Offers starting today"],["expiringToday","Expiring today"],["expiringTomorrow","Expiring tomorrow"],["conflicts","Conflicting prices"],["replacements","Tags for replacement"]] as const;
   return (
