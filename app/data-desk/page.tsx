@@ -15,6 +15,7 @@ import UnifiedInvitations from "./unified-invitations";
 import WorkspaceInvitations from "./workspace-invitations";
 import SecurityWorkspace from "@/app/admin/accounts/security-workspace";
 import { deskSalesTools } from "@/lib/ptg/batch-import";
+import { recoverSalesCatalog } from "@/lib/ptg/catalog-recovery.mjs";
 import { combineCatalogs, destinations, publishCatalog, readCatalog, pilotLimit, workbookLimit, reviewRowLimit, type CatalogRow, type Destination, type ImportResults } from "@/lib/ptg/catalog-pilot";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES === "true";
@@ -233,11 +234,12 @@ function CatalogPilot() {
           }
         } else {
           if (!approvedSalesClient) return { state: "blocked", detail: "Sales Tracker authorization is missing." };
-          const { error: failure } = await approvedSalesClient.rpc("import_unified_products", { p_items: review.rows });
-          if (failure) {
-            if (/^(P0001|42501|22\w{3}|23\w{3})$/.test(failure.code)) return { state: "blocked", detail: failure.message };
-            throw new Error(failure.message);
-          }
+          const salesClient=approvedSalesClient;
+          await recoverSalesCatalog(review.rows,(name,params)=>salesClient.rpc(name,params),async()=>{
+            await verifyPtg(sessionId);
+            const current=await verifySales();
+            if(JSON.stringify(current.scope)!==JSON.stringify(review.sales))throw Error("Sales Tracker scope changed; reopen the same reviewed catalog to reconcile.");
+          });
         }
         return { state: "saved" };
       }, setResults);
@@ -254,6 +256,7 @@ function CatalogPilot() {
   return <main className="ptg-main">
     <h1>Cross-App Catalog Review</h1>
     <SalesImportReconciliation sessionId={sessionId} />
+    <p>Sales Tracker catalog submissions use durable receipts. If a response is lost, review the same rows again to reconcile the previous result; do not blindly resend to PTG.</p>
     <p>Check product details and barcodes before sending a catalog to Sales Tracker, PTG, or both. This review reads the Products sheet and checks for missing fields and duplicate barcodes across workbooks.</p>
     {!writes && <p role="status"><strong>Dry run only.</strong> Live saving is disabled in this build.</p>}
     <section className="admin-card">
