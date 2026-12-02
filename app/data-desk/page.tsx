@@ -141,6 +141,7 @@ function CatalogPilot() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [ptgEvidence,setPtgEvidence]=useState<CatalogComparison[]>();
+  const [salesEvidence,setSalesEvidence]=useState<{branch:string;rows:CatalogComparison[]}[]>();
   const [error, setError] = useState("");
   const running = useRef(false);
   const [sessionId] = useState(getPtgAppSessionId);
@@ -166,6 +167,7 @@ function CatalogPilot() {
 
   function clearReview() {
     setPtgEvidence(undefined);
+    setSalesEvidence(undefined);
     setReview(undefined);
     setResults({});
     setConfirmed(false);
@@ -215,6 +217,23 @@ function CatalogPilot() {
     try{await verifyPtg(sessionId);const rows:object[]=[];for(const item of review.rows){await verifyPtg(sessionId);const data=await invokePtgData("ptg-products",{action:"master-search",q:item.barcode,field:"barcode",exact:true});if(!Array.isArray(data.products))throw Error("Product Master comparison unavailable.");rows.push(...data.products);}
       await verifyPtg(sessionId);setPtgEvidence(reconcileCatalogRows(review.rows,rows));
     }catch(e){setError(e instanceof Error?e.message:"Destination comparison unavailable.");}finally{running.current=false;setBusy(false);}
+  }
+  async function checkSalesDestination(){
+    if(!review||!review.sales||!selected.includes("sales")||review.rows.length>pilotLimit||running.current)return;
+    running.current=true;setBusy(true);setSalesEvidence(undefined);setError("");
+    const expectedScope=review.sales;
+    const authorized=async()=>{await verifyPtg(sessionId);const value=await verifySales();if(JSON.stringify(value.scope)!==JSON.stringify(expectedScope))throw Error("Sales Tracker scope changed. Review again.");return value.client;};
+    try{
+      const current=await authorized();
+      const expected=review.rows.map(row=>({...row,barcode:/^\d{1,7}$/.test(row.barcode)?row.barcode.padStart(8,"0"):row.barcode}));
+      const evidence=[];
+      for(const branch of expectedScope.branches){
+        const {data,error}=await current.from("products").select("barcode,model_description,brand,category,sub_category").eq("branch_id",branch.id).eq("active",true).in("barcode",expected.map(row=>row.barcode));
+        if(error||!Array.isArray(data))throw Error("Authorized Sales Tracker catalog check unavailable.");
+        evidence.push({branch:branch.name,rows:reconcileCatalogRows(expected,data.map(row=>({...row,description:row.model_description})))});
+      }
+      await authorized();setSalesEvidence(evidence);
+    }catch(e){setError(e instanceof Error?e.message:"Sales Tracker catalog check unavailable.");}finally{running.current=false;setBusy(false);}
   }
   async function save() {
     if (!writes || !review || review.rows.length > pilotLimit || !confirmed || running.current) return;
@@ -306,6 +325,7 @@ function CatalogPilot() {
           <td>{row.barcode}</td><td>{row.description}</td><td>{row.brand}</td><td>{row.category}</td><td>{row.sub_category}</td>
         </tr>)}</tbody>
       </table></div>
+      {selected.includes("sales")&&review.rows.length<=pilotLimit&&<><button type="button" className="admin-button" disabled={busy} onClick={()=>void checkSalesDestination()}>Check current Sales Tracker records (read only)</button>{salesEvidence&&<><p>Matching data is not proof of a specific transaction. Durable receipts remain authoritative.</p>{salesEvidence.map(group=><details key={group.branch}><summary>{group.branch} · {group.rows.filter(row=>row.state==="matches").length} of {group.rows.length} match</summary><table className="admin-table"><thead><tr><th>Barcode</th><th>Current evidence</th><th>Different fields</th></tr></thead><tbody>{group.rows.map(r=><tr key={r.barcode}><td>{r.barcode}</td><td>{r.state}</td><td>{r.fields.join(", ")||"—"}</td></tr>)}</tbody></table></details>)}</>}</>}
       {selected.includes("ptg")&&review.rows.length<=pilotLimit&&<><button type="button" className="admin-button" disabled={busy} onClick={()=>void checkPtgDestination()}>Check current PTG records (read only)</button>{ptgEvidence&&<><p role="status">{ptgEvidence.filter(r=>r.state==="matches").length} of {ptgEvidence.length} exact current records match. This is not a transaction receipt; uncertain imports remain locked.</p><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Barcode</th><th>Current evidence</th><th>Different fields</th></tr></thead><tbody>{ptgEvidence.map(r=><tr key={r.barcode}><td>{r.barcode}</td><td>{r.state}</td><td>{r.fields.join(", ")||"—"}</td></tr>)}</tbody></table></div></>}</>}
       {review.rows.length > previewLimit && <p className="admin-muted">Showing the first {previewLimit} products. All {review.rows.length.toLocaleString("en-US")} were checked.</p>}
       {writes && review.rows.length > pilotLimit && <p>Live pilot saving is limited to {pilotLimit} products at a time.</p>}
