@@ -846,6 +846,10 @@ export default function MegaPostStudio(){
    setMessage("Product grid exported. Every offer was verified.");
   });
  }
+ const formatPreviewDraft=useMemo<Draft>(()=>({
+  id:"format-preview",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,
+  layout:"square",caption:"",terms,freebie,design,
+ }),[brandLogo,offer,branch,branchName,contact,photo,template,terms,freebie,design]);
  if(!enabled)return <main className="shell"><section className="panel"><h1>MegaPost Studio</h1><p>This development module is not enabled.</p><Link href="/studios/">Back to Creative Studios</Link></section></main>;
  if(checking)return <main className="shell"><p role="status">Checking Studio authorization…</p></main>;
  if(autoRecoverScope&&recoveredScope!==autoRecoverScope)return <main className="shell"><p role="status">Recovering your MegaPost project…</p></main>;
@@ -981,7 +985,7 @@ export default function MegaPostStudio(){
     <label>Public promotional restrictions / terms <textarea maxLength={200} value={terms} onChange={e=>{setTerms(e.target.value);invalidate();}}/></label>
    </section>
   <section className="mp-controls" id="mp-preflight" hidden={panel!=="Export Artwork"}>
-    {panel==="Export Artwork"&&<MultiFormatPreview draft={{id:"format-preview",brandLogo,offer:offer??templateProduct,branch,branchName,contact,photo,template,layout,customSize,caption:"",terms,freebie,design}} disabled={busy}/>}
+    {panel==="Export Artwork"&&<MultiFormatPreview draft={formatPreviewDraft} disabled={busy}/>}
     {!requiredVisible&&<p>Show the product photo, details, price, promotion period and footer before exporting.</p>}
     <button type="button" onClick={()=>void designPreview()} disabled={!offer||busy}>Refresh draft preview</button>
 

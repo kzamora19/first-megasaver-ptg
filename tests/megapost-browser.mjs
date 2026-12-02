@@ -221,6 +221,13 @@ try{
  await page.getByLabel("Product photo (manual upload)",{exact:true}).setInputFiles({name:"synthetic-reselected.png",mimeType:"image/png",buffer:Buffer.from(data,"base64")});
  try{await page.getByAltText("Selected product photo").waitFor();}catch(e){console.error("Photo upload diagnostic:",(await page.locator("[role=status]").allTextContents()).join(" | "),errors);throw e;}
  await tool("Export Artwork");
+ const formatPreviews=page.getByRole("region",{name:"Multi-format draft previews"});
+ await formatPreviews.getByRole("button",{name:"Compare three formats"}).click();
+ const previewNames=["Square","Story","Landscape"];
+ for(const label of previewNames)await formatPreviews.getByAltText(label+" watermarked draft preview").waitFor();
+ await page.getByLabel("File name (optional)").fill("draft-preview-fixture");
+ for(const label of previewNames)assert.ok(await formatPreviews.getByAltText(label+" watermarked draft preview").isVisible());
+ await page.getByLabel("File name (optional)").fill("");
  await page.getByLabel("I checked the product photo, branch, availability, public restrictions and freebie wording against the authorized memo.").check();
  await page.getByRole("button",{name:"Add to batch"}).click();
  await page.getByRole("button",{name:"Export image",exact:true}).waitFor();
