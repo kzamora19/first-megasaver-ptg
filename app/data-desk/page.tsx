@@ -253,9 +253,12 @@ function CatalogPilot() {
       }, async destination => {
         if (destination === "ptg") {
           try {
-            await invokePtgData("ptg-products", { action: "master-import",
+            const result=await invokePtgData("ptg-products", { action: "master-import-reviewed",
               sourceFile: review.sourceNames.length === 1 ? review.sourceNames[0] : "Data Desk · " + review.sourceNames.length + " reviewed workbooks",
               rows: review.rows });
+            const receipt=result.receipt as {receiptId?:string;products?:number;recovered?:boolean}|undefined;
+            if(!receipt||typeof receipt.receiptId!=="string"||receipt.products!==review.rows.length)throw Error("PTG receipt could not be confirmed.");
+            return {state:"saved",detail:(receipt.recovered?"Recovered":"Committed")+" PTG receipt "+receipt.receiptId};
           } catch (reason) {
             if (reason instanceof Error && "status" in reason && [400, 401, 403, 429].includes(Number(reason.status))) {
               return { state: "blocked", detail: reason.message };
@@ -317,7 +320,7 @@ function CatalogPilot() {
         return <li key={destination}><strong>{names[destination]}</strong> · {destination === "sales"
           ? review.sales?.branches.map(branch => branch.name).join(", ") + " (" + review.rows.length * (review.sales?.branches.length ?? 0) + " catalog rows)"
           : review.rows.length + " global Product Master rows"} · {result.state === "pending" ? "Ready" :
-          result.state === "saved" ? "Saved" : result.state === "blocked" ? "Blocked. " + result.detail :
+          result.state === "saved" ? "Saved"+(result.detail?" · "+result.detail:"") : result.state === "blocked" ? "Blocked. " + result.detail :
           "Result uncertain. Check the destination before starting another import."}</li>;
       })}</ul>
       <div className="admin-table-wrap"><table className="admin-table">
