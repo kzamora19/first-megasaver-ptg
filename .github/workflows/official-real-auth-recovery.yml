@@ -27,13 +27,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/megaframe-studio
-          ref: 483f4f12ede1dbf71e23cd97335ab50eb5622493
+          ref: b8e50bb11e62e15e277589ac826ccc95d1eb5749
           path: qa-studio-sources/megaframe
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/flyer-studio
-          ref: 36bcf180f33d82ff58e6f4f146b7f350296d12df
+          ref: 32a46b955a20c8e4d23f9c69a7aa511544c2c849
           path: qa-studio-sources/flyer
           persist-credentials: false
       - uses: actions/checkout@v4
