@@ -4,7 +4,7 @@ export interface PriceRevisionEvent {
 }
 export interface GroupedPriceRevision {
   key: string; barcode: string; transactionId: number; status: string;
-  oldPrice: number|null; newPrice: number|null; oldSrp: number|null; newSrp: number|null;
+  oldPrice: number|null; newPrice: number|null; oldSrp: number|null; newSrp: number|null; priceDelta: number|null;
   importedBy: string; recordedAt: string; sourcePeriod: string;
 }
 export function groupPriceRevisionEvents(events: readonly PriceRevisionEvent[]): GroupedPriceRevision[];
