@@ -498,6 +498,7 @@ try{
  await noBranchLibrary.getByText("Template deleted.",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Payday Sale",exact:true}).click();
  await page.getByLabel("Canvas size").selectOption("square");
+ await tool("Product Lookup");
  await page.getByLabel("Exact product barcode").fill("00000528");
  await page.getByRole("button",{name:"Find active offers"}).click();
  await page.locator("input[name=offer]").check();
