@@ -1,12 +1,7 @@
 name: Official protected Studio real Auth recovery (LOCAL ONLY)
 on:
-  push:
+  pull_request:
     branches: [official-improvements-candidate-20261202]
-    paths:
-      - 'tests/official-real-auth/**'
-      - 'supabase/functions/ptg-products/**'
-      - 'supabase/official-catalog-receipts-candidate.sql'
-      - '.github/workflows/official-real-auth-recovery.yml'
 permissions:
   contents: read
 jobs:
