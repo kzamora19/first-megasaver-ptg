@@ -359,10 +359,14 @@ assert.equal((await project(mp1,"save",{id:mpSave.id,title:"Stale version",revis
 assert.deepEqual(ok(await project(mp1,"get",{id:mpSave.id}),"Verify current revision").result.document,mpDoc2);
 assert.equal((await project(mpOther,"get",{id:mpSave.id})).status,403,"Cross-branch project retrieval forbidden");
 assert.deepEqual(ok(await project(mpOther,"list",{},"QB"),"Other branch list").result,[]);
+const reviewedCatalog={action:"master-import-reviewed",sourceFile:"fixture.xlsx",rows:[{barcode:"00000123",description:"Synthetic",brand:"Demo",category:"TV",sub_category:"LED"}]};
+assert.equal((await request(productEdge,{headers:sessionHeaders(mp2),body:reviewedCatalog})).status,403,"Branch administrator cannot write reviewed global catalog");
+assert.equal((await request(productEdge,{headers:{origin:issuer,apikey:publicKey},body:reviewedCatalog})).status,401,"Reviewed catalog requires authenticated app session");
 const rawProject=await request(api+"/rest/v1/rpc/megapost_project_action",{headers:sessionHeaders(mp1),body:{p_actor:owner.id,p_branch:"QA",p_action:"get",p_id:mpSave.id}});
 assert.ok([401,403,404].includes(rawProject.status),"Client cannot call service-only project RPC directly");
 ok(await request(authEdge,{headers:sessionHeaders(mp1),body:{action:"logout"}}),"Official MegaPost logout");
 assert.equal((await project(mp1,"get",{id:mpSave.id})).status,401);
+assert.equal((await request(productEdge,{headers:sessionHeaders(mp1),body:reviewedCatalog})).status,401,"Revoked app session cannot import reviewed catalog");
 console.log("PASS: official PTG login and MegaPost cloud revision, cross-session retrieval, branch isolation, RPC restriction and logout.");
 console.log("PASS: isolated actual Auth/API/Edge protocol and candidate browser vault recovery; no production/staging data, no published packages.");
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

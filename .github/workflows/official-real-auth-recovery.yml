@@ -4,6 +4,8 @@ on:
     branches: [official-improvements-candidate-20261202]
     paths:
       - 'tests/official-real-auth/**'
+      - 'supabase/functions/ptg-products/**'
+      - 'supabase/official-catalog-receipts-candidate.sql'
       - '.github/workflows/official-real-auth-recovery.yml'
 permissions:
   contents: read
@@ -27,13 +29,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/megaframe-studio
-          ref: b8e50bb11e62e15e277589ac826ccc95d1eb5749
+          ref: 558af6d1ad0050d860dc73f8c8b184f2206c7318
           path: qa-studio-sources/megaframe
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/flyer-studio
-          ref: 32a46b955a20c8e4d23f9c69a7aa511544c2c849
+          ref: 7a839249cb0676b79a89261bda46fc8e15f3497b
           path: qa-studio-sources/flyer
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -93,7 +95,7 @@ jobs:
           export PTG_STUDIO_ISSUER_ORIGIN='https://qa-branchline.invalid' PTG_ALLOWED_ORIGINS='https://qa-branchline.invalid'
           export PTG_STUDIO_GATEWAY_SECRET="$(openssl rand -hex 48)"
           export PTG_STUDIO_DRAFT_RECOVERY_SECRET="$(openssl rand -hex 48)"
-          export PTG_ENABLE_PROMOTION_REGISTRY_READ=false
+          export PTG_ENABLE_PROMOTION_REGISTRY_READ=false PTG_ENABLE_REVIEWED_CATALOG_WRITES=false
           # Test-only copies of candidate controllers. Restrict networking to
           # loopback; no production Sales relay or external services.
           cp -R tests/official-real-auth/edge "$RUNNER_TEMP/studio-edge"
