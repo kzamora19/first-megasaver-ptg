@@ -1,5 +1,7 @@
 name: Official protected Studio real Auth recovery (LOCAL ONLY)
 on:
+  pull_request:
+    branches: [official-improvements-candidate-20261202]
   push:
     branches: [official-improvements-candidate-20261202]
     paths:
