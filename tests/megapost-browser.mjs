@@ -13,7 +13,7 @@ try{
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  await ctx.route("**/*",async route=>{
   const u=new URL(route.request().url());
-  if(u.hostname==="tzklsscoiwnmeantcefw.supabase.co"&&u.pathname.endsWith("/flyer-catalog")){
+  if(u.hostname===(process.env.NEXT_PUBLIC_SUPABASE_URL==="https://example.supabase.co"?"photo-test.supabase.co":"tzklsscoiwnmeantcefw.supabase.co")&&u.pathname.endsWith("/flyer-catalog")){
    if(u.searchParams.get("mode")==="photos"){
     assert.equal(u.searchParams.get("sku"),"00000528");
     const uri="https://www.1stmegasaver.com.ph/wp-content/uploads/qa.png";
