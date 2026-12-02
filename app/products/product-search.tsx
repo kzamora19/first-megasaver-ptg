@@ -12,6 +12,7 @@ import { checkProductPrice, philippineToday } from "@/lib/ptg/price-validation.m
 import { formatPromotionPeriod } from "@/lib/ptg/price-validation.mjs";
 import { reviewOfferConflicts, reviewInstallments } from "@/lib/ptg/price-conflicts.mjs";
 import { summarizePrintQueue } from "@/lib/ptg/print-queue-checks.mjs";
+import { compareInstalledTags,type InstalledTagReview } from "@/lib/ptg/installed-tag-review.mjs";
 import { visibleOffersForBarcode, memoEntriesForOffer, visiblePriceTimeline, visibleDailyPriceChanges, collectVisibleOfferPages } from "@/lib/ptg/offer-comparison.mjs";
 import { reviewPrintQueue } from "@/lib/ptg/print-preflight.mjs";
 import { appendVisibleBrandOffers } from "@/lib/ptg/queue-selection.mjs";
@@ -858,6 +859,26 @@ export default function ProductSearch({
   }
   const currentAudit=audit?.scope===auditScope&&!loading&&!searchFailed?audit:undefined;
   const dailyChanges=useMemo(()=>loading||searchFailed?null:visibleDailyPriceChanges(currentAudit?.offers??results,reviewDay),[currentAudit,results,loading,searchFailed,reviewDay]);
+  const [tagHistory,setTagHistory]=useState<unknown>(null);
+  const [tagReview,setTagReview]=useState<{scope:string;queue:Product[];rows:InstalledTagReview[]}>();
+  const [tagReviewBusy,setTagReviewBusy]=useState(false),[tagReviewMessage,setTagReviewMessage]=useState("");
+  const tagScope=JSON.stringify([branchCode,username,systemRole,reviewDay]);
+  const tagScopeRef=useRef(tagScope);tagScopeRef.current=tagScope;
+  useEffect(()=>{setTagHistory(null);setTagReview(undefined);setTagReviewMessage("");},[tagScope]);
+  const currentTagReview=tagReview?.scope===tagScope&&tagReview.queue===queue?tagReview:undefined;
+  async function loadTagHistory(file:File|undefined){
+    setTagHistory(null);setTagReview(undefined);setTagReviewMessage("");if(!file)return;
+    const scope=tagScope,session=getPtgAppSessionId();
+    try{if(file.size>500000)throw Error("History file must be at most 500 KB.");const history:unknown=JSON.parse(await file.text());compareInstalledTags(history,[],branchCode,reviewDay);if(tagScopeRef.current!==scope||getPtgAppSessionId()!==session)return;setTagHistory(history);setTagReviewMessage("Confirmed display records loaded for this review only.");}catch(e){setTagReviewMessage(e instanceof Error?e.message:"Invalid history file.");}
+  }
+  async function reviewInstalledTags(){
+    if(demo||!canManageBranch||!branchCode||tagHistory===null||tagReviewBusy)return;
+    const scope=tagScope,session=getPtgAppSessionId(),snapshot=queue;
+    const offers=snapshot.filter(p=>p.registry_offer_id&&p.registry_branch_code===branchCode);
+    if(!session||!offers.length){setTagReviewMessage("Select at least one current central offer using the verified offer picker.");return;}
+    setTagReviewBusy(true);setTagReview(undefined);setTagReviewMessage("");
+    try{await verifyCentralQueue(offers);if(tagScopeRef.current!==scope||getPtgAppSessionId()!==session||queueRef.current!==snapshot)throw Error("Session, branch or queue changed. Start a new review.");const rows=compareInstalledTags(tagHistory,offers,branchCode,philippineToday());setTagReview({scope,queue:snapshot,rows});setTagReviewMessage("Reviewed only the supplied records and explicitly selected, reverified current offers. No queue changes.");}catch(e){setTagReviewMessage(e instanceof Error?e.message:"Review unavailable.");}finally{setTagReviewBusy(false);}
+  }
   const priceChangeCards=[["newToday","Offers starting today"],["expiringToday","Expiring today"],["expiringTomorrow","Expiring tomorrow"],["conflicts","Conflicting prices"],["replacements","Tags for replacement"]] as const;
   return (
     <main className="ptg-main legacy-ptg-main" data-demo={demo || undefined}>
@@ -932,10 +953,10 @@ export default function ProductSearch({
           {currentAudit&&<p><strong>{currentAudit.completeSearch?"All matching search rows loaded":"Partial matching search coverage"}</strong> · {currentAudit.offers.length} of {currentAudit.total} offer rows · {currentAudit.pages} page(s) · checked {new Date(currentAudit.checkedAt).toLocaleTimeString()}. Current searchable offers only, not all imported or future memo revisions. No price or queue changes.</p>}
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(135px,1fr))",gap:8}}>
             {priceChangeCards.map(([key,label])=><button key={key} type="button" aria-pressed={priceChangeView===key} onClick={()=>setPriceChangeView(key)} style={{padding:12,textAlign:"left",border:"1px solid #94a3b8",borderRadius:8,background:priceChangeView===key?"#e0ecff":"#fff",color:"#172b4d"}}>
-              <span style={{display:"block",fontSize:12}}>{label}</span><strong style={{display:"block",fontSize:20}}>{key==="replacements"||!dailyChanges?"Unavailable":dailyChanges[key].length}</strong>
+              <span style={{display:"block",fontSize:12}}>{label}</span><strong style={{display:"block",fontSize:20}}>{key==="replacements"?(currentTagReview?currentTagReview.rows.filter(r=>r.status==="Review replacement").length:"Unavailable"):!dailyChanges?"Unavailable":dailyChanges[key].length}</strong>
             </button>)}
           </div>
-          {priceChangeView==="replacements"?<p>Verified last-printed branch tag history and current approved offer identity are required. No automatic replacement queue is created from dates alone.</p>:!dailyChanges?<p>Search results are loading or unavailable.</p>:dailyChanges[priceChangeView].length?<div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Barcode</th><th>Product / offer</th><th>Memo</th><th>Period</th><th>Tag price</th></tr></thead><tbody>
+          {priceChangeView==="replacements"?<div><p>Review confirmed physically displayed tag prices against explicitly selected current central offers. The print dialog cannot confirm that a tag was installed. No automatic queue changes.</p>{!demo&&canManageBranch&&branchCode?<><label>Confirmed display history (JSON)<input type="file" accept=".json,application/json" disabled={tagReviewBusy} onChange={e=>void loadTagHistory(e.target.files?.[0])}/></label><button type="button" onClick={()=>{const example=[{branch:branchCode,barcode:"00000000",campaign:"Regular",remarks:"",installedOn:reviewDay,price:100,confirmed:false}];const url=URL.createObjectURL(new Blob([JSON.stringify(example,null,2)],{type:"application/json"}));const link=document.createElement("a");link.href=url;link.download="confirmed-display-history-template.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Download history template</button><p>Replace the fictional example with actual displayed tag records. Set confirmed to true only after physically checking each tag. The file is not uploaded or stored.</p><button type="button" disabled={tagHistory===null||tagReviewBusy} onClick={()=>void reviewInstalledTags()}>{tagReviewBusy?"Verifying offers…":"Compare confirmed installed tags"}</button><p role="status">{tagReviewMessage}</p>{currentTagReview&&<div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Barcode</th><th>Campaign / variant</th><th>Installed on</th><th>Displayed price</th><th>Verified current price</th><th>Review</th></tr></thead><tbody>{currentTagReview.rows.map(r=><tr key={r.key}><td>{r.barcode}</td><td>{r.campaign} · {r.variant}</td><td>{r.installedOn}</td><td>{peso(r.oldPrice)}</td><td>{r.newPrice===null?"Unavailable":peso(r.newPrice)}</td><td>{r.status}</td></tr>)}</tbody></table></div>}</>:<p>Branch Admin access and an assigned branch are required.</p>}</div>:!dailyChanges?<p>Search results are loading or unavailable.</p>:dailyChanges[priceChangeView].length?<div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Barcode</th><th>Product / offer</th><th>Memo</th><th>Period</th><th>Tag price</th></tr></thead><tbody>
             {dailyChanges[priceChangeView].flatMap(group=>group.offers.map((p,i)=><tr key={group.barcode+":"+p.id+":"+i}><td>{p.barcode}</td><td><button type="button" className="legacy-product-detail-link" onClick={()=>openProductDetails(p)}>{p.brand} {p.model} · {p.campaign||"Regular"}</button></td><td>{memoLabel(memoInfo(p),p)}</td><td>{p.selling_starts_on||"—"} to {p.selling_ends_on||"—"}</td><td>{Number(p.tag_this)>0?peso(p.tag_this):"Unavailable"}</td></tr>))}
           </tbody></table></div>:<p>No matching barcodes in the loaded review scope.</p>}
         </section>}
