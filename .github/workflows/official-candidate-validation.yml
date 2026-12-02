@@ -1,6 +1,6 @@
 name: Official PTG and MegaPost Candidate (NO DEPLOY)
 on:
-  push:
+  pull_request:
     branches: [official-improvements-candidate-20261202]
 permissions:
   contents: read
