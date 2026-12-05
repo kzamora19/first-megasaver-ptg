@@ -47,3 +47,23 @@ do $$begin
  exception when insufficient_privilege then null;end;
 end $$;
 reset role;
+-- Multi-part publication: each part label is its own durable receipt; replaying a part recovers it.
+update public.app_sessions set revoked_at=null;
+set role service_role;
+do $$
+declare actor uuid:='00000000-0000-4000-8000-000000000001'; sess uuid:='00000000-0000-4000-8000-000000000011';
+ p1 jsonb:='[{"barcode":"20000001","description":"Part one","brand":"Demo","category":"TV","sub_category":"LED"}]';
+ p2 jsonb:='[{"barcode":"20000002","description":"Part two","brand":"Demo","category":"TV","sub_category":"LED"}]';
+ a jsonb; b jsonb; c jsonb;
+begin
+ a:=public.ptg_reviewed_catalog_receipt(actor,sess,'catalog.xlsx · part 1 of 2',p1);
+ b:=public.ptg_reviewed_catalog_receipt(actor,sess,'catalog.xlsx · part 2 of 2',p2);
+ if a->>'receiptId'=b->>'receiptId' or a->>'recovered'<>'false' or b->>'recovered'<>'false' then raise exception 'Parts must commit separately';end if;
+ c:=public.ptg_reviewed_catalog_receipt(actor,sess,'catalog.xlsx · part 2 of 2',p2);
+ if c->>'receiptId'<>b->>'receiptId' or c->>'recovered'<>'true' then raise exception 'Part replay did not recover';end if;
+end $$;
+reset role;
+do $$begin
+ if (select count(*) from ptg_recovery_private.catalog_receipts)<>3 then raise exception 'Unexpected part receipt count';end if;
+ if (select count(*) from public.security_audit_logs where target_identifier like 'catalog.xlsx · part %')<>2 then raise exception 'Part replay duplicated audit';end if;
+end $$;

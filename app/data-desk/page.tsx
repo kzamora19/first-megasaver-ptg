@@ -18,7 +18,9 @@ import SecurityWorkspace from "@/app/admin/accounts/security-workspace";
 import { deskSalesTools } from "@/lib/ptg/batch-import";
 import { recoverSalesCatalog } from "@/lib/ptg/catalog-recovery.mjs";
 import { reconcileCatalogRows,type CatalogComparison } from "@/lib/ptg/catalog-reconciliation.mjs";
-import { combineCatalogs, destinations, publishCatalog, readCatalog, pilotLimit, workbookLimit, reviewRowLimit, type CatalogRow, type Destination, type ImportResults } from "@/lib/ptg/catalog-pilot";
+import { combineCatalogs, destinations, readCatalog, pilotLimit, workbookLimit, reviewRowLimit, type CatalogRow, type Destination } from "@/lib/ptg/catalog-pilot";
+import { journalKey, journalRecord, planCatalogParts, publishCatalogParts, reconcileUncertainParts, restorePublication, summarizePublication,
+  type CatalogPart, type CatalogPublicationPlan, type CatalogPublicationState, type PartState, type PublicationHandlers } from "@/lib/ptg/catalog-publication.mjs";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES === "true";
 const names = { sales: "Sales Tracker", ptg: "PTG" };
@@ -56,6 +58,13 @@ async function verifyPtg(sessionId: string) {
   }
 }
 
+async function ptgActor(sessionId: string) {
+  await verifyPtg(sessionId);
+  const { account } = await invokePtgAuth("session");
+  if (!account?.username) throw new Error("The PTG System Admin could not be identified.");
+  return String(account.username);
+}
+
 async function verifySales() {
   const sessionClient = trackerClient();
   const { data: stored } = await sessionClient.auth.getSession();
@@ -76,7 +85,7 @@ async function verifySales() {
   return { scope: { userId: data.user.id, branches: branches as { id: string; name: string; code: string }[] }, client };
 }
 
-type Review = { sourceNames: string[]; rows: CatalogRow[]; sales?: Awaited<ReturnType<typeof verifySales>>["scope"] };
+type Review = { sourceNames: string[]; rows: CatalogRow[]; sales?: Awaited<ReturnType<typeof verifySales>>["scope"]; plan: CatalogPublicationPlan<CatalogRow> };
 
 type PendingImport = { id: string; created_at: string; committed: number; total_steps: number };
 
@@ -137,7 +146,7 @@ function CatalogPilot() {
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<Destination[]>([]);
   const [review, setReview] = useState<Review>();
-  const [results, setResults] = useState<ImportResults>({});
+  const [publication, setPublication] = useState<CatalogPublicationState>();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -170,7 +179,7 @@ function CatalogPilot() {
     setPtgEvidence(undefined);
     setSalesEvidence(undefined);
     setReview(undefined);
-    setResults({});
+    setPublication(undefined);
     setConfirmed(false);
     setError("");
   }
@@ -201,8 +210,11 @@ function CatalogPilot() {
       }
       const rows = combineCatalogs(batches);
       const sales = selected.includes("sales") ? (await verifySales()).scope : undefined;
-      setReview({ sourceNames: files.map(file => file.name), rows, sales });
-      setResults(Object.fromEntries(selected.map(destination => [destination, { state: "pending" }])));
+      const actor = await ptgActor(sessionId) + "|" + (sales?.userId ?? "");
+      const plan = await planCatalogParts({ sourceNames: files.map(file => file.name), rows, destinations: selected, actor });
+      setReview({ sourceNames: files.map(file => file.name), rows, sales, plan });
+      // Reopening the same reviewed workbooks resumes recorded progress; the journal holds no catalog rows.
+      setPublication(restorePublication(plan, localStorage.getItem(journalKey(plan))));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "The import review could not be completed.");
     } finally {
@@ -212,21 +224,30 @@ function CatalogPilot() {
     }
   }
 
+  // Read-only evidence covers the first uncertain part, or a small review in full.
+  function evidenceRows(){
+    if(!review)return undefined;
+    const uncertain=publication&&summarizePublication(review.plan,publication).uncertain[0];
+    if(uncertain)return review.plan.parts[uncertain.part-1].rows;
+    return review.rows.length<=pilotLimit?review.rows:undefined;
+  }
   async function checkPtgDestination(){
-    if(!review||!selected.includes("ptg")||review.rows.length>pilotLimit||running.current)return;
+    const checked=evidenceRows();
+    if(!review||!checked||!selected.includes("ptg")||running.current)return;
     running.current=true;setBusy(true);setPtgEvidence(undefined);setError("");
-    try{await verifyPtg(sessionId);const rows:object[]=[];for(const item of review.rows){await verifyPtg(sessionId);const data=await invokePtgData("ptg-products",{action:"master-search",q:item.barcode,field:"barcode",exact:true});if(!Array.isArray(data.products))throw Error("Product Master comparison unavailable.");rows.push(...data.products);}
-      await verifyPtg(sessionId);setPtgEvidence(reconcileCatalogRows(review.rows,rows));
+    try{await verifyPtg(sessionId);const rows:object[]=[];for(const item of checked){await verifyPtg(sessionId);const data=await invokePtgData("ptg-products",{action:"master-search",q:item.barcode,field:"barcode",exact:true});if(!Array.isArray(data.products))throw Error("Product Master comparison unavailable.");rows.push(...data.products);}
+      await verifyPtg(sessionId);setPtgEvidence(reconcileCatalogRows(checked,rows));
     }catch(e){setError(e instanceof Error?e.message:"Destination comparison unavailable.");}finally{running.current=false;setBusy(false);}
   }
   async function checkSalesDestination(){
-    if(!review||!review.sales||!selected.includes("sales")||review.rows.length>pilotLimit||running.current)return;
+    const checked=evidenceRows();
+    if(!review||!checked||!review.sales||!selected.includes("sales")||running.current)return;
     running.current=true;setBusy(true);setSalesEvidence(undefined);setError("");
     const expectedScope=review.sales;
     const authorized=async()=>{await verifyPtg(sessionId);const value=await verifySales();if(JSON.stringify(value.scope)!==JSON.stringify(expectedScope))throw Error("Sales Tracker scope changed. Review again.");return value.client;};
     try{
       const current=await authorized();
-      const expected=review.rows.map(row=>({...row,barcode:/^\d{1,7}$/.test(row.barcode)?row.barcode.padStart(8,"0"):row.barcode}));
+      const expected=checked.map(row=>({...row,barcode:/^\d{1,7}$/.test(row.barcode)?row.barcode.padStart(8,"0"):row.barcode}));
       const evidence=[];
       for(const branch of expectedScope.branches){
         const {data,error}=await current.from("products").select("barcode,model_description,brand,category,sub_category").eq("branch_id",branch.id).eq("active",true).in("barcode",expected.map(row=>row.barcode));
@@ -236,46 +257,56 @@ function CatalogPilot() {
       await authorized();setSalesEvidence(evidence);
     }catch(e){setError(e instanceof Error?e.message:"Sales Tracker catalog check unavailable.");}finally{running.current=false;setBusy(false);}
   }
-  async function save() {
-    if (!writes || !review || review.rows.length > pilotLimit || !confirmed || running.current) return;
-    running.current = true;
-    setBusy(true);
+  function handlers(current: Review): PublicationHandlers<CatalogRow> {
     let approvedSalesClient: SupabaseClient | undefined;
-    try {
-      await publishCatalog(results, async destination => {
+    const key = journalKey(current.plan);
+    return {
+      authorize: async destination => {
         await verifyPtg(sessionId);
         if (destination !== "sales") return;
-        const current = await verifySales();
-        if (JSON.stringify(current.scope) !== JSON.stringify(review.sales)) {
+        const sales = await verifySales();
+        if (JSON.stringify(sales.scope) !== JSON.stringify(current.sales)) {
           throw new Error("The Sales Tracker account or branch scope changed. Start a new review.");
         }
-        approvedSalesClient = current.client;
-      }, async destination => {
+        approvedSalesClient = sales.client;
+      },
+      send: async (destination, part: CatalogPart<CatalogRow>): Promise<PartState> => {
         if (destination === "ptg") {
           try {
-            const result=await invokePtgData("ptg-products", { action: "master-import-reviewed",
-              sourceFile: review.sourceNames.length === 1 ? review.sourceNames[0] : "Data Desk · " + review.sourceNames.length + " reviewed workbooks",
-              rows: review.rows });
-            const receipt=result.receipt as {receiptId?:string;products?:number;recovered?:boolean}|undefined;
-            if(!receipt||typeof receipt.receiptId!=="string"||receipt.products!==review.rows.length)throw Error("PTG receipt could not be confirmed.");
-            return {state:"saved",detail:(receipt.recovered?"Recovered":"Committed")+" PTG receipt "+receipt.receiptId};
+            const result = await invokePtgData("ptg-products", { action: "master-import-reviewed", sourceFile: part.source, rows: part.rows });
+            const receipt = result.receipt as { receiptId?: string; products?: number; recovered?: boolean } | undefined;
+            if (!receipt || typeof receipt.receiptId !== "string" || receipt.products !== part.rows.length) throw Error("PTG receipt could not be confirmed.");
+            return { state: "saved", detail: (receipt.recovered ? "Recovered" : "Committed") + " PTG receipt " + receipt.receiptId };
           } catch (reason) {
             if (reason instanceof Error && "status" in reason && [400, 401, 403, 429].includes(Number(reason.status))) {
               return { state: "blocked", detail: reason.message };
             }
             throw reason;
           }
-        } else {
-          if (!approvedSalesClient) return { state: "blocked", detail: "Sales Tracker authorization is missing." };
-          const salesClient=approvedSalesClient;
-          await recoverSalesCatalog(review.rows,(name,params)=>salesClient.rpc(name,params),async()=>{
-            await verifyPtg(sessionId);
-            const current=await verifySales();
-            if(JSON.stringify(current.scope)!==JSON.stringify(review.sales))throw Error("Sales Tracker scope changed; reopen the same reviewed catalog to reconcile.");
-          });
         }
-        return { state: "saved" };
-      }, setResults);
+        if (!approvedSalesClient) return { state: "blocked", detail: "Sales Tracker authorization is missing." };
+        const salesClient = approvedSalesClient;
+        const receipt = await recoverSalesCatalog(part.rows, (name, params) => salesClient.rpc(name, params), async () => {
+          await verifyPtg(sessionId);
+          const sales = await verifySales();
+          if (JSON.stringify(sales.scope) !== JSON.stringify(current.sales)) throw Error("Sales Tracker scope changed; reopen the same reviewed catalog to reconcile.");
+        });
+        return { state: "saved", detail: (receipt.recovered ? "Recovered" : "Committed") + " Sales Tracker plan" };
+      },
+      update: state => {
+        setPublication(state);
+        if (summarizePublication(current.plan, state).complete) localStorage.removeItem(key);
+        else localStorage.setItem(key, journalRecord(current.plan, state));
+      },
+    };
+  }
+
+  async function save() {
+    if (!writes || !review || !publication || !confirmed || running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      await publishCatalogParts(review.plan, publication, handlers(review));
     } finally {
       running.current = false;
       setBusy(false);
@@ -283,9 +314,22 @@ function CatalogPilot() {
     }
   }
 
-  const canSave = Object.values(results).some(result => result.state === "pending" || result.state === "blocked");
-  const started = Object.values(results).some(result => result.state !== "pending");
-  const uncertain = Object.values(results).some(result => result.state === "verify");
+  async function reconcile() {
+    if (!writes || !review || !publication || running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      await reconcileUncertainParts(review.plan, publication, handlers(review));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+
+  const summary = review && publication ? summarizePublication(review.plan, publication) : undefined;
+  const canSave = summary?.next === "resume";
+  const started = !!publication?.parts.some(part => Object.values(part).some(cell => cell?.state !== "pending"));
+  const uncertain = summary?.next === "reconcile";
   return <main className="ptg-main">
     <h1>Cross-App Catalog Review</h1>
     <SalesImportReconciliation sessionId={sessionId} />
@@ -315,28 +359,33 @@ function CatalogPilot() {
     {review && <section className="admin-card">
       <h2>Review {review.rows.length} products</h2>
       <p>Source workbooks: {review.sourceNames.length}</p>
-      <ul aria-live="polite">{destinations.filter(destination => results[destination]).map(destination => {
-        const result = results[destination]!;
+      <ul aria-live="polite">{summary && review.plan.destinations.map(destination => {
+        const count = summary.counts[destination]!;
+        const total = review.plan.parts.length;
         return <li key={destination}><strong>{names[destination]}</strong> · {destination === "sales"
           ? review.sales?.branches.map(branch => branch.name).join(", ") + " (" + review.rows.length * (review.sales?.branches.length ?? 0) + " catalog rows)"
-          : review.rows.length + " global Product Master rows"} · {result.state === "pending" ? "Ready" :
-          result.state === "saved" ? "Saved"+(result.detail?" · "+result.detail:"") : result.state === "blocked" ? "Blocked. " + result.detail :
-          "Result uncertain. Check the destination before starting another import."}</li>;
+          : review.rows.length + " global Product Master rows"} · {count.saved === total ? "Saved" : count.verify ? "Result uncertain. Reconcile before anything else is saved." :
+          count.blocked ? "Blocked. " + (publication?.parts.map(part => part[destination]).find(cell => cell?.state === "blocked")?.detail ?? "") :
+          count.saved ? "Saved " + count.saved + " of " + total + " parts" : "Ready"} · {total} receipt part{total === 1 ? "" : "s"}</li>;
       })}</ul>
+      {summary && summary.oneSided.length > 0 && <details open={summary.next !== "done"}><summary>{summary.oneSided.length} part{summary.oneSided.length === 1 ? "" : "s"} saved in only one destination</summary>
+        <p>The saved destination keeps its receipt. Resume to send the same part to the missing destination; nothing is sent twice.</p>
+        <ul>{summary.oneSided.slice(0, 50).map(item => <li key={item.part}>Part {item.part}: saved in {item.saved.map(d => names[d]).join(", ")}; missing in {item.missing.map(d => names[d]).join(", ")}</li>)}</ul></details>}
+      {summary && summary.uncertain.length > 0 && <div role="alert"><p>Uncertain result for {summary.uncertain.map(item => "part " + item.part + " (" + names[item.destination] + ")").join(", ")}. Check current records, then reconcile with the same reviewed rows. Receipts return the original result if it was already committed.</p>
+        {writes && <button className="admin-button" type="button" disabled={busy} onClick={() => void reconcile()}>{busy ? "Reconciling…" : "Reconcile uncertain parts"}</button>}</div>}
       <div className="admin-table-wrap"><table className="admin-table">
         <thead><tr><th>Barcode</th><th>Description</th><th>Brand</th><th>Category</th><th>Subcategory</th></tr></thead>
         <tbody>{review.rows.slice(0, previewLimit).map(row => <tr key={row.barcode}>
           <td>{row.barcode}</td><td>{row.description}</td><td>{row.brand}</td><td>{row.category}</td><td>{row.sub_category}</td>
         </tr>)}</tbody>
       </table></div>
-      {selected.includes("sales")&&review.rows.length<=pilotLimit&&<><button type="button" className="admin-button" disabled={busy} onClick={()=>void checkSalesDestination()}>Check current Sales Tracker records (read only)</button>{salesEvidence&&<><p>Matching data is not proof of a specific transaction. Durable receipts remain authoritative.</p>{salesEvidence.map(group=><details key={group.branch}><summary>{group.branch} · {group.rows.filter(row=>row.state==="matches").length} of {group.rows.length} match</summary><table className="admin-table"><thead><tr><th>Barcode</th><th>Current evidence</th><th>Different fields</th></tr></thead><tbody>{group.rows.map(r=><tr key={r.barcode}><td>{r.barcode}</td><td>{r.state}</td><td>{r.fields.join(", ")||"—"}</td></tr>)}</tbody></table></details>)}</>}</>}
-      {selected.includes("ptg")&&review.rows.length<=pilotLimit&&<><button type="button" className="admin-button" disabled={busy} onClick={()=>void checkPtgDestination()}>Check current PTG records (read only)</button>{ptgEvidence&&<><p role="status">{ptgEvidence.filter(r=>r.state==="matches").length} of {ptgEvidence.length} exact current records match. This is not a transaction receipt; uncertain imports remain locked.</p><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Barcode</th><th>Current evidence</th><th>Different fields</th></tr></thead><tbody>{ptgEvidence.map(r=><tr key={r.barcode}><td>{r.barcode}</td><td>{r.state}</td><td>{r.fields.join(", ")||"—"}</td></tr>)}</tbody></table></div></>}</>}
+      {selected.includes("sales")&&evidenceRows()&&<><button type="button" className="admin-button" disabled={busy} onClick={()=>void checkSalesDestination()}>Check current Sales Tracker records (read only)</button>{salesEvidence&&<><p>Matching data is not proof of a specific transaction. Durable receipts remain authoritative.</p>{salesEvidence.map(group=><details key={group.branch}><summary>{group.branch} · {group.rows.filter(row=>row.state==="matches").length} of {group.rows.length} match</summary><table className="admin-table"><thead><tr><th>Barcode</th><th>Current evidence</th><th>Different fields</th></tr></thead><tbody>{group.rows.map(r=><tr key={r.barcode}><td>{r.barcode}</td><td>{r.state}</td><td>{r.fields.join(", ")||"—"}</td></tr>)}</tbody></table></details>)}</>}</>}
+      {selected.includes("ptg")&&evidenceRows()&&<><button type="button" className="admin-button" disabled={busy} onClick={()=>void checkPtgDestination()}>Check current PTG records (read only)</button>{ptgEvidence&&<><p role="status">{ptgEvidence.filter(r=>r.state==="matches").length} of {ptgEvidence.length} exact current records match. This is not a transaction receipt; uncertain imports remain locked.</p><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Barcode</th><th>Current evidence</th><th>Different fields</th></tr></thead><tbody>{ptgEvidence.map(r=><tr key={r.barcode}><td>{r.barcode}</td><td>{r.state}</td><td>{r.fields.join(", ")||"—"}</td></tr>)}</tbody></table></div></>}</>}
       {review.rows.length > previewLimit && <p className="admin-muted">Showing the first {previewLimit} products. All {review.rows.length.toLocaleString("en-US")} were checked.</p>}
-      {writes && review.rows.length > pilotLimit && <p>Live pilot saving is limited to {pilotLimit} products at a time.</p>}
-      {writes && review.rows.length <= pilotLimit && canSave && <p><label><input type="checkbox" checked={confirmed} disabled={busy}
+      {writes && canSave && <p><label><input type="checkbox" checked={confirmed} disabled={busy}
         onChange={event => setConfirmed(event.target.checked)} /> I reviewed the records and destination scope.</label>{" "}
         <button className="admin-button" type="button" onClick={() => void save()} disabled={!confirmed || busy}>
-          {busy ? "Saving…" : started ? "Retry blocked destinations" : "Save reviewed catalog"}
+          {busy ? "Saving…" : started ? "Resume remaining parts" : "Save reviewed catalog"}
         </button></p>}
     </section>}
   </main>;
