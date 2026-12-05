@@ -28,3 +28,7 @@ jobs:
       - name: Install and verify receipts on synthetic database only
         run: |
           psql -h 127.0.0.1 -U postgres -d catalog_test -v ON_ERROR_STOP=1 -f supabase/tests/official-catalog-receipts-fixture.sql -f supabase/official-catalog-receipts-candidate.sql -f supabase/official-catalog-receipts-candidate.sql -f supabase/tests/official-catalog-receipts.test.sql
+      - name: Install and verify display tag tracking on a separate synthetic database
+        run: |
+          psql -h 127.0.0.1 -U postgres -d catalog_test -v ON_ERROR_STOP=1 -c 'create database display_tag_test'
+          psql -h 127.0.0.1 -U postgres -d display_tag_test -v ON_ERROR_STOP=1 -f supabase/tests/official-display-tag-tracking-fixture.sql -f supabase/official-display-tag-tracking-candidate.sql -f supabase/official-display-tag-tracking-candidate.sql -f supabase/tests/official-display-tag-tracking.test.sql

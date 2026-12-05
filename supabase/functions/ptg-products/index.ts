@@ -575,6 +575,20 @@ Deno.serve(async request => {
         if(!receipt||typeof receipt.receiptId!=="string"||!Number.isSafeInteger(receipt.products)||receipt.products<1||receipt.products>25)return respond(origin,fail("Receipt could not be verified."),503);
         return respond(origin,{ok:true,receipt});
       }
+      case "display-tags-board":
+      case "display-tags-flag":
+      case "display-tags-confirm": {
+        if(session.mustChangePassword)return respond(origin,fail("Password change required."),403);
+        if(Deno.env.get("PTG_ENABLE_DISPLAY_TAG_TRACKING")!=="true")return respond(origin,fail("Display tag tracking is disabled pending controlled release."),403);
+        const branch=typeof body.branchCode==="string"?body.branchCode.trim().toUpperCase():"";
+        if(!/^[A-Z0-9_-]{1,20}$/.test(branch))return respond(origin,fail("Branch is required."),400);
+        const base={p_actor:session.userId,p_session:session.id,p_branch_code:branch};
+        const result=body.action==="display-tags-board"?await admin.rpc("ptg_display_tag_board",base)
+          :body.action==="display-tags-flag"?await admin.rpc("ptg_display_tag_flag",{...base,p_items:body.items})
+          :await admin.rpc("ptg_display_tag_confirm",{...base,p_request:body.requestId,p_barcode:body.barcode,p_campaign:body.campaign,p_variant:body.variant,p_price:body.price,p_installed_on:body.installedOn});
+        if(result.error)return respond(origin,fail(result.error.code==="42501"?"Not authorized for this branch.":result.error.code==="22023"?"Request rejected. Check the dates, prices and items.":"Display tag tracking is unavailable."),result.error.code==="22023"?400:result.error.code==="42501"?403:503);
+        return respond(origin,{ok:true,result:result.data});
+      }
       default: return respond(origin, fail("Unknown product action."), 400);
     }
   } catch {
