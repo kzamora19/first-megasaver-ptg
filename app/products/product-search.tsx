@@ -249,6 +249,7 @@ export default function ProductSearch({
   demoProducts?: readonly Product[];
 }) {
   const demo = demoProducts !== undefined;
+  const isSystemAdmin = systemRole === "SYSTEM_ADMIN";
   useEffect(() => {
     if (window.location.hash === "#print-price-tags") {
       document.getElementById("print-price-tags")?.scrollIntoView();
@@ -275,7 +276,7 @@ export default function ProductSearch({
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [registryOffers,setRegistryOffers]=useState<{offer_id:string;campaign:string;source_file:string;source_page:number;tag_price:number|null;cash_price?:number|null;valid_from:string;valid_to:string;price_conflict:boolean}[]>([]);
   const [registryMessage,setRegistryMessage]=useState("");
-  const registryPreview=process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ==="true" && !demo;
+  const registryPreview=isSystemAdmin && process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ==="true" && !demo;
   const centralQueueEnabled=process.env.NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE==="true"&&registryPreview;
   const [registryBusy,setRegistryBusy]=useState(false);
   const registryLock=useRef(false);
@@ -1226,8 +1227,8 @@ export default function ProductSearch({
       {detailProduct && <AppDialog title={serialBranch ? "Available serial numbers" : showBranchStock ? "Stock by branch" : "Product details"} closeIcon busy={false} onClose={() => setDetailProduct(null)} pinned
         pinnedContent={!showBranchStock && inventoryEnabled ? <p className="legacy-product-stock">
           <strong>Inventory quantity</strong>{" "}
-          {stock ? <><button type="button" className="legacy-product-detail-link" aria-label={stock.quantity + " units. Show stock by branch"}
-            onClick={() => setShowBranchStock(true)}>{stock.quantity}</button> · {stock.scope}</>
+          {stock ? <button type="button" className="legacy-product-detail-link" aria-label={stock.quantity + " units. Show stock by branch"}
+            onClick={() => setShowBranchStock(true)}>{stock.quantity}</button>
             : <span role="status">{stockMessage || "Loading…"}</span>}
         </p> : showBranchStock && !serialBranch ? <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", gap: "0.75rem" }}>
           <div><strong>Barcode</strong><br />{detailProduct.barcode}</div>
@@ -1256,7 +1257,6 @@ export default function ProductSearch({
             </> : <p>No available serial numbers on file for this location.</p>}
         </> : showBranchStock ? <>
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowBranchStock(false)}>← Product details</button></p>
-          <p>{stock?.scope}</p>
           {availableBranches.length ? <table className="legacy-product-installment-table">
             <thead><tr><th>Branch code</th><th>Branch name</th><th>Qty</th><th>Reported (PH time)</th></tr></thead>
             <tbody>{availableBranches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
@@ -1310,7 +1310,7 @@ export default function ProductSearch({
             comparisonPartial ? "Only the first 50 searchable offer rows were checked; results may be incomplete." :
             "Currently searchable same-barcode offers checked. Older replaced memo prices are not included."}
         </p>}
-        {(() => {
+        {isSystemAdmin && (() => {
           const visible=visibleOffersForBarcode(detailProduct,[...results,...comparableOffers],queue,{includeSubdealer:canSeeSubdealer&&showSubdealer});
           const timeline=visiblePriceTimeline(visible,philippineToday());
           return <details className="ptg-price-checks"><summary>Visible price timeline</summary>
@@ -1400,6 +1400,7 @@ export default function ProductSearch({
         .ptg-search-subdealer .ptg-tag-this-amount{color:#653d8e!important}
         .legacy-product-stock{padding:.65rem .85rem;background:#eef5ff;border-radius:7px}
         .legacy-product-detail-link{border:0;background:transparent;color:inherit;font:inherit;padding:0;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+        .legacy-product-stock .legacy-product-detail-link{font-size:1.5rem;font-weight:800;line-height:1.2;padding:0 .25rem}
         .legacy-product-detail-link:focus-visible{outline:2px solid #1d5bb6;outline-offset:3px}
         .legacy-product-details{display:grid;grid-template-columns:minmax(5.5rem,auto) minmax(0,1fr);gap:.65rem 1rem;margin:1rem 0 0;font-size:.9rem}
         .legacy-product-details dt{font-weight:700}

@@ -11,6 +11,11 @@ Replacement platform for the First Megasaver Price Tag Generator.
 - Backend: Supabase project `agknxlowackphvwyvxge`, through the PTG Edge Functions.
 - The build uses only the browser-safe Supabase project URL and publishable key. Service-role and mail credentials stay in Supabase Edge Function secrets.
 
+## Product details
+
+- **Inventory quantity** opens stock by branch. The count stays visible at the top of Product Details without the stock source label.
+- **Visible price timeline** and, when enabled, **Central promotion registry** appear only for System Admins. The normal price checks, product details and stock count are still available to branch users.
+
 ## Local development
 
 1. Install Node.js 20.9 or newer.

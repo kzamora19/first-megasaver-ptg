@@ -8,6 +8,7 @@ const host="http://127.0.0.1:4173",staging="https://example.supabase.co",url=hos
   const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});
   const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const offer={offer_id:"00000000-0000-0000-0000-000000000001",memo_id:"00000000-0000-0000-0000-000000000002",barcode:"00000528",description:"SYNTHETIC PRODUCT",brand:"DEMO",product_description:"Sample appliance",campaign:"TEST ONLY",category:"TV",memo_srp:32999,display_srp:32999,valid_from:date,valid_to:date,source_file:"Synthetic test.pdf",source_page:1,price_conflict:false,approval_id:null,advertised_price:null};
+  const product={id:"product-1",memo_id:"memo-1",barcode:offer.barcode,description:offer.description,model:"DEMO-1",brand:offer.brand,category:offer.category,sub_category:"",remarks:"",srp:32999,tag_this:35000,price_memos:null};
   let username="qa-recovery",role="BRANCH_ADMIN",branch="STG",remoteDenied=false,sessionCalls=0;
   const calls=[],blocked=[];
   const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
@@ -27,9 +28,39 @@ const host="http://127.0.0.1:4173",staging="https://example.supabase.co",url=hos
    else if(action==="megapost-candidates"){if(remoteDenied)return route.fulfill({status:503,headers:cors,body:JSON.stringify({ok:false,message:"Synthetic unavailable"})});assert.equal(body.branchCode,branch);payload={ok:true,branchCode:branch,preview:true,offers:[offer]};}
    else if(action==="megapost-template"||action==="megapost-project"||action==="megapost-shared-photo"){assert.ok(!["save","delete"].includes(body.operation),"Unexpected cloud write");payload.result=[];}
    else if(action==="registry-branches")payload.branches=[{branch_code:branch,branch_name:"Test Branch"}];
+   else if(action==="search"||action==="comparable-offers")payload={ok:true,products:[product],page:1,total:1};
+   else if(action==="registry-candidates")payload.offers=[];
+   else if(action==="inventory")payload={ok:true,quantity:7,scope:"MACSBE quantity snapshots",branches:[{code:branch,name:"Test Branch",quantity:7,serialized:false}]};
    return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});
   });
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));page.on("dialog",d=>d.accept());
+  if(process.argv.includes("--product-details")){
+   for(const testRole of ["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"]){
+    role=testRole;
+    const start=calls.length,admin=role==="SYSTEM_ADMIN";
+    await page.goto(host+"/first-megasaver-ptg/products/");
+    await page.getByRole("button",{name:"View product details for "+product.model}).click();
+    const details=page.getByRole("dialog",{name:"Product details"});
+    const quantity=details.getByRole("button",{name:"7 units. Show stock by branch"});
+    await quantity.waitFor();
+    await details.getByText("Currently searchable same-barcode offers checked.",{exact:false}).waitFor();
+    assert.equal(await details.getByText("Visible price timeline",{exact:true}).count(),Number(admin));
+    assert.equal(await details.getByRole("region",{name:"Central promotion registry preview"}).count(),Number(admin));
+    if(admin)await details.getByText(/No active central offer/).waitFor();
+    assert.equal(calls.slice(start).filter(c=>c.action==="registry-candidates").length,Number(admin));
+    assert.equal(await details.getByText("MACSBE quantity snapshots").count(),0);
+    assert.equal(await details.getByRole("region",{name:"Price review warnings"}).isVisible(),true);
+    const size=await quantity.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)/parseFloat(getComputedStyle(el.parentElement).fontSize));
+    assert.ok(size>=1.25,"Quantity must be at least 25% larger than its label");
+    await quantity.click();
+    const stock=page.getByRole("dialog",{name:"Stock by branch"});
+    await stock.getByRole("cell",{name:"Test Branch"}).waitFor();
+    assert.equal(await stock.getByText("MACSBE quantity snapshots").count(),0);
+   }
+   assert.deepEqual(errors,[]);
+   console.log("PASS: PTG detail panels, registry request, and clickable stock quantity across three roles.");
+   return;
+  }
   const studio=page.getByRole("navigation",{name:"MegaPost tools"});
   const tool=name=>studio.getByRole("button",{name,exact:true}).click();
   const key=()=>username+"::"+branch;

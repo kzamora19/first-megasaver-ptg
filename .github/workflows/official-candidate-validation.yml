@@ -93,11 +93,12 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts playwright@1.57.0
           npx playwright install --with-deps chromium
-      - name: Protected MegaPost recovery with synthetic authorized session
+      - name: PTG product details and MegaPost recovery with synthetic sessions
         run: |
           mkdir -p "$RUNNER_TEMP/candidate-web"
           ln -s "$GITHUB_WORKSPACE/out" "$RUNNER_TEMP/candidate-web/first-megasaver-ptg"
           python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/candidate-web" >/tmp/candidate-web.log 2>&1 &
+          node tests/official-protected-recovery-browser.cjs --product-details
           node tests/official-protected-recovery-browser.cjs
       - uses: actions/checkout@v4
         with:
