@@ -267,7 +267,10 @@ function LocationQuantityPreview() {
       const workbook = xlsx.read(await file.arrayBuffer(), { type: "array" });
       const sheet = workbook.Sheets.InventoryReportPerLoc ?? workbook.Sheets[workbook.SheetNames[0]];
       if (!sheet) throw new Error("The workbook has no inventory sheet.");
-      setReport(parseLocationQuantityRows(xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null })));
+      const range = xlsx.utils.decode_range(sheet["!ref"] ?? "A1");
+      range.s = { r: 0, c: 0 };
+      const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null, range, blankrows: true });
+      setReport(parseLocationQuantityRows(rows, sheet["!merges"]));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not read the inventory workbook.");
     } finally {
