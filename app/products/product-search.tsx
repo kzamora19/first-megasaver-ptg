@@ -435,6 +435,7 @@ export default function ProductSearch({
   }, [loadProducts]);
 
   const detailBarcode = detailProduct?.barcode;
+  const availableBranches = stock?.branches?.filter(item => (item.quantity ?? 0) > 0) ?? [];
   useEffect(()=>{
     setRegistryOffers([]);setRegistryMessage("");
     if(!registryPreview||!usesEdgeData||!detailBarcode)return;
@@ -1218,7 +1219,11 @@ export default function ProductSearch({
           {stock ? <><button type="button" className="legacy-product-detail-link" aria-label={stock.quantity + " units. Show stock by branch"}
             onClick={() => setShowBranchStock(true)}>{stock.quantity}</button> · {stock.scope}</>
             : <span role="status">{stockMessage || "Loading…"}</span>}
-        </p> : null}>
+        </p> : showBranchStock && !serialBranch ? <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", gap: "0.75rem" }}>
+          <div><strong>Barcode</strong><br />{detailProduct.barcode}</div>
+          <div style={{ overflowWrap: "anywhere" }}><strong>Description</strong><br />{detailProduct.description || detailProduct.model || "—"}</div>
+          <div><strong>Total qty</strong><br />{stock?.quantity.toLocaleString("en-PH") ?? "—"}</div>
+        </div> : null}>
         {serialBranch ? <>
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setSerialBranch(null)}>← Stock by branch</button></p>
           <p>{detailProduct.barcode} · {serialBranch.name}</p>
@@ -1230,21 +1235,16 @@ export default function ProductSearch({
             </table> : <p>No serial numbers currently available.</p>}
         </> : showBranchStock ? <>
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowBranchStock(false)}>← Product details</button></p>
-          <dl>
-            <dt>Brand</dt><dd>{detailProduct.brand || "—"}</dd>
-            <dt>Product description</dt><dd>{detailProduct.description || "—"}</dd>
-            <dt>Barcode</dt><dd>{detailProduct.barcode}</dd>
-          </dl>
           <p>{stock?.scope}</p>
-          {stock?.branches?.length ? <table className="legacy-product-installment-table">
+          {availableBranches.length ? <table className="legacy-product-installment-table">
             <thead><tr><th>Branch code</th><th>Branch name</th><th>Qty</th><th>Reported (PH time)</th></tr></thead>
-            <tbody>{stock.branches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
-              {item.canViewSerials && item.serialized && item.quantity !== null && item.quantity > 0
+            <tbody>{availableBranches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
+              {item.canViewSerials && item.serialized
                 ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
                     onClick={() => { setSerials(null); setSerialMessage(""); setSerialBranch(item); }}>{item.quantity}</button>
-                : item.quantity ?? "Not recorded"}
+                : item.quantity}
             </td><td>{item.reportedAt ? new Date(item.reportedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "—"}</td></tr>)}</tbody>
-          </table> : <p>Branch quantities are unavailable.</p>}
+          </table> : <p>{stock?.branches ? "No locations have available stock." : "Branch quantities are unavailable."}</p>}
         </> : <>
         {salesInsightsEnabled && <section className="ptg-product-insights ptg-print-hide" aria-label="Sales Tracker product insights">
           <strong>Sales Tracker · Product insights</strong>
