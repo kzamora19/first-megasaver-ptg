@@ -8,6 +8,7 @@ import ClientSessionGate from "@/components/client-session-gate";
 import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import BatchImport from "./batch-import";
+import { parseLocationQuantityRows, buildLocationQuantityUpdates } from "@/lib/ptg/location-quantity-import.mjs";
 import PromotionPdfConverter from "./promotion-pdf-converter";
 import PromotionRegistryConverter from "./promotion-registry-converter";
 import SubdealerMemoImporter from "@/app/price-memos/subdealer/subdealer-memo-importer";
@@ -249,9 +250,64 @@ function CatalogPilot() {
   </main>;
 }
 
+function LocationQuantityPreview() {
+  const [report, setReport] = useState<ReturnType<typeof parseLocationQuantityRows>>();
+  const [complete, setComplete] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function read(file?: File) {
+    setReport(undefined);
+    setComplete([]);
+    setError("");
+    if (!file) return;
+    setBusy(true);
+    try {
+      const xlsx = await import("xlsx");
+      const workbook = xlsx.read(await file.arrayBuffer(), { type: "array" });
+      const sheet = workbook.Sheets.InventoryReportPerLoc ?? workbook.Sheets[workbook.SheetNames[0]];
+      if (!sheet) throw new Error("The workbook has no inventory sheet.");
+      setReport(parseLocationQuantityRows(xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null })));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not read the inventory workbook.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const updates = report ? buildLocationQuantityUpdates(report, complete) : [];
+  const hasIssues = !!(report?.totalMismatches.length || report?.unkeyedRows.length);
+  return <main className="ptg-main shell admin-shell"><section className="admin-card">
+    <Link href="/data-desk/">← Data Desk</Link>
+    <h1>All-location inventory quantities</h1>
+    <label>MACSBE stock quantities report{" "}
+      <input type="file" accept=".xls,.xlsx" disabled={busy} onChange={event => void read(event.target.files?.[0])} />
+    </label>
+    {busy && <p role="status">Reading inventory report…</p>}
+    {error && <p role="alert">{error}</p>}
+    {report && <>
+      <p>{report.items.length.toLocaleString()} item codes · {report.locations.length} locations · Preview only</p>
+      <p>Partial locations apply only reported quantities. Mark a location complete only if its report includes its entire inventory.</p>
+      {report.unkeyedRows.length > 0 && <p role="alert">Rows without an item code: {report.unkeyedRows.slice(0, 20).join(", ")}{report.unkeyedRows.length > 20 ? "…" : ""}.</p>}
+      {report.totalMismatches.length > 0 && <p role="alert">{report.totalMismatches.length} item totals differ from the location quantities.</p>}
+      <table className="legacy-product-installment-table"><thead><tr><th>Location</th><th>Reported items</th><th>Complete location</th></tr></thead>
+        <tbody>{updates.map(location => <tr key={location.name}>
+          <td>{location.name}</td><td>{location.items.length}</td>
+          <td><input type="checkbox" aria-label={location.name + " complete"}
+            disabled={hasIssues} checked={location.complete} onChange={event => {
+              const checked = event.target.checked;
+              setComplete(prior => checked ? [...prior, location.name] : prior.filter(name => name !== location.name));
+            }} /></td>
+        </tr>)}</tbody>
+      </table>
+    </>}
+  </section></main>;
+}
+
 function DataDeskView() {
   const query = useSearchParams();
   const catalog = query.get("mode") === "catalog";
+  const locationQuantities = query.get("mode") === "location-quantities";
   const srp = query.get("mode") === "srp";
   const promotionPdf = query.get("mode") === "promotion-pdf";
   const centralPromotion = query.get("mode") === "promotion-registry";
@@ -260,7 +316,7 @@ function DataDeskView() {
   const unifiedInvites = query.get("mode") === "invitations";
   const invitationDrafts = query.get("mode") === "invitation-drafts";
   const tool = deskSalesTools.find(item => item.id === query.get("tool"));
-  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
+  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => locationQuantities ? <LocationQuantityPreview /> : srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
     unifiedInvites ? <WorkspaceInvitations /> :
     invitationDrafts ? <UnifiedInvitations verifyPtg={verifyPtg} verifySales={verifySales} /> :
     centralPromotion && centralAvailable ? <>
@@ -280,7 +336,8 @@ function DataDeskView() {
       </section>
       <SubdealerMemoImporter />
     </main> :
-    <BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} />}</ClientSessionGate>;
+    <><section className="admin-card"><Link href="/data-desk/?mode=location-quantities">Review all-location inventory quantities</Link></section>
+    <BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /></>}</ClientSessionGate>;
 }
 
 export default function DataDeskPage() {
