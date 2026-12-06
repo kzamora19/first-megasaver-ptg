@@ -298,6 +298,9 @@ export default function ProductSearch({
   const [showBranchStock, setShowBranchStock] = useState(false);
   const [serialBranch, setSerialBranch] = useState<BranchStock | null>(null);
   const [serials, setSerials] = useState<StockSerial[] | null>(null);
+  const [serialPage, setSerialPage] = useState(1);
+  const serialPageCount = Math.max(1, Math.ceil((serials?.length ?? 0) / 10));
+  const serialPageItems = serials?.slice((serialPage - 1) * 10, serialPage * 10) ?? [];
   const [serialMessage, setSerialMessage] = useState("");
   const inventoryEnabled = usesEdgeData && !demo;
   // This feature requires separate opt-in at PTG frontend, PTG Edge and
@@ -1229,10 +1232,21 @@ export default function ProductSearch({
           <p>{detailProduct.barcode} · {serialBranch.name}</p>
           {serials !== null && serialBranch.reportedAt && serialBranch.quantity !== serials.length && <p role="status">Reported quantity: {serialBranch.quantity}. Available serials on file: {serials.length}.</p>}
           {serialMessage ? <p role="alert">{serialMessage}</p> : serials === null ? <p role="status">Loading serial numbers…</p>
-            : serials.length ? <table className="legacy-product-installment-table">
+            : serials.length ? <>
+              <table className="legacy-product-installment-table">
               <thead><tr><th>Serial number</th><th>Branch</th><th>Received</th></tr></thead>
-              <tbody>{serials.map(item => <tr key={item.branch + ":" + item.serial}><td>{item.serial}</td><td>{item.branch}</td><td>{item.receivedOn || "—"}</td></tr>)}</tbody>
-            </table> : <p>No serial numbers currently available.</p>}
+              <tbody>{Array.from({ length: 10 }, (_, index) => {
+                const item = serialPageItems[index];
+                return item ? <tr key={item.branch + ":" + item.serial}><td>{item.serial}</td><td>{item.branch}</td><td>{item.receivedOn || "—"}</td></tr>
+                  : <tr key={"empty-" + index} aria-hidden="true"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>;
+              })}</tbody>
+              </table>
+              <nav aria-label="Serial number pages" className="admin-actions">
+                <button type="button" className="admin-button small secondary" disabled={serialPage === 1} onClick={() => setSerialPage(page => page - 1)}>Previous</button>
+                <span role="status">Page {serialPage} of {serialPageCount}</span>
+                <button type="button" className="admin-button small secondary" disabled={serialPage === serialPageCount} onClick={() => setSerialPage(page => page + 1)}>Next</button>
+              </nav>
+            </> : <p>No serial numbers currently available.</p>}
         </> : showBranchStock ? <>
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowBranchStock(false)}>← Product details</button></p>
           <p>{stock?.scope}</p>
@@ -1241,7 +1255,7 @@ export default function ProductSearch({
             <tbody>{availableBranches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
               {item.canViewSerials && item.serialized
                 ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
-                    onClick={() => { setSerials(null); setSerialMessage(""); setSerialBranch(item); }}>{item.quantity}</button>
+                    onClick={() => { setSerials(null); setSerialMessage(""); setSerialPage(1); setSerialBranch(item); }}>{item.quantity}</button>
                 : item.quantity}
             </td><td>{item.reportedAt ? new Date(item.reportedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "—"}</td></tr>)}</tbody>
           </table> : <p>{stock?.branches ? "No locations have available stock." : "Branch quantities are unavailable."}</p>}
