@@ -319,6 +319,12 @@ export default function ProductSearch({
   const [message, setMessage] = useState("");
   const [format, setFormat] = useState<FormatKey>("ONE");
   const [refreshingLogos, setRefreshingLogos] = useState(false);
+  const dailyPriceCenterEnabled = process.env.NEXT_PUBLIC_PTG_ENABLE_DAILY_PRICE_CENTER === "true";
+  const [showPriceCenter, setShowPriceCenter] = useState(false);
+  const priceCenterRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (showPriceCenter) priceCenterRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [showPriceCenter]);
   const [logoMessage, setLogoMessage] = useState("");
   const [logoVersion, setLogoVersion] = useState(0);
   const [logos, setLogos] = useState<LogoMap>(() => demo ? {
@@ -957,8 +963,8 @@ export default function ProductSearch({
         </section>
 
       <section className="legacy-results-panel ptg-print-hide">
-        {process.env.NEXT_PUBLIC_PTG_ENABLE_DAILY_PRICE_CENTER === "true" && <section className="ptg-price-checks" aria-label="Daily Price Change Center">
-          <h3>Daily Price Change Center</h3>
+        {dailyPriceCenterEnabled && showPriceCenter && <section id="ptg-daily-price-center" ref={priceCenterRef} style={{scrollMarginTop:120}} className="ptg-price-checks" aria-label="Daily Price Change Center">
+          <h3 style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>Daily Price Change Center<button type="button" onClick={()=>setShowPriceCenter(false)}>Close</button></h3>
           <p>{currentAudit?"Reviewed matching search records":"Current search page only"} · {demo?"Fictional sample data":currentBranchLabel||"Authorized search scope"} · {reviewDay}. Counts are unique barcodes from loaded results, not a complete branch price audit. A new selling date does not certify a changed or approved price.</p>
           <p><button type="button" disabled={auditBusy||loading||searchFailed||(!demo&&!usesEdgeData)} onClick={()=>void reviewMatchingOffers()}>{auditBusy?"Reviewing…":"Review matching offers (up to 50)"}</button>{" "}{auditBusy&&<button type="button" onClick={()=>{auditAbort.current?.abort();auditAbort.current=null;setAuditBusy(false);setAuditMessage("Review cancelled.");}}>Cancel review</button>}{currentAudit&&<button type="button" onClick={()=>{setAudit(undefined);setAuditMessage("");}}>Return to current page</button>}</p>
           {auditMessage&&<p role="status">{auditMessage}</p>}
@@ -1119,6 +1125,7 @@ export default function ProductSearch({
         </section>}
         <div className="legacy-output-buttons ptg-print-hide">
           {!demo && <button type="button" className="refresh-logos" disabled={refreshingLogos} onClick={() => void refreshArtwork()}>{refreshingLogos ? "Refreshing…" : "↻ Refresh Logos"}</button>}
+          {dailyPriceCenterEnabled && <button type="button" className="refresh-logos" aria-expanded={showPriceCenter} aria-controls="ptg-daily-price-center" onClick={() => setShowPriceCenter(open => !open)}>{showPriceCenter ? "✕ Hide Price Changes" : "▤ Daily Price Changes"}</button>}
           <button type="button" className="save-pdf" disabled={!queue.length || !printable || savingPdf || registryBusy} onClick={() => void saveTagsPdf()}>{savingPdf ? "Saving PDF…" : "▣ SAVE"}</button>
           <button type="button" className="print-tags" disabled={!queue.length || !printable || registryBusy || savingPdf} onClick={printTags}>▣ Print</button>
         </div>
