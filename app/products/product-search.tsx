@@ -62,7 +62,8 @@ export type Product = {
 type FormatKey = "ONE" | "TWO" | "FOUR" | "SIX" | "AIRCON" | "SMALL_APPS" | "CARAVAN";
 type LogoKey = "header" | "promo" | "social" | "appHeader" | `aircon:${string}`;
 type LogoMap = Partial<Record<LogoKey, { url: string; originalFileName: string; updatedAt: string }>>;
-type StockInfo = { quantity: number; serialized: boolean; scope: string };
+type BranchStock = { code: string; locationCode?: string | null; name: string; quantity: number | null; serialized: boolean; canViewSerials?: boolean; reportedAt?: string | null };
+type StockInfo = { quantity: number; serialized: boolean; scope: string; branches?: BranchStock[] };
 type ProductSalesInsights = StockInfo & {
   aggregated: true; source: string; barcode: string;
   stockCoverage?: { trackedBranches: number; linkedBranches: number; complete: boolean; latestReportedOn: string | null };
@@ -294,7 +295,8 @@ export default function ProductSearch({
   const [insights, setInsights] = useState<ProductSalesInsights | null>(null);
   const [insightsMessage, setInsightsMessage] = useState("");
   const [insightsLoading, setInsightsLoading] = useState(false);
-  const [showSerials, setShowSerials] = useState(false);
+  const [showBranchStock, setShowBranchStock] = useState(false);
+  const [serialBranch, setSerialBranch] = useState<BranchStock | null>(null);
   const [serials, setSerials] = useState<StockSerial[] | null>(null);
   const [serialMessage, setSerialMessage] = useState("");
   const inventoryEnabled = usesEdgeData && !demo;
@@ -446,14 +448,14 @@ export default function ProductSearch({
     return ()=>{active=false;clearTimeout(timer);controller.abort();};
   },[detailBarcode,registryPreview,branchCode]);
   useEffect(() => {
-    if (!inventoryEnabled || !detailBarcode || showSerials) return;
+    if (!inventoryEnabled || !detailBarcode || showBranchStock) return;
     let current = true;
     const controller=new AbortController();
     void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode },controller.signal)
       .then(value => { if (current) setStock(value as StockInfo); })
       .catch(error => { if (current) setStockMessage(error instanceof Error ? error.message : "Inventory unavailable."); });
     return () => { current = false;controller.abort(); };
-  }, [inventoryEnabled, detailBarcode, showSerials]);
+  }, [inventoryEnabled, detailBarcode, showBranchStock]);
 
   useEffect(() => {
     if (!salesInsightsEnabled || !detailBarcode) {
@@ -503,14 +505,14 @@ export default function ProductSearch({
   }, [detailBarcode, usesEdgeData, demo, showSubdealer, systemRole, legacyRole]);
 
   useEffect(() => {
-    if (!inventoryEnabled || !detailBarcode || !showSerials) return;
+    if (!inventoryEnabled || !detailBarcode || !serialBranch) return;
     let current = true;
-    const controller=new AbortController();
-    void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode, include_serials: true },controller.signal)
-      .then(value => { if (current) { setStock(value as StockInfo); setSerials((value.serials ?? []) as StockSerial[]); } })
+    const controller = new AbortController();
+    void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode, include_serials: true, branch_code: serialBranch.code }, controller.signal)
+      .then(value => { if (current) setSerials((value.serials ?? []) as StockSerial[]); })
       .catch(error => { if (current) setSerialMessage(error instanceof Error ? error.message : "Serials unavailable."); });
-    return () => { current = false;controller.abort(); };
-  }, [inventoryEnabled, detailBarcode, showSerials]);
+    return () => { current = false; controller.abort(); };
+  }, [inventoryEnabled, detailBarcode, serialBranch]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const queueTotalPages = Math.max(1, Math.ceil(queue.length / pageSize));
@@ -526,7 +528,8 @@ export default function ProductSearch({
     if (!detailProduct || detailProduct.barcode !== product.barcode) {
       setStock(null);
       setStockMessage("");
-      setShowSerials(false);
+      setShowBranchStock(false);
+      setSerialBranch(null);
       setSerials(null);
       setSerialMessage("");
     }
@@ -1209,21 +1212,39 @@ export default function ProductSearch({
           )}
           </div>)}
         </div>}
-      {detailProduct && <AppDialog title={showSerials ? "Available serial numbers" : "Product details"} closeIcon busy={false} onClose={() => setDetailProduct(null)} pinned
-        pinnedContent={!showSerials && inventoryEnabled ? <p className="legacy-product-stock">
+      {detailProduct && <AppDialog title={serialBranch ? "Available serial numbers" : showBranchStock ? "Stock by branch" : "Product details"} closeIcon busy={false} onClose={() => setDetailProduct(null)} pinned
+        pinnedContent={!showBranchStock && inventoryEnabled ? <p className="legacy-product-stock">
           <strong>Inventory quantity</strong>{" "}
-          {stock ? <>{stock.serialized ? <button type="button" className="legacy-product-detail-link" aria-label={stock.quantity + " units. Show available serial numbers"}
-            onClick={() => { setSerials(null); setSerialMessage(""); setShowSerials(true); }}>{stock.quantity}</button> : stock.quantity} · {stock.scope}</>
+          {stock ? <><button type="button" className="legacy-product-detail-link" aria-label={stock.quantity + " units. Show stock by branch"}
+            onClick={() => setShowBranchStock(true)}>{stock.quantity}</button> · {stock.scope}</>
             : <span role="status">{stockMessage || "Loading…"}</span>}
         </p> : null}>
-        {showSerials ? <>
-          <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowSerials(false)}>← Product details</button></p>
-          <p>{detailProduct.barcode} · {stock?.scope}</p>
+        {serialBranch ? <>
+          <p><button type="button" className="legacy-product-detail-link" onClick={() => setSerialBranch(null)}>← Stock by branch</button></p>
+          <p>{detailProduct.barcode} · {serialBranch.name}</p>
+          {serials !== null && serialBranch.reportedAt && serialBranch.quantity !== serials.length && <p role="status">Reported quantity: {serialBranch.quantity}. Available serials on file: {serials.length}.</p>}
           {serialMessage ? <p role="alert">{serialMessage}</p> : serials === null ? <p role="status">Loading serial numbers…</p>
             : serials.length ? <table className="legacy-product-installment-table">
               <thead><tr><th>Serial number</th><th>Branch</th><th>Received</th></tr></thead>
               <tbody>{serials.map(item => <tr key={item.branch + ":" + item.serial}><td>{item.serial}</td><td>{item.branch}</td><td>{item.receivedOn || "—"}</td></tr>)}</tbody>
             </table> : <p>No serial numbers currently available.</p>}
+        </> : showBranchStock ? <>
+          <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowBranchStock(false)}>← Product details</button></p>
+          <dl>
+            <dt>Brand</dt><dd>{detailProduct.brand || "—"}</dd>
+            <dt>Product description</dt><dd>{detailProduct.description || "—"}</dd>
+            <dt>Barcode</dt><dd>{detailProduct.barcode}</dd>
+          </dl>
+          <p>{stock?.scope}</p>
+          {stock?.branches?.length ? <table className="legacy-product-installment-table">
+            <thead><tr><th>Branch code</th><th>Branch name</th><th>Qty</th><th>Reported (PH time)</th></tr></thead>
+            <tbody>{stock.branches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
+              {item.canViewSerials && item.serialized && item.quantity !== null && item.quantity > 0
+                ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
+                    onClick={() => { setSerials(null); setSerialMessage(""); setSerialBranch(item); }}>{item.quantity}</button>
+                : item.quantity ?? "Not recorded"}
+            </td><td>{item.reportedAt ? new Date(item.reportedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "—"}</td></tr>)}</tbody>
+          </table> : <p>Branch quantities are unavailable.</p>}
         </> : <>
         {salesInsightsEnabled && <section className="ptg-product-insights ptg-print-hide" aria-label="Sales Tracker product insights">
           <strong>Sales Tracker · Product insights</strong>
