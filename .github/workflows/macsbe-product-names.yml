@@ -1,0 +1,52 @@
+name: MACSBE product master update
+on:
+  pull_request:
+    paths: ['supabase/import-macsbe-product-names.sql', '.github/workflows/macsbe-product-names.yml']
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: catalog_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify catalog merge and access
+        run: |
+          psql -h 127.0.0.1 -U postgres -d catalog_test -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon;
+          create role authenticated;
+          create role service_role;
+          create table public.product_master (
+            barcode text primary key, description text not null, brand text not null, category text not null,
+            sub_category text not null, source_file text not null, imported_at timestamptz not null, updated_at timestamptz not null
+          );
+          insert into public.product_master values
+            ('00000001','Old name','Brand','Category','Subcategory','original.xlsx',now(),now()),
+            ('00000002','Absent product','Other','Category','Subcategory','original.xlsx',now(),now());
+          grant select,insert,update on public.product_master to service_role;
+          SQL
+          psql -h 127.0.0.1 -U postgres -d catalog_test -v ON_ERROR_STOP=1 -f supabase/import-macsbe-product-names.sql
+          psql -h 127.0.0.1 -U postgres -d catalog_test -v ON_ERROR_STOP=1 <<'SQL'
+          set role service_role;
+          select public.import_macsbe_product_names('inventory.xlsx',
+            '[{"barcode":"00000001","description":"New name"},{"barcode":"00000003","description":"New product"}]');
+          reset role;
+          do $$ begin
+            if (select count(*) from public.product_master)<>3
+              or not exists(select 1 from public.product_master where barcode='00000002' and description='Absent product')
+              or not exists(select 1 from public.product_master where barcode='00000001' and description='New name'
+                             and brand='Brand' and category='Category' and sub_category='Subcategory' and source_file='original.xlsx')
+              or not exists(select 1 from public.product_master where barcode='00000003' and description='New product')
+              or has_function_privilege('authenticated','public.import_macsbe_product_names(text,jsonb)','execute')
+            then raise exception 'Unexpected catalog merge or privileges'; end if;
+          end $$;
+          SQL
