@@ -428,6 +428,21 @@ async function importProductMaster(origin: string, session: ActiveSession, body:
   }
   if (!deduped.size) return respond(origin, fail("No valid rows found. Barcode and description are required."), 400);
   const rows = [...deduped.values()];
+  if (body.mode === "macsbe-names") {
+    if (invalidRows || rows.length !== input.length) return respond(origin, fail("Resolve invalid or duplicate product rows first."), 400);
+    const { data, error } = await admin.rpc("import_macsbe_product_names", {
+      p_source_file: sourceFile,
+      p_rows: rows.map(({ barcode, description }) => ({ barcode, description })),
+    });
+    if (error) return respond(origin, fail("Could not update product names from the inventory report."), 500);
+    await admin.from("security_audit_logs").insert({
+      actor_user_id: session.userId, branch_id: null, event_category: "PRODUCT_MASTER",
+      action: "MACSBE_NAMES_IMPORT", target_identifier: sourceFile, outcome: "SUCCESS",
+      message: "Product names imported from the MACSBE inventory report.",
+      metadata: { received: rows.length, changed: data },
+    });
+    return respond(origin, { ok: true, changed: data });
+  }
   // Keep lookup URLs short and each result below the Data API row limit.
   const barcodes = rows.map(row => row.barcode);
   const lookupSize = 100;
