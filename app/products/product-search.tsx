@@ -59,7 +59,7 @@ export type Product = {
 type FormatKey = "ONE" | "TWO" | "FOUR" | "SIX" | "AIRCON" | "SMALL_APPS" | "CARAVAN";
 type LogoKey = "header" | "promo" | "social" | "appHeader" | `aircon:${string}`;
 type LogoMap = Partial<Record<LogoKey, { url: string; originalFileName: string; updatedAt: string }>>;
-type BranchStock = { code: string; name: string; quantity: number | null; serialized: boolean; canViewSerials?: boolean };
+type BranchStock = { code: string; name: string; quantity: number | null; serialized: boolean; canViewSerials?: boolean; reportedAt?: string | null };
 type StockInfo = { quantity: number; serialized: boolean; scope: string; branches?: BranchStock[] };
 type ProductSalesInsights = StockInfo & {
   aggregated: true; source: string; barcode: string;
@@ -1128,6 +1128,7 @@ export default function ProductSearch({
         {serialBranch ? <>
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setSerialBranch(null)}>← Stock by branch</button></p>
           <p>{detailProduct.barcode} · {serialBranch.name}</p>
+          {serials !== null && serialBranch.reportedAt && serialBranch.quantity !== serials.length && <p role="status">Reported quantity: {serialBranch.quantity}. Available serials on file: {serials.length}.</p>}
           {serialMessage ? <p role="alert">{serialMessage}</p> : serials === null ? <p role="status">Loading serial numbers…</p>
             : serials.length ? <table className="legacy-product-installment-table">
               <thead><tr><th>Serial number</th><th>Branch</th><th>Received</th></tr></thead>
@@ -1137,13 +1138,13 @@ export default function ProductSearch({
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowBranchStock(false)}>← Product details</button></p>
           <p>{detailProduct.barcode} · {stock?.scope}</p>
           {stock?.branches?.length ? <table className="legacy-product-installment-table">
-            <thead><tr><th>Branch</th><th>Available quantity</th></tr></thead>
+            <thead><tr><th>Branch</th><th>Available quantity</th><th>Reported (PH time)</th></tr></thead>
             <tbody>{stock.branches.map(item => <tr key={item.code}><td>{item.name}</td><td>
               {item.canViewSerials && item.serialized && item.quantity !== null && item.quantity > 0
                 ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
                     onClick={() => { setSerials(null); setSerialMessage(""); setSerialBranch(item); }}>{item.quantity}</button>
                 : item.quantity ?? "Not recorded"}
-            </td></tr>)}</tbody>
+            </td><td>{item.reportedAt ? new Date(item.reportedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "—"}</td></tr>)}</tbody>
           </table> : <p>Branch quantities are unavailable.</p>}
         </> : <>
         {salesInsightsEnabled && <section className="ptg-product-insights ptg-print-hide" aria-label="Sales Tracker product insights">
