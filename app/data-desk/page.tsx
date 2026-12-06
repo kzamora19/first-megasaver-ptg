@@ -399,6 +399,7 @@ function LocationQuantityPreview() {
   const [busy, setBusy] = useState(false);
   const [reportedAt, setReportedAt] = useState("");
   const [notice, setNotice] = useState("");
+  const [sourceFile, setSourceFile] = useState("");
   const running = useRef(false);
   const [sessionId] = useState(getPtgAppSessionId);
 
@@ -408,6 +409,7 @@ function LocationQuantityPreview() {
     setError("");
     setNotice("");
     setReportedAt("");
+    setSourceFile("");
     if (!file) return;
     setBusy(true);
     try {
@@ -419,6 +421,7 @@ function LocationQuantityPreview() {
       range.s = { r: 0, c: 0 };
       const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null, range, blankrows: true });
       setReport(parseLocationQuantityRows(rows, sheet["!merges"]));
+      setSourceFile(file.name);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not read the inventory workbook.");
     } finally {
@@ -447,9 +450,29 @@ function LocationQuantityPreview() {
       });
       if (error) throw new Error(error.message);
       setNotice("Saved quantities for " + data + " locations.");
-      setReport(undefined);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save the inventory snapshot.");
+    } finally {
+      setBusy(false);
+      running.current = false;
+    }
+  }
+
+  async function updateProducts() {
+    if (!report || !sourceFile || hasIssues || running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await verifyPtg(sessionId);
+      const result = await invokePtgData("ptg-products", {
+        action: "master-import", mode: "macsbe-names", sourceFile,
+        rows: report.items.map(item => ({ barcode: item.barcode, description: item.itemName })),
+      });
+      setNotice("Added or updated " + result.changed + " PTG products.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update the PTG product list.");
     } finally {
       setBusy(false);
       running.current = false;
@@ -481,6 +504,7 @@ function LocationQuantityPreview() {
       </table>
       <label>Report date and time (Philippine time){" "}<input type="datetime-local" step="1" value={reportedAt} disabled={busy} onChange={event => setReportedAt(event.target.value)} /></label>
       <button type="button" className="button button-primary" onClick={() => void save()} disabled={busy || !reportedAt || hasIssues}>Save location quantities</button>
+      <button type="button" className="button button-outline" onClick={() => void updateProducts()} disabled={busy || hasIssues}>Update PTG product list</button>
     </>}
     {notice && <p role="status">{notice}</p>}
   </section></main>;
