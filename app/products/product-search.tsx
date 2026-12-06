@@ -59,7 +59,7 @@ export type Product = {
 type FormatKey = "ONE" | "TWO" | "FOUR" | "SIX" | "AIRCON" | "SMALL_APPS" | "CARAVAN";
 type LogoKey = "header" | "promo" | "social" | "appHeader" | `aircon:${string}`;
 type LogoMap = Partial<Record<LogoKey, { url: string; originalFileName: string; updatedAt: string }>>;
-type BranchStock = { code: string; name: string; quantity: number | null; serialized: boolean };
+type BranchStock = { code: string; name: string; quantity: number | null; serialized: boolean; canViewSerials?: boolean };
 type StockInfo = { quantity: number; serialized: boolean; scope: string; branches?: BranchStock[] };
 type ProductSalesInsights = StockInfo & {
   aggregated: true; source: string; barcode: string;
@@ -1139,7 +1139,7 @@ export default function ProductSearch({
           {stock?.branches?.length ? <table className="legacy-product-installment-table">
             <thead><tr><th>Branch</th><th>Available quantity</th></tr></thead>
             <tbody>{stock.branches.map(item => <tr key={item.code}><td>{item.name}</td><td>
-              {item.serialized && item.quantity !== null && item.quantity > 0
+              {item.canViewSerials && item.serialized && item.quantity !== null && item.quantity > 0
                 ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
                     onClick={() => { setSerials(null); setSerialMessage(""); setSerialBranch(item); }}>{item.quantity}</button>
                 : item.quantity ?? "Not recorded"}
