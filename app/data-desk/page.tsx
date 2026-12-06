@@ -395,6 +395,7 @@ function CatalogPilot() {
 function LocationQuantityPreview() {
   const [report, setReport] = useState<ReturnType<typeof parseLocationQuantityRows>>();
   const [complete, setComplete] = useState<string[]>([]);
+  const [acknowledged, setAcknowledged] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reportedAt, setReportedAt] = useState("");
@@ -406,6 +407,7 @@ function LocationQuantityPreview() {
   async function read(file?: File) {
     setReport(undefined);
     setComplete([]);
+    setAcknowledged(false);
     setError("");
     setNotice("");
     setReportedAt("");
@@ -422,6 +424,14 @@ function LocationQuantityPreview() {
       const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null, range, blankrows: true });
       setReport(parseLocationQuantityRows(rows, sheet["!merges"]));
       setSourceFile(file.name);
+      const heading = rows.slice(0, 8).flat().map(cell => String(cell ?? "")).join(" ");
+      const printed = heading.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)\b/i);
+      if (printed) {
+        const [, month, day, year, hour, minute, second = "00", period] = printed;
+        const hh = Number(hour) % 12 + (period.toUpperCase() === "PM" ? 12 : 0);
+        setReportedAt(year + "-" + month.padStart(2, "0") + "-" + day.padStart(2, "0") + "T" +
+          String(hh).padStart(2, "0") + ":" + minute + ":" + second);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not read the inventory workbook.");
     } finally {
@@ -432,7 +442,7 @@ function LocationQuantityPreview() {
   const updates = report ? buildLocationQuantityUpdates(report, complete) : [];
   const hasIssues = !!(report?.totalMismatches.length || report?.unkeyedRows.length);
   async function save() {
-    if (!report || !reportedAt || running.current) return;
+    if (!report || !reportedAt || (hasIssues && !acknowledged) || running.current) return;
     running.current = true;
     setBusy(true);
     setError("");
@@ -459,7 +469,7 @@ function LocationQuantityPreview() {
   }
 
   async function updateProducts() {
-    if (!report || !sourceFile || hasIssues || running.current) return;
+    if (!report || !sourceFile || (hasIssues && !acknowledged) || running.current) return;
     running.current = true;
     setBusy(true);
     setError("");
@@ -479,41 +489,57 @@ function LocationQuantityPreview() {
     }
   }
 
-  return <main className="ptg-main shell admin-shell"><section className="admin-card">
-    <Link href="/data-desk/">← Data Desk</Link>
-    <h1>All-location inventory quantities</h1>
-    <label>MACSBE stock quantities report{" "}
-      <input type="file" accept=".xls,.xlsx" disabled={busy} onChange={event => void read(event.target.files?.[0])} />
-    </label>
-    {busy && <p role="status">Reading inventory report…</p>}
-    {error && <p role="alert">{error}</p>}
-    {report && <>
-      <p>{report.items.length.toLocaleString()} item codes · {report.locations.length} locations</p>
-      <p>Partial locations apply only reported quantities. Mark a location complete only if its report includes its entire inventory.</p>
-      {report.unkeyedRows.length > 0 && <p role="alert">Rows without an item code: {report.unkeyedRows.slice(0, 20).join(", ")}{report.unkeyedRows.length > 20 ? "…" : ""}.</p>}
-      {report.totalMismatches.length > 0 && <p role="alert">{report.totalMismatches.length} item totals differ from the location quantities.</p>}
-      <table className="legacy-product-installment-table"><thead><tr><th>Location</th><th>Reported items</th><th>Complete location</th></tr></thead>
-        <tbody>{updates.map(location => <tr key={location.name}>
-          <td>{location.name}</td><td>{location.items.length}</td>
-          <td><input type="checkbox" aria-label={location.name + " complete"}
-            disabled={busy || hasIssues} checked={location.complete} onChange={event => {
-              const checked = event.target.checked;
-              setComplete(prior => checked ? [...prior, location.name] : prior.filter(name => name !== location.name));
-            }} /></td>
-        </tr>)}</tbody>
-      </table>
-      <label>Report date and time (Philippine time){" "}<input type="datetime-local" step="1" value={reportedAt} disabled={busy} onChange={event => setReportedAt(event.target.value)} /></label>
-      <button type="button" className="button button-primary" onClick={() => void save()} disabled={busy || !reportedAt || hasIssues}>Save location quantities</button>
-      <button type="button" className="button button-outline" onClick={() => void updateProducts()} disabled={busy || hasIssues}>Update PTG product list</button>
-    </>}
-    {notice && <p role="status">{notice}</p>}
-  </section></main>;
+  return <main className="ptg-main shell admin-shell">
+    <section className="hero admin-hero">
+      <p className="eyebrow">SALES TRACKER IMPORT CENTER</p>
+      <h1>Inventory Counts &amp; Serials</h1>
+    </section>
+    <section className="admin-card" aria-label="Stock quantities report">
+      <Link className="admin-button" href="/data-desk/?tool=inventory">Branch counts and serials</Link>
+      <h2>Stock quantities report</h2>
+      <p>Choose a MACSBE workbook to review stock across locations. Serial reports are imported per branch.</p>
+      <div className="admin-form-grid">
+        <label>Stock quantities report <input type="file" accept=".xls,.xlsx" disabled={busy} onChange={event => void read(event.target.files?.[0])} /></label>
+        <label>Report date and time (Philippine time) <input type="datetime-local" step="1" value={reportedAt}
+          disabled={busy} onChange={event => setReportedAt(event.target.value)} /></label>
+      </div>
+      {busy && <p role="status">Processing inventory report…</p>}
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {report && <>
+        <p><strong>{report.items.length.toLocaleString()} item codes · {report.locations.length} locations</strong></p>
+        {report.unkeyedRows.length > 0 && <p role="alert">Rows without an item code will be skipped: {report.unkeyedRows.slice(0, 20).join(", ")}{report.unkeyedRows.length > 20 ? "…" : ""}.</p>}
+        {report.totalMismatches.length > 0 && <p role="alert">{report.totalMismatches.length} item totals differ from their location quantities. Review the source before applying the reported cells.</p>}
+        {hasIssues ? <label><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event => setAcknowledged(event.target.checked)} />
+          I reviewed the warnings. Use the parsed rows and save quantities as a partial update.</label>
+          : <p>Mark a location complete only if the file covers its entire inventory. Partial locations preserve omitted quantities.</p>}
+        <div className="admin-actions">
+          <button type="button" className="admin-button primary" onClick={() => void save()} disabled={busy || !reportedAt || (hasIssues && !acknowledged)}>Save location quantities</button>
+          <button type="button" className="admin-button" onClick={() => void updateProducts()} disabled={busy || (hasIssues && !acknowledged)}>Update PTG product list</button>
+        </div>
+        {!reportedAt && <p>Enter the report date and time to save quantities.</p>}
+        <div className="admin-table-wrap" style={{ maxHeight: "45vh", overflow: "auto" }}>
+          <table className="admin-table"><thead><tr><th>Location</th><th>Reported items</th><th>Complete location</th></tr></thead>
+            <tbody>{updates.map(location => <tr key={location.name}>
+              <td>{location.name}</td><td>{location.items.length}</td>
+              <td><input type="checkbox" aria-label={location.name + " complete"}
+                disabled={busy || hasIssues} checked={location.complete} onChange={event => {
+                  const checked = event.target.checked;
+                  setComplete(prior => checked ? [...prior, location.name] : prior.filter(name => name !== location.name));
+                }} /></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </>}
+    </section>
+  </main>;
 }
 
 function DataDeskView() {
   const query = useSearchParams();
   const catalog = query.get("mode") === "catalog";
-  const locationQuantities = query.get("mode") === "location-quantities";
+  const locationQuantities = query.get("mode") === "location-quantities" ||
+    (query.get("tool") === "inventory" && query.get("report") === "all-locations");
   const srp = query.get("mode") === "srp";
   const promotionPdf = query.get("mode") === "promotion-pdf";
   const centralPromotion = query.get("mode") === "promotion-registry";
@@ -542,8 +568,7 @@ function DataDeskView() {
       </section>
       <SubdealerMemoImporter />
     </main> :
-    <><section className="admin-card"><Link href="/data-desk/?mode=location-quantities">Review all-location inventory quantities</Link></section>
-    <BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /></>}</ClientSessionGate>;
+    <><BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /></>}</ClientSessionGate>;
 }
 
 export default function DataDeskPage() {
