@@ -239,6 +239,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
       : "This build prepares the import without saving to either app."}</p>}
     <section className="admin-card"><fieldset disabled={!!progress || started}>
       <legend>Source files and destinations</legend>
+      {tool?.operation === "inventory" && <p><a className="admin-button" href={withBasePath("/data-desk/?tool=inventory&report=all-locations")}>Stock quantities report · All locations</a></p>}
       <label className="upload-drop"><input type="file" multiple accept=".xlsx,.xls,.xlsm,.csv"
         onChange={event => void inspect(Array.from(event.target.files ?? []))} /><strong>Choose original source files</strong>
         <span>Up to 80 files · 20 MB each · 160 MB combined</span></label>
