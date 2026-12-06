@@ -88,12 +88,12 @@ function clean(value: unknown, max: number) {
   return String(value ?? "").trim().slice(0, max);
 }
 
-async function readSalesInventory(request: Request, mode: string, barcode?: string) {
+async function readSalesInventory(request: Request, mode: string, barcode?: string, branchCode?: string) {
   return fetch(salesInventoryUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: salesPublicKey, "x-ptg-public-key": publicKey,
       Authorization: request.headers.get("authorization") ?? "", "x-ptg-session-id": request.headers.get("x-ptg-session-id") ?? "" },
-    body: JSON.stringify({ mode, barcode }),
+    body: JSON.stringify({ mode, barcode, branch_code: branchCode }),
     signal: AbortSignal.timeout(20000),
   });
 }
@@ -377,7 +377,8 @@ async function productInventory(origin: string, session: ActiveSession, body: Re
   if (session.mustChangePassword || !["SYSTEM_ADMIN", "BRANCH_ADMIN", "BRANCH_USER"].includes(session.role)) {
     return respond(origin, fail("PTG access is not enabled for this account."), 403);
   }
-  const response = await readSalesInventory(request, body.include_serials === true ? "serials" : "stock", clean(body.barcode, 64));
+  const response = await readSalesInventory(request, body.include_serials === true ? "serials" : "stock", clean(body.barcode, 64),
+    body.branch_code === undefined ? undefined : clean(body.branch_code, 64));
   return respond(origin, await response.json(), response.status);
 }
 
