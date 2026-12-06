@@ -1246,14 +1246,14 @@ export default function ProductSearch({
                 <span role="status">Page {serialPage} of {serialPageCount}</span>
                 <button type="button" className="admin-button small secondary" disabled={serialPage === serialPageCount} onClick={() => setSerialPage(page => page + 1)}>Next</button>
               </nav>
-            </> : <p>No serial numbers currently available.</p>}
+            </> : <p>No available serial numbers on file for this location.</p>}
         </> : showBranchStock ? <>
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowBranchStock(false)}>← Product details</button></p>
           <p>{stock?.scope}</p>
           {availableBranches.length ? <table className="legacy-product-installment-table">
             <thead><tr><th>Branch code</th><th>Branch name</th><th>Qty</th><th>Reported (PH time)</th></tr></thead>
             <tbody>{availableBranches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
-              {item.canViewSerials && item.serialized
+              {item.canViewSerials && (systemRole === "SYSTEM_ADMIN" || item.serialized)
                 ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
                     onClick={() => { setSerials(null); setSerialMessage(""); setSerialPage(1); setSerialBranch(item); }}>{item.quantity}</button>
                 : item.quantity}
