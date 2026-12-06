@@ -255,11 +255,17 @@ function LocationQuantityPreview() {
   const [complete, setComplete] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reportedAt, setReportedAt] = useState("");
+  const [notice, setNotice] = useState("");
+  const running = useRef(false);
+  const [sessionId] = useState(getPtgAppSessionId);
 
   async function read(file?: File) {
     setReport(undefined);
     setComplete([]);
     setError("");
+    setNotice("");
+    setReportedAt("");
     if (!file) return;
     setBusy(true);
     try {
@@ -280,6 +286,34 @@ function LocationQuantityPreview() {
 
   const updates = report ? buildLocationQuantityUpdates(report, complete) : [];
   const hasIssues = !!(report?.totalMismatches.length || report?.unkeyedRows.length);
+  async function save() {
+    if (!report || !reportedAt || running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await verifyPtg(sessionId);
+      const { client } = await verifySales();
+      if (getPtgAppSessionId() !== sessionId) throw new Error("PTG session changed. Review the file again.");
+      const stamp = new Date(reportedAt + "+08:00");
+      if (!Number.isFinite(stamp.valueOf())) throw new Error("Enter the report date and time.");
+      const locations = updates.filter(location => location.complete || location.items.length);
+      if (!locations.length) throw new Error("This partial report has no quantities to save.");
+      const { data, error } = await client.rpc("import_ptg_location_quantities", {
+        p_reported_at: stamp.toISOString(), p_locations: locations,
+      });
+      if (error) throw new Error(error.message);
+      setNotice("Saved quantities for " + data + " locations.");
+      setReport(undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save the inventory snapshot.");
+    } finally {
+      setBusy(false);
+      running.current = false;
+    }
+  }
+
   return <main className="ptg-main shell admin-shell"><section className="admin-card">
     <Link href="/data-desk/">← Data Desk</Link>
     <h1>All-location inventory quantities</h1>
@@ -289,7 +323,7 @@ function LocationQuantityPreview() {
     {busy && <p role="status">Reading inventory report…</p>}
     {error && <p role="alert">{error}</p>}
     {report && <>
-      <p>{report.items.length.toLocaleString()} item codes · {report.locations.length} locations · Preview only</p>
+      <p>{report.items.length.toLocaleString()} item codes · {report.locations.length} locations</p>
       <p>Partial locations apply only reported quantities. Mark a location complete only if its report includes its entire inventory.</p>
       {report.unkeyedRows.length > 0 && <p role="alert">Rows without an item code: {report.unkeyedRows.slice(0, 20).join(", ")}{report.unkeyedRows.length > 20 ? "…" : ""}.</p>}
       {report.totalMismatches.length > 0 && <p role="alert">{report.totalMismatches.length} item totals differ from the location quantities.</p>}
@@ -297,13 +331,16 @@ function LocationQuantityPreview() {
         <tbody>{updates.map(location => <tr key={location.name}>
           <td>{location.name}</td><td>{location.items.length}</td>
           <td><input type="checkbox" aria-label={location.name + " complete"}
-            disabled={hasIssues} checked={location.complete} onChange={event => {
+            disabled={busy || hasIssues} checked={location.complete} onChange={event => {
               const checked = event.target.checked;
               setComplete(prior => checked ? [...prior, location.name] : prior.filter(name => name !== location.name));
             }} /></td>
         </tr>)}</tbody>
       </table>
+      <label>Report date and time (Philippine time){" "}<input type="datetime-local" step="1" value={reportedAt} disabled={busy} onChange={event => setReportedAt(event.target.value)} /></label>
+      <button type="button" className="button button-primary" onClick={() => void save()} disabled={busy || !reportedAt || hasIssues}>Save location quantities</button>
     </>}
+    {notice && <p role="status">{notice}</p>}
   </section></main>;
 }
 
