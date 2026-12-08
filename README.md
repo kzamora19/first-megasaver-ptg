@@ -14,7 +14,7 @@ Replacement platform for the First Megasaver Price Tag Generator.
 ## Product details
 
 - **Inventory quantity** opens stock by branch. The count stays visible at the top of Product Details without the stock source label.
-- **Product details** retains the normal price checks and stock count. Open the stock count to see branch codes, names and quantities, with serial drill-down where available.
+- Branch users and branch admins also see their assigned branch's reported quantity beside the total. Select that count to open the branch's available serials where authorized. A missing branch quantity is shown as **Unavailable**, not zero.
 
 ## Local development
 

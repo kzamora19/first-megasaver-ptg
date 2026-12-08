@@ -441,6 +441,10 @@ export default function ProductSearch({
 
   const detailBarcode = detailProduct?.barcode;
   const availableBranches = stock?.branches?.filter(item => (item.quantity ?? 0) > 0) ?? [];
+  const showOwnBranchStock = Boolean(branchCode) && (systemRole === "BRANCH_ADMIN" || systemRole === "BRANCH_USER");
+  const ownBranchStock = showOwnBranchStock ? stock?.branches?.find(item => item.locationCode === branchCode) : undefined;
+  const ownBranchLabel = branchName.trim() || ownBranchStock?.name || branchCode;
+  const ownBranchQuantity = ownBranchStock?.quantity;
   useEffect(() => {
     if (!inventoryEnabled || !detailBarcode || showBranchStock) return;
     let current = true;
@@ -529,6 +533,12 @@ export default function ProductSearch({
     }
     setActiveProduct(product);
     setDetailProduct(product);
+  }
+  function openBranchSerials(branch: BranchStock) {
+    setSerials(null);
+    setSerialMessage("");
+    setSerialPage(1);
+    setSerialBranch(branch);
   }
   const canManageBranch = systemRole === "BRANCH_ADMIN";
   const normalizedLegacyRole = legacyRole.trim().toUpperCase();
@@ -1194,18 +1204,29 @@ export default function ProductSearch({
           </div>)}
         </div>}
       {detailProduct && <AppDialog title={serialBranch ? "Available serial numbers" : showBranchStock ? "Stock by branch" : "Product details"} closeIcon busy={false} onClose={() => setDetailProduct(null)} pinned
-        pinnedContent={!showBranchStock && inventoryEnabled ? <p className="legacy-product-stock">
-          <strong>Inventory quantity</strong>{" "}
-          {stock ? <button type="button" className="legacy-product-detail-link" aria-label={stock.quantity + " units. Show stock by branch"}
-            onClick={() => setShowBranchStock(true)}>{stock.quantity}</button>
-            : <span role="status">{stockMessage || "Loading…"}</span>}
-        </p> : showBranchStock && !serialBranch ? <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", gap: "0.75rem" }}>
+        pinnedContent={!serialBranch && !showBranchStock && inventoryEnabled ? <p className="legacy-product-stock">
+          <span><strong>Inventory quantity</strong>{" "}
+            {stock ? <button type="button" className="legacy-product-detail-link" aria-label={stock.quantity + " units. Show stock by branch"}
+              onClick={() => setShowBranchStock(true)}>{stock.quantity}</button>
+              : <span role="status">{stockMessage || "Loading…"}</span>}
+          </span>
+          {showOwnBranchStock && stock && <span>
+            <strong>{ownBranchLabel} qty</strong>{" "}
+            {ownBranchStock?.canViewSerials === true && ownBranchQuantity != null
+              ? <button type="button" className="legacy-product-detail-link"
+                  aria-label={`${ownBranchLabel}: ${ownBranchQuantity} units. Show available serial numbers`}
+                  onClick={() => openBranchSerials(ownBranchStock)}>{ownBranchQuantity}</button>
+              : <span>{ownBranchQuantity ?? "Unavailable"}</span>}
+          </span>}
+        </p> : !serialBranch && showBranchStock ? <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", gap: "0.75rem" }}>
           <div><strong>Barcode</strong><br />{detailProduct.barcode}</div>
           <div style={{ overflowWrap: "anywhere" }}><strong>Description</strong><br />{detailProduct.description || detailProduct.model || "—"}</div>
           <div><strong>Total qty</strong><br />{stock?.quantity.toLocaleString("en-PH") ?? "—"}</div>
         </div> : null}>
         {serialBranch ? <>
-          <p><button type="button" className="legacy-product-detail-link" onClick={() => setSerialBranch(null)}>← Stock by branch</button></p>
+          <p><button type="button" className="legacy-product-detail-link" onClick={() => setSerialBranch(null)}>
+            {showBranchStock ? "← Stock by branch" : "← Product details"}
+          </button></p>
           <p>{detailProduct.barcode} · {serialBranch.name}</p>
           {serials !== null && serialBranch.reportedAt && serialBranch.quantity !== serials.length && <p role="status">Reported quantity: {serialBranch.quantity}. Available serials on file: {serials.length}.</p>}
           {serialMessage ? <p role="alert">{serialMessage}</p> : serials === null ? <p role="status">Loading serial numbers…</p>
@@ -1231,7 +1252,7 @@ export default function ProductSearch({
             <tbody>{availableBranches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
               {item.canViewSerials && (systemRole === "SYSTEM_ADMIN" || item.serialized)
                 ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
-                    onClick={() => { setSerials(null); setSerialMessage(""); setSerialPage(1); setSerialBranch(item); }}>{item.quantity}</button>
+                    onClick={() => openBranchSerials(item)}>{item.quantity}</button>
                 : item.quantity}
             </td></tr>)}</tbody>
           </table> : <p>{stock?.branches ? "No locations have available stock." : "Branch quantities are unavailable."}</p>}
@@ -1349,7 +1370,7 @@ export default function ProductSearch({
         .ptg-subdealer-filter{color:#653d8e;font-weight:700}
         .ptg-search-subdealer{background:#faf6ff!important}
         .ptg-search-subdealer .ptg-tag-this-amount{color:#653d8e!important}
-        .legacy-product-stock{padding:.65rem .85rem;background:#eef5ff;border-radius:7px}
+        .legacy-product-stock{display:flex;flex-wrap:wrap;align-items:baseline;gap:.35rem 1.5rem;padding:.65rem .85rem;background:#eef5ff;border-radius:7px}
         .legacy-product-detail-link{border:0;background:transparent;color:inherit;font:inherit;padding:0;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
         .legacy-product-stock .legacy-product-detail-link{font-size:1.5rem;font-weight:800;line-height:1.2;padding:0 .25rem}
         .legacy-product-detail-link:focus-visible{outline:2px solid #1d5bb6;outline-offset:3px}
