@@ -72,8 +72,8 @@ type ProductSalesInsights = StockInfo & {
 type StockSerial = { serial: string; receivedOn: string | null; branch: string };
 type MemoFilter = "all" | "regular" | "promotion";
 
-function productSearchKey(query: string, page: number, inStock: boolean, filter: MemoFilter, campaign: string, subdealer: boolean) {
-  return JSON.stringify([query.trim(), page, inStock, filter, campaign, subdealer]);
+function productSearchKey(query: string, page: number, inStock: boolean, filter: MemoFilter, campaign: string, subdealer: boolean, searchSize = 10) {
+  return JSON.stringify([query.trim(), page, inStock, filter, campaign, subdealer, searchSize]);
 }
 
 const formats: { key: FormatKey; label: string }[] = [
@@ -144,8 +144,8 @@ function Pagination({ page, totalPages, label, busy = false, onPage }: {
   </form>;
 }
 
-function BlankRows({ used, columns = 8 }: { used: number; columns?: number }) {
-  return Array.from({ length: Math.max(0, pageSize - used) }, (_, index) =>
+function BlankRows({ used, columns = 8, capacity = pageSize }: { used: number; columns?: number; capacity?: number }) {
+  return Array.from({ length: Math.max(0, capacity - used) }, (_, index) =>
     <tr className="legacy-blank-row" aria-hidden="true" key={index}><td colSpan={columns}>&nbsp;</td></tr>
   );
 }
@@ -267,6 +267,8 @@ export default function ProductSearch({
   const [term, setTerm] = useState("");
   const [results, setResults] = useState<Product[]>([]);
   const [queue, setQueue] = useState<Product[]>([]);
+  const hasQueuedProducts = queue.length > 0;
+  const searchSize = hasQueuedProducts ? 5 : 10;
   const [batchPlannerEnabled, setBatchPlannerEnabled] = useState(false);
   const [batchDefaultFormat, setBatchDefaultFormat] = useState<FormatKey>("ONE");
   const [printPreferences, setPrintPreferences] = useState<Record<string, { format: FormatKey; copies: number }>>({});
@@ -307,6 +309,7 @@ export default function ProductSearch({
   const searchRequest = useRef(0);
   const searchAbort = useRef<AbortController | null>(null);
   const pendingSearchKey = useRef<string | null>(null);
+  const requestedSearch = useRef<{query:string; page:number; onlyStock:boolean; filter:MemoFilter; campaign:string; subdealer:boolean; size:number} | null>(null);
   const [lastSearchKey, setLastSearchKey] = useState(() => productSearchKey("", 1, false, "all", "", false));
   const [searchFailed, setSearchFailed] = useState(false);
   const [queuePage, setQueuePage] = useState(1);
@@ -362,8 +365,9 @@ export default function ProductSearch({
     }
   }
 
-  const loadProducts = useCallback(async (query: string, requestedPage: number, onlyStock = false, filter: MemoFilter = "all", selectedCampaign = "", includeSubdealer = false) => {
-    const key = productSearchKey(query, requestedPage, onlyStock, filter, selectedCampaign, includeSubdealer);
+  const loadProducts = useCallback(async (query: string, requestedPage: number, onlyStock = false, filter: MemoFilter = "all", selectedCampaign = "", includeSubdealer = false, size = queueRef.current.length ? 5 : 10) => {
+    const key = productSearchKey(query, requestedPage, onlyStock, filter, selectedCampaign, includeSubdealer, size);
+    requestedSearch.current = {query, page:requestedPage, onlyStock, filter, campaign:selectedCampaign, subdealer:includeSubdealer, size};
     if (pendingSearchKey.current === key && searchAbort.current && !searchAbort.current.signal.aborted) return;
     const request = ++searchRequest.current;
     searchAbort.current?.abort();
@@ -382,26 +386,43 @@ export default function ProductSearch({
         const term = query.trim().toLowerCase();
         const matches = demoProducts.filter(product =>
           [product.brand, product.model, product.barcode, product.description].some(value => value.toLowerCase().includes(term)));
-        const start = (requestedPage - 1) * pageSize;
-        payload = { ok: true, products: matches.slice(start, start + pageSize), total: matches.length, page: requestedPage };
-      } else if (usesEdgeData) {
-        payload = await invokePtgData("ptg-products", {
-          action: "search",
-          q: query.trim(),
-          page: requestedPage,
-          in_stock: onlyStock,
-          regular_only: filter === "regular",
-          promotions_only: filter === "promotion",
-          campaign: selectedCampaign,
-          include_subdealer: includeSubdealer,
-        }, controller.signal) as typeof payload;
+        const start = (requestedPage - 1) * size;
+        payload = { ok: true, products: matches.slice(start, start + size), total: matches.length, page: requestedPage };
       } else {
-        const params = new URLSearchParams({ page: String(requestedPage) });
-        if (query.trim()) params.set("q", query.trim());
-        const response = await fetch("/api/products/search?" + params.toString(), { cache: "no-store", signal: controller.signal });
-        const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error(result.message || "Search failed.");
-        payload = result;
+        // The existing API always returns five rows. Expand the empty-queue
+        // view by joining consecutive pages; keep memo/stock permissions server-side.
+        const fetchPage = async (backendPage: number): Promise<typeof payload> => {
+          if (usesEdgeData) {
+            return await invokePtgData("ptg-products", {
+              action: "search", q: query.trim(), page: backendPage,
+              in_stock: onlyStock, regular_only: filter === "regular",
+              promotions_only: filter === "promotion", campaign: selectedCampaign,
+              include_subdealer: includeSubdealer,
+            }, controller.signal) as typeof payload;
+          }
+          const params = new URLSearchParams({ page: String(backendPage) });
+          if (query.trim()) params.set("q", query.trim());
+          const response = await fetch("/api/products/search?" + params.toString(), { cache: "no-store", signal: controller.signal });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.message || "Search failed.");
+          return result;
+        };
+        const firstBackendPage = (requestedPage - 1) * (size / pageSize) + 1;
+        const first = await fetchPage(firstBackendPage);
+        if (!first.ok || !Array.isArray(first.products)) throw new Error("Search failed.");
+        let products = first.products;
+        if (size === 10 && firstBackendPage * pageSize < first.total) {
+          if (controller.signal.aborted || request !== searchRequest.current) return;
+          const second = await fetchPage(firstBackendPage + 1);
+          if (!second.ok || !Array.isArray(second.products) || second.total !== first.total) {
+            throw new Error("Search results changed. Please retry.");
+          }
+          products = [...products, ...second.products];
+          if (new Set(products.map(item => item.id)).size !== products.length) {
+            throw new Error("Search results changed. Please retry.");
+          }
+        }
+        payload = {...first, products, page:requestedPage};
       }
       if (!payload.ok || !Array.isArray(payload.products)) throw new Error("Search failed.");
       if (controller.signal.aborted || request !== searchRequest.current) return;
@@ -438,6 +459,15 @@ export default function ProductSearch({
     void loadProducts("", 1);
     return () => { ++searchRequest.current; searchAbort.current?.abort(); searchAbort.current = null; pendingSearchKey.current = null; };
   }, [loadProducts]);
+
+  useEffect(() => {
+    const previous = requestedSearch.current;
+    if (!previous || previous.size === searchSize) return;
+    // Keep the first previously visible result on the new page, even when
+    // the queue is cleared via bulk controls or a price-filter change.
+    const nextPage = Math.floor((previous.page - 1) * previous.size / searchSize) + 1;
+    void loadProducts(previous.query, nextPage, previous.onlyStock, previous.filter, previous.campaign, previous.subdealer, searchSize);
+  }, [searchSize, loadProducts]);
 
   const detailBarcode = detailProduct?.barcode;
   const availableBranches = stock?.branches?.filter(item => (item.quantity ?? 0) > 0) ?? [];
@@ -512,12 +542,12 @@ export default function ProductSearch({
     return () => { current = false; controller.abort(); };
   }, [inventoryEnabled, detailBarcode, serialBranch]);
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const totalPages = Math.max(1, Math.ceil(total / searchSize));
   const queueTotalPages = Math.max(1, Math.ceil(queue.length / pageSize));
   const visibleQueuePage = Math.min(queuePage, queueTotalPages);
   const queueRows = queue.slice((visibleQueuePage - 1) * pageSize, visibleQueuePage * pageSize);
-  const firstResult = total ? (page - 1) * pageSize + 1 : 0;
-  const lastResult = Math.min(page * pageSize, total);
+  const firstResult = total ? (page - 1) * searchSize + 1 : 0;
+  const lastResult = Math.min(page * searchSize, total);
   const currentMemo = memoInfo(activeProduct);
   const detailMemo = memoInfo(detailProduct);
   const detailUnitOnly = detailProduct?.unit_only_offer ?? null;
@@ -802,7 +832,7 @@ export default function ProductSearch({
     return url ? url + (url.includes("?") ? "&" : "?") + "refresh=" + logoVersion : undefined;
   }
 
-  const matchesCurrentSearch = lastSearchKey === productSearchKey(term, 1, inStock, memoFilter, campaign, showSubdealer);
+  const matchesCurrentSearch = lastSearchKey === productSearchKey(term, 1, inStock, memoFilter, campaign, showSubdealer, searchSize);
   const submittingSearch = loading && matchesCurrentSearch;
   const currentBranchLabel = branchName || ({ CAU: "Cauayan", ILA: "Ilagan", STG: "Santiago", TUG: "Tuguegarao" } as Record<string, string>)[branchCode.toUpperCase()] || branchCode;
   const visibleBrands = [...new Set(results.map(item => String(item.brand || "").trim()).filter(Boolean))]
@@ -893,7 +923,7 @@ export default function ProductSearch({
         </nav>
       </section>}
 
-      <div className="legacy-search-workflow ptg-print-hide">
+      <div className={"legacy-search-workflow ptg-print-hide" + (hasQueuedProducts ? "" : " legacy-empty-queue-workflow")}>
         <section className="legacy-search-card">
           <h2>Select Product</h2>
           <div className="legacy-search-fields">
@@ -988,7 +1018,7 @@ export default function ProductSearch({
                 <td className="ptg-tag-this-amount"><span className="ptg-search-offer-amount">{peso(priceNow(product))}</span></td>
                 <td><span className={"legacy-status-pill " + (displayStatus(product) === "YES" ? "eligible" : "")}>{displayStatus(product)}</span></td>
               </tr>) : searchFailed ? <tr><td colSpan={7} className="legacy-empty-row">Search failed. Please retry.</td></tr> : <tr><td colSpan={7} className="legacy-empty-row">No products found.</td></tr>}
-              <BlankRows used={Math.max(1, results.length)} columns={7} />
+              <BlankRows used={Math.max(1, results.length)} columns={7} capacity={searchSize} />
             </tbody>
           </table>
         </div>
@@ -996,7 +1026,7 @@ export default function ProductSearch({
         <Pagination page={page} totalPages={totalPages} label="Product results" busy={loading} onPage={next => void loadProducts(searchQuery, next, inStock, memoFilter, campaign, showSubdealer)} />
       </section>
 
-      <section className="legacy-queue-panel ptg-print-hide">
+      {hasQueuedProducts && <section className="legacy-queue-panel ptg-print-hide">
         <h2>Selected Products / Print Queue</h2>
         <div className="ptg-batch-toolbar">
           <label><input type="checkbox" checked={batchPlannerEnabled} onChange={event => {
@@ -1079,7 +1109,7 @@ export default function ProductSearch({
         </div>
         <Pagination page={visibleQueuePage} totalPages={queueTotalPages} label="Print queue" onPage={setQueuePage} />
         <div className="legacy-queue-footer"><strong>Selected: {queue.length} product(s)</strong><button type="button" onClick={() => { setQueue([]); setQueuePage(1); setActiveProduct(null); }}>▤ CLEAR ALL</button></div>
-      </section>
+      </section>}
 
       <section id="print-price-tags" className="legacy-preview-panel">
         <div className="legacy-preview-heading">
@@ -1454,6 +1484,7 @@ export default function ProductSearch({
         .legacy-branch-tools a,.legacy-branch-tools button{display:inline-flex;align-items:center;min-height:24px;padding:0 9px;border:1px solid #2465c3;border-radius:4px;background:#fff;color:#124a9c;font-size:9px;font-weight:700;text-decoration:none}
         .legacy-branch-tools button:disabled{border-color:#d5dae2;color:#999;background:#f6f7f9}
         .legacy-search-workflow{--ptg-results-header-blue:#0647a7;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);grid-template-areas:"search print" "results results" "queue queue";gap:10px}
+        .legacy-search-workflow.legacy-empty-queue-workflow{grid-template-areas:"search print" "results results"}
         .legacy-search-card{grid-area:search}
         .legacy-results-panel{grid-area:results}
         .legacy-queue-panel{grid-area:queue}
@@ -1562,7 +1593,7 @@ export default function ProductSearch({
         .legacy-tag-header-with-promo img{width:78%;object-position:left center}
         .legacy-tag-header-with-promo img.legacy-tag-promo{inset:0 0 0 auto;width:20%;object-position:right center}
         .legacy-tag-footer{grid-column:1/10;grid-row:28/34}
-        @media(max-width:1050px){.legacy-search-workflow{grid-template-columns:minmax(0,1fr);grid-template-areas:"search" "results" "queue" "print"}}
+        @media(max-width:1050px){.legacy-search-workflow{grid-template-columns:minmax(0,1fr);grid-template-areas:"search" "results" "queue" "print"}.legacy-search-workflow.legacy-empty-queue-workflow{grid-template-areas:"search" "results" "print"}}
         /* Display-only: let the available PTG pane width drive the layout, not
            the outer Branchline Workspace window (which has its own sidebar). */
         @media screen {
@@ -1603,6 +1634,7 @@ export default function ProductSearch({
         }
         @container (max-width:1020px){
           .legacy-search-workflow{grid-template-columns:minmax(0,1fr);grid-template-areas:"search" "results" "queue" "print"}
+          .legacy-search-workflow.legacy-empty-queue-workflow{grid-template-areas:"search" "results" "print"}
         }
         @media screen and (max-width:600px){
           .legacy-ptg-main{width:calc(100% - 20px)}
