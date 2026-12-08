@@ -14,7 +14,7 @@ Replacement platform for the First Megasaver Price Tag Generator.
 ## Product details
 
 - **Inventory quantity** opens stock by branch. The count stays visible at the top of Product Details without the stock source label.
-- **Visible price timeline** and, when enabled, **Central promotion registry** appear only for System Admins. The normal price checks, product details and stock count are still available to branch users.
+- **Product details** retains the normal price checks and stock count. Open the stock count to see branch codes, names and quantities, with serial drill-down where available.
 
 ## Local development
 

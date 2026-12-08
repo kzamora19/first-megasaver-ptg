@@ -14,7 +14,7 @@ import { reviewOfferConflicts, reviewInstallments } from "@/lib/ptg/price-confli
 import { summarizePrintQueue } from "@/lib/ptg/print-queue-checks.mjs";
 import { compareInstalledTags,type InstalledTagReview } from "@/lib/ptg/installed-tag-review.mjs";
 import DisplayTagTracker, { displayTagTrackingEnabled } from "@/components/display-tag-tracker";
-import { visibleOffersForBarcode, memoEntriesForOffer, visiblePriceTimeline, visibleDailyPriceChanges, collectVisibleOfferPages } from "@/lib/ptg/offer-comparison.mjs";
+import { visibleOffersForBarcode, memoEntriesForOffer, visibleDailyPriceChanges, collectVisibleOfferPages } from "@/lib/ptg/offer-comparison.mjs";
 import { reviewPrintQueue } from "@/lib/ptg/print-preflight.mjs";
 import { appendVisibleBrandOffers } from "@/lib/ptg/queue-selection.mjs";
 import { groupedPrintPlan, expandedPrintBatch, normalizePrintCopies } from "@/lib/ptg/print-batches.mjs";
@@ -249,7 +249,6 @@ export default function ProductSearch({
   demoProducts?: readonly Product[];
 }) {
   const demo = demoProducts !== undefined;
-  const isSystemAdmin = systemRole === "SYSTEM_ADMIN";
   useEffect(() => {
     if (window.location.hash === "#print-price-tags") {
       document.getElementById("print-price-tags")?.scrollIntoView();
@@ -274,10 +273,6 @@ export default function ProductSearch({
   const [bulkBrand, setBulkBrand] = useState("");
   const [priceChangeView,setPriceChangeView]=useState<"newToday"|"expiringToday"|"expiringTomorrow"|"conflicts"|"replacements">("newToday");
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
-  const [registryOffers,setRegistryOffers]=useState<{offer_id:string;campaign:string;source_file:string;source_page:number;tag_price:number|null;cash_price?:number|null;valid_from:string;valid_to:string;price_conflict:boolean}[]>([]);
-  const [registryMessage,setRegistryMessage]=useState("");
-  const registryPreview=isSystemAdmin && process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ==="true" && !demo;
-  const centralQueueEnabled=process.env.NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE==="true"&&registryPreview;
   const [registryBusy,setRegistryBusy]=useState(false);
   const registryLock=useRef(false);
   const queueRef=useRef(queue);queueRef.current=queue;
@@ -446,18 +441,6 @@ export default function ProductSearch({
 
   const detailBarcode = detailProduct?.barcode;
   const availableBranches = stock?.branches?.filter(item => (item.quantity ?? 0) > 0) ?? [];
-  useEffect(()=>{
-    setRegistryOffers([]);setRegistryMessage("");
-    if(!registryPreview||!usesEdgeData||!detailBarcode)return;
-    const controller=new AbortController();let active=true;
-    setRegistryMessage("Checking central promotion candidates…");
-    const timer=setTimeout(()=>controller.abort(),20000);
-    void invokePtgData("ptg-products",{action:"registry-candidates",barcode:detailBarcode,branchCode},controller.signal)
-      .then(data=>{if(!active)return;const offers=Array.isArray(data.offers)?data.offers:[];setRegistryOffers(offers as typeof registryOffers);setRegistryMessage(offers.length?"Central registry candidates found. Select a source explicitly; legacy prices are not automatically replaced.":"No active central offer for this exact barcode and branch.");})
-      .catch(()=>{if(active)setRegistryMessage("Central registry could not be checked. Existing PTG price is unchanged.");})
-      .finally(()=>clearTimeout(timer));
-    return ()=>{active=false;clearTimeout(timer);controller.abort();};
-  },[detailBarcode,registryPreview,branchCode]);
   useEffect(() => {
     if (!inventoryEnabled || !detailBarcode || showBranchStock) return;
     let current = true;
@@ -573,20 +556,6 @@ export default function ProductSearch({
       throw Error("Central offer could not be verified.");
     if(product.registry_payment_profile&&product.registry_payment_profile!=="verified_payday_tag_this_v1")throw Error("Unsupported central payment-term profile.");
     return {...product,registry_branch_code:data.branchCode as string};
-  }
-  async function addCentralOffer(offerId:string){
-    if(!centralQueueEnabled||!detailProduct||registryLock.current)return;
-    registryLock.current=true;setRegistryBusy(true);
-    const snapshot=queueRef.current,barcode=detailProduct.barcode;
-    try{
-      const product=await centralProduct(offerId,barcode,branchCode);
-      if(queueRef.current!==snapshot)throw Error("Queue changed. Review the central offer again.");
-      if(snapshot.some(item=>item.barcode===barcode&&item.id!==product.id))throw Error("Remove the other queued price for this barcode before selecting a central offer.");
-      toggleProduct(product,true);
-      setRegistryMessage("Verified central offer added to the print queue.");
-      setDetailProduct(null);
-    }catch(error){setRegistryMessage(error instanceof Error?error.message:"Central offer could not be added.");}
-    finally{registryLock.current=false;setRegistryBusy(false);}
   }
   async function verifyCentralQueue(products:Product[]){
     const unique=new Map(products.filter(p=>p.registry_offer_id).map(p=>[p.registry_offer_id!,p]));
@@ -1258,13 +1227,13 @@ export default function ProductSearch({
         </> : showBranchStock ? <>
           <p><button type="button" className="legacy-product-detail-link" onClick={() => setShowBranchStock(false)}>← Product details</button></p>
           {availableBranches.length ? <table className="legacy-product-installment-table">
-            <thead><tr><th>Branch code</th><th>Branch name</th><th>Qty</th><th>Reported (PH time)</th></tr></thead>
+            <thead><tr><th>Branch code</th><th>Branch name</th><th>Qty</th></tr></thead>
             <tbody>{availableBranches.map(item => <tr key={item.code}><td>{item.locationCode ?? "—"}</td><td>{item.name}</td><td>
               {item.canViewSerials && (systemRole === "SYSTEM_ADMIN" || item.serialized)
                 ? <button type="button" className="legacy-product-detail-link" aria-label={item.name + ": " + item.quantity + " units. Show serial numbers"}
                     onClick={() => { setSerials(null); setSerialMessage(""); setSerialPage(1); setSerialBranch(item); }}>{item.quantity}</button>
                 : item.quantity}
-            </td><td>{item.reportedAt ? new Date(item.reportedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "—"}</td></tr>)}</tbody>
+            </td></tr>)}</tbody>
           </table> : <p>{stock?.branches ? "No locations have available stock." : "Branch quantities are unavailable."}</p>}
         </> : <>
         {salesInsightsEnabled && <section className="ptg-product-insights ptg-print-hide" aria-label="Sales Tracker product insights">
@@ -1310,24 +1279,6 @@ export default function ProductSearch({
             comparisonPartial ? "Only the first 50 searchable offer rows were checked; results may be incomplete." :
             "Currently searchable same-barcode offers checked. Older replaced memo prices are not included."}
         </p>}
-        {isSystemAdmin && (() => {
-          const visible=visibleOffersForBarcode(detailProduct,[...results,...comparableOffers],queue,{includeSubdealer:canSeeSubdealer&&showSubdealer});
-          const timeline=visiblePriceTimeline(visible,philippineToday());
-          return <details className="ptg-price-checks"><summary>Visible price timeline</summary>
-            <p>Currently loaded authorized offers only. Dates do not establish priority, approval or a complete price history. Prices in the queue are unchanged.</p>
-            <div style={{overflowX:"auto"}}><table className="legacy-product-installment-table"><thead><tr><th>Offer</th><th>Starts</th><th>Ends</th><th>Date status</th><th>Tag price</th></tr></thead><tbody>
-              {timeline.map((row,index)=><tr key={row.id+":"+index}><td>{row.campaign}</td><td>{row.start||"—"}</td><td>{row.end||"—"}</td><td>{row.status}{row.early?" · Early print only":""}</td><td>{row.price===null?"Unavailable":peso(row.price)}</td></tr>)}
-            </tbody></table></div>
-          </details>;
-        })()}
-        {registryPreview&&<section className="ptg-price-checks" aria-label="Central promotion registry preview"><strong>Central promotion registry</strong>
-          <p role="status">{registryMessage}</p>
-          {registryOffers.map(o=><div key={o.offer_id}><strong>{o.campaign||"Promotion"} · {o.tag_price===null?"Tag price not available":peso(o.tag_price)}</strong>
-            {canSeeCashPrice&&o.cash_price!=null&&<> · Cash {peso(o.cash_price)}</>}
-            <p>{new Date(o.valid_from+"T00:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"})} to {new Date(o.valid_to+"T00:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"})} · {o.source_file}, page {o.source_page}</p>
-            {o.price_conflict&&<p role="alert">Competing active offers: review required. Do not substitute a price automatically.</p>}
-            {centralQueueEnabled&&<button type="button" disabled={registryBusy||savingPdf||o.price_conflict||!(Number(o.tag_price)>0)} onClick={()=>void addCentralOffer(o.offer_id)}>Add verified central offer to queue</button>}</div>)}
-        </section>}
         <dl className="legacy-product-details">
           <dt>Brand</dt><dd>{detailProduct.brand || "—"}</dd>
           <dt>Full description</dt><dd>{detailProduct.description || detailProduct.model || "—"}</dd>

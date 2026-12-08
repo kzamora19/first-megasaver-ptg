@@ -30,35 +30,45 @@ const host="http://127.0.0.1:4173",staging="https://example.supabase.co",url=hos
    else if(action==="registry-branches")payload.branches=[{branch_code:branch,branch_name:"Test Branch"}];
    else if(action==="search"||action==="comparable-offers")payload={ok:true,products:[product],page:1,total:1};
    else if(action==="registry-candidates")payload.offers=[];
-   else if(action==="inventory")payload={ok:true,quantity:7,scope:"MACSBE quantity snapshots",branches:[{code:branch,name:"Test Branch",quantity:7,serialized:false}]};
+   else if(action==="inventory"&&body.include_serials)payload.serials=[{serial:"SYNTHETIC-SERIAL",branch,receivedOn:date}];
+   else if(action==="inventory")payload={ok:true,quantity:7,scope:"MACSBE quantity snapshots",branches:[{code:branch,locationCode:branch,name:"Test Branch",quantity:7,serialized:false,canViewSerials:true,reportedAt:`${date}T12:29:52+08:00`}]};
    return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});
   });
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));page.on("dialog",d=>d.accept());
   if(process.argv.includes("--product-details")){
    for(const testRole of ["SYSTEM_ADMIN","BRANCH_ADMIN","BRANCH_USER"]){
     role=testRole;
-    const start=calls.length,admin=role==="SYSTEM_ADMIN";
+    const start=calls.length;
     await page.goto(host+"/first-megasaver-ptg/products/");
     await page.getByRole("button",{name:"View product details for "+product.model}).click();
     const details=page.getByRole("dialog",{name:"Product details"});
     const quantity=details.getByRole("button",{name:"7 units. Show stock by branch"});
     await quantity.waitFor();
     await details.getByText("Currently searchable same-barcode offers checked.",{exact:false}).waitFor();
-    assert.equal(await details.getByText("Visible price timeline",{exact:true}).count(),Number(admin));
-    assert.equal(await details.getByRole("region",{name:"Central promotion registry preview"}).count(),Number(admin));
-    if(admin)await details.getByText(/No active central offer/).waitFor();
-    assert.equal(calls.slice(start).filter(c=>c.action==="registry-candidates").length,Number(admin));
+    assert.equal(await details.getByText("Visible price timeline",{exact:true}).count(),0);
+    assert.equal(await details.getByText("Central promotion registry",{exact:true}).count(),0);
     assert.equal(await details.getByText("MACSBE quantity snapshots").count(),0);
     assert.equal(await details.getByRole("region",{name:"Price review warnings"}).isVisible(),true);
     const size=await quantity.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)/parseFloat(getComputedStyle(el.parentElement).fontSize));
     assert.ok(size>=1.25,"Quantity must be at least 25% larger than its label");
     await quantity.click();
     const stock=page.getByRole("dialog",{name:"Stock by branch"});
-    await stock.getByRole("cell",{name:"Test Branch"}).waitFor();
+    await stock.getByRole("cell",{name:"Test Branch",exact:true}).waitFor();
+    assert.deepEqual(await stock.getByRole("columnheader").allTextContents(),["Branch code","Branch name","Qty"]);
+    assert.deepEqual(await stock.getByRole("cell").allTextContents(),[branch,"Test Branch","7"]);
+    const serialLink=stock.getByRole("button",{name:"Test Branch: 7 units. Show serial numbers"});
+    if(role==="SYSTEM_ADMIN"){
+     await serialLink.click();
+     const serials=page.getByRole("dialog",{name:"Available serial numbers"});
+     await serials.getByRole("cell",{name:"SYNTHETIC-SERIAL"}).waitFor();
+     await serials.getByRole("button",{name:"← Stock by branch"}).click();
+     await stock.waitFor();
+    }else assert.equal(await serialLink.count(),0);
+    assert.equal(calls.slice(start).filter(c=>c.action==="registry-candidates").length,0);
     assert.equal(await stock.getByText("MACSBE quantity snapshots").count(),0);
    }
    assert.deepEqual(errors,[]);
-   console.log("PASS: PTG detail panels, registry request, and clickable stock quantity across three roles.");
+   console.log("PASS: PTG detail panels removed and stock table reduced to three columns across three roles.");
    return;
   }
   const studio=page.getByRole("navigation",{name:"MegaPost tools"});
