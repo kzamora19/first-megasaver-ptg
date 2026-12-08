@@ -285,6 +285,7 @@ export default function ProductSearch({
   const [campaigns, setCampaigns] = useState<string[]>([]);
   const [campaign, setCampaign] = useState("");
   const [stock, setStock] = useState<StockInfo | null>(null);
+  const [searchStock, setSearchStock] = useState<{ rows: Product[]; quantities: Record<string, number | null> }>({ rows: [], quantities: {} });
   const [stockMessage, setStockMessage] = useState("");
   const [comparableOffers, setComparableOffers] = useState<Product[]>([]);
   const [comparisonLoading, setComparisonLoading] = useState(false);
@@ -469,6 +470,29 @@ export default function ProductSearch({
     void loadProducts(previous.query, nextPage, previous.onlyStock, previous.filter, previous.campaign, previous.subdealer, searchSize);
   }, [searchSize, loadProducts]);
 
+  // Fetch only visible, distinct barcodes, after search results render. Keep
+  // the existing authorized inventory endpoint and limit concurrent reads.
+  useEffect(() => {
+    if (!inventoryEnabled || !results.length) return;
+    const controller = new AbortController();
+    const barcodes = [...new Set(results.map(product => product.barcode).filter(Boolean))];
+    setSearchStock({ rows: results, quantities: {} });
+    let next = 0;
+    const worker = async () => {
+      while (!controller.signal.aborted && next < barcodes.length) {
+        const barcode = barcodes[next++];
+        let quantity: number | null = null;
+        try {
+          const value = await invokePtgData("ptg-products", { action: "inventory", barcode }, controller.signal) as StockInfo;
+          if (typeof value.quantity === "number" && Number.isFinite(value.quantity) && value.quantity >= 0) quantity = value.quantity;
+        } catch { /* Unavailable is not zero. */ }
+        if (!controller.signal.aborted) setSearchStock(previous => previous.rows === results
+          ? { rows: results, quantities: { ...previous.quantities, [barcode]: quantity } } : previous);
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(3, barcodes.length) }, worker));
+    return () => controller.abort();
+  }, [inventoryEnabled, results]);
   const detailBarcode = detailProduct?.barcode;
   const availableBranches = stock?.branches?.filter(item => (item.quantity ?? 0) > 0) ?? [];
   const showOwnBranchStock = Boolean(branchCode) && (systemRole === "BRANCH_ADMIN" || systemRole === "BRANCH_USER");
@@ -476,14 +500,14 @@ export default function ProductSearch({
   const ownBranchLabel = branchName.trim() || ownBranchStock?.name || branchCode;
   const ownBranchQuantity = ownBranchStock?.quantity;
   useEffect(() => {
-    if (!inventoryEnabled || !detailBarcode || showBranchStock) return;
+    if (!inventoryEnabled || !detailBarcode) return;
     let current = true;
     const controller=new AbortController();
     void invokePtgData("ptg-products", { action: "inventory", barcode: detailBarcode },controller.signal)
       .then(value => { if (current) setStock(value as StockInfo); })
       .catch(error => { if (current) setStockMessage(error instanceof Error ? error.message : "Inventory unavailable."); });
     return () => { current = false;controller.abort(); };
-  }, [inventoryEnabled, detailBarcode, showBranchStock]);
+  }, [inventoryEnabled, detailBarcode]);
 
   useEffect(() => {
     if (!salesInsightsEnabled || !detailBarcode) {
@@ -561,6 +585,16 @@ export default function ProductSearch({
       setSerials(null);
       setSerialMessage("");
     }
+    setActiveProduct(product);
+    setDetailProduct(product);
+  }
+  function openSearchStock(product: Product) {
+    setStock(null);
+    setStockMessage("");
+    setSerialBranch(null);
+    setSerials(null);
+    setSerialMessage("");
+    setShowBranchStock(true);
     setActiveProduct(product);
     setDetailProduct(product);
   }
@@ -1003,10 +1037,10 @@ export default function ProductSearch({
           <table className="legacy-products-table legacy-search-results-table">
             <thead><tr>
               <th><input type="checkbox" aria-label="Select all visible products" checked={results.length > 0 && results.every(item => queue.some(queued => queued.id === item.id))} onChange={event => toggleVisible(event.target.checked)} /></th>
-              <th>Barcode</th><th>Brand</th><th>Model</th><th>SRP</th><th>TAG THIS</th><th>Status</th>
+              <th>Barcode</th><th>Brand</th><th>Model</th><th>SRP</th><th>TAG THIS</th>{inventoryEnabled && <th className="ptg-available-qty">Available Qty</th>}<th>Status</th>
             </tr></thead>
             <tbody>
-              {loading && !results.length ? <tr><td colSpan={7} className="legacy-empty-row">Loading products…</td></tr> : results.length ? results.map(product => <tr key={product.id}
+              {loading && !results.length ? <tr><td colSpan={inventoryEnabled ? 8 : 7} className="legacy-empty-row">Loading products…</td></tr> : results.length ? results.map(product => <tr key={product.id}
                 className={product.campaign === "SUBDEALER" ? "ptg-search-subdealer" : product.campaign ? "ptg-search-promo" : undefined} onClick={event => {
                 if (!(event.target as HTMLElement).closest("input,button,select")) setActiveProduct(product);
               }}>
@@ -1016,9 +1050,13 @@ export default function ProductSearch({
                   onClick={() => openProductDetails(product)}>{modelLabel(product)}</button><SearchOfferLabel product={product} /></td>
                 <td className="ptg-srp-amount"><span className="ptg-search-offer-amount">{peso(product.srp)}</span></td>
                 <td className="ptg-tag-this-amount"><span className="ptg-search-offer-amount">{peso(priceNow(product))}</span></td>
+                {inventoryEnabled && <td className="ptg-available-qty">{searchStock.rows === results && typeof searchStock.quantities[product.barcode] === "number"
+                  ? <button type="button" className="legacy-product-detail-link" aria-haspopup="dialog" aria-label={searchStock.quantities[product.barcode] + " units. Show stock by branch for " + (product.model || product.barcode)}
+                    onClick={() => openSearchStock(product)}>{searchStock.quantities[product.barcode]?.toLocaleString("en-PH")}</button>
+                  : <span title={searchStock.rows === results && searchStock.quantities[product.barcode] === null ? "Inventory unavailable" : "Loading inventory"}>{searchStock.rows === results && searchStock.quantities[product.barcode] === null ? "—" : "…"}</span>}</td>}
                 <td><span className={"legacy-status-pill " + (displayStatus(product) === "YES" ? "eligible" : "")}>{displayStatus(product)}</span></td>
-              </tr>) : searchFailed ? <tr><td colSpan={7} className="legacy-empty-row">Search failed. Please retry.</td></tr> : <tr><td colSpan={7} className="legacy-empty-row">No products found.</td></tr>}
-              <BlankRows used={Math.max(1, results.length)} columns={7} capacity={searchSize} />
+              </tr>) : searchFailed ? <tr><td colSpan={inventoryEnabled ? 8 : 7} className="legacy-empty-row">Search failed. Please retry.</td></tr> : <tr><td colSpan={inventoryEnabled ? 8 : 7} className="legacy-empty-row">No products found.</td></tr>}
+              <BlankRows used={Math.max(1, results.length)} columns={inventoryEnabled ? 8 : 7} capacity={searchSize} />
             </tbody>
           </table>
         </div>
@@ -1285,7 +1323,7 @@ export default function ProductSearch({
                     onClick={() => openBranchSerials(item)}>{item.quantity}</button>
                 : item.quantity}
             </td></tr>)}</tbody>
-          </table> : <p>{stock?.branches ? "No locations have available stock." : "Branch quantities are unavailable."}</p>}
+          </table> : <p>{stock?.branches ? "No locations have available stock." : stockMessage || (stock ? "Branch quantities are unavailable." : "Loading inventory…")}</p>}
         </> : <>
         {salesInsightsEnabled && <section className="ptg-product-insights ptg-print-hide" aria-label="Sales Tracker product insights">
           <strong>Sales Tracker · Product insights</strong>
@@ -1532,6 +1570,12 @@ export default function ProductSearch({
         .legacy-results-panel .legacy-search-results-table th:nth-child(5),
         .legacy-results-panel .legacy-search-results-table th:nth-child(6){width:17%}
         .legacy-results-panel .legacy-search-results-table th:nth-child(7){width:8%}
+        .legacy-results-panel .legacy-search-results-table:has(.ptg-available-qty) th:nth-child(4){width:27%}
+        .legacy-results-panel .legacy-search-results-table:has(.ptg-available-qty) th:nth-child(5),
+        .legacy-results-panel .legacy-search-results-table:has(.ptg-available-qty) th:nth-child(6){width:15%}
+        .legacy-results-panel .legacy-search-results-table:has(.ptg-available-qty) th:nth-child(8){width:8%}
+        .legacy-search-results-table .ptg-available-qty{text-align:center;font-variant-numeric:tabular-nums}
+        .legacy-search-results-table .ptg-available-qty button{font-weight:800;text-decoration:underline}
         .legacy-products-table td{height:38px;padding:4px 6px;border-bottom:1px solid #d6d6d6;color:#143d75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .legacy-products-table td:nth-child(4),.legacy-products-table .legacy-product-detail-link{white-space:normal;overflow-wrap:anywhere}
         .legacy-results-panel .legacy-search-results-table :is(td:nth-child(5),td:nth-child(6)){white-space:nowrap}
