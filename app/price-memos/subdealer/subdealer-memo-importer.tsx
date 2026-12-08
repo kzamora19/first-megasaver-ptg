@@ -9,7 +9,7 @@ type Entry = { id: number; fileName: string; preview?: SubdealerPreview; error?:
 type ImportResult = { ok?: boolean; summary?: { skipped?: boolean; duplicate?: boolean; totalProducts?: number }; message?: string };
 
 // For SUBCON-86 and SUB2026-327, the final number is the memo sequence.
-// Higher sequence numbers supersede lower ones, regardless of PDF period or upload order.
+// Higher sequence numbers resolve conflicts within the same effective start date.
 const memoSequence = (memoId: string) => Number(memoId.match(/-(\d+)$/)?.[1] ?? 0);
 
 export default function SubdealerMemoImporter() {
@@ -37,15 +37,15 @@ export default function SubdealerMemoImporter() {
             state: "REVIEW" });
         }
       }
-      // Different memo IDs with the same numeric sequence cannot be ranked.
-      // Higher/lower sequences are automatically resolved at import, even when
-      // their selling periods overlap or share the same start date.
+      // Equal sequences on different effective dates are independent.
+      // Within the same effective start date, distinct memo IDs with equal
+      // sequences require manual review.
       const seen = new Map<string, { memoId: string; fileName: string; entry: Entry }>();
       for (const entry of next) {
         const preview = entry.preview;
         if (!preview) continue;
         for (const product of preview.products) {
-          const key = product.barcode.replace(/^0+(?=\d)/, "") + ":" + memoSequence(preview.memoId);
+          const key = preview.period.slice(0, 10) + ":" + product.barcode.replace(/^0+(?=\d)/, "") + ":" + memoSequence(preview.memoId);
           const prior = seen.get(key);
           if (prior && prior.memoId !== preview.memoId) {
             entry.preview!.issues.push("Equal memo sequence for barcode " + product.barcode +
@@ -70,14 +70,14 @@ export default function SubdealerMemoImporter() {
 
   async function importReady() {
     if (!usesEdgeData || busy) return;
-    // Import ascending by memo sequence so the highest ID wins, irrespective
-    // of the PDF selling dates or the file-selection order.
+    // Import ascending by memo sequence within each effective start date.
     const pending = entries.filter(item => item.state === "READY" && item.preview)
-      .sort((a, b) => memoSequence(a.preview!.memoId) - memoSequence(b.preview!.memoId)
+      .sort((a, b) => a.preview!.period.slice(0, 10).localeCompare(b.preview!.period.slice(0, 10))
+        || memoSequence(a.preview!.memoId) - memoSequence(b.preview!.memoId)
         || a.preview!.memoId.localeCompare(b.preview!.memoId));
     if (!pending.length) return;
     if (duplicateAction === "REPLACE" &&
-        !window.confirm("Replace matching memo numbers and their existing products?")) return;
+        !window.confirm("Replace matching memo numbers for the same effective start date? Historical periods are preserved.")) return;
     setBusy(true);
     let imported = 0, skipped = 0, failed = 0;
     try {
