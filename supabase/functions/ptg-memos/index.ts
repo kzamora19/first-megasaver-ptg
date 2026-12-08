@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { subdealerImportFailure } from "./subdealer-import-failure.mjs";
 
 const projectUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceKey = Deno.env.get("SUPABASE_SECRET_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -454,6 +455,10 @@ Deno.serve(async request => {
     if (isPromotionPdf && error?.code === "42501") return respond(origin, fail("System Admin authorization is required."), 403);
     if (isPromotionPdf && ["22023", "22007", "22008"].includes(error?.code ?? "")) {
       return respond(origin, fail("The PDF memo failed backend validation. Review dates, identifiers and prices."), 400);
+    }
+    if (isSubdealer && error) {
+      const diagnostic = subdealerImportFailure(error);
+      return respond(origin, fail(diagnostic.message), diagnostic.status);
     }
     if (error) return respond(origin, fail("Price memo import failed. The existing memo was not changed."), 500);
     const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number; addedProducts?: number };
