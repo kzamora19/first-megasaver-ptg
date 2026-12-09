@@ -1,0 +1,28 @@
+name: Unified memo receipts (DISPOSABLE DATABASE ONLY)
+on:
+  pull_request:
+    paths:
+      - 'supabase/unified-memo-receipts-candidate.sql'
+      - 'supabase/tests/unified-memo-receipts*'
+      - 'supabase/functions/ptg-memos/index.ts'
+      - '.github/workflows/unified-memo-receipts.yml'
+permissions:
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: memo_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: psql -h 127.0.0.1 -U postgres -d memo_test -v ON_ERROR_STOP=1 -f supabase/tests/official-catalog-receipts-fixture.sql -f supabase/tests/unified-memo-receipts-fixture.sql -f supabase/unified-memo-receipts-candidate.sql -f supabase/unified-memo-receipts-candidate.sql -f supabase/tests/unified-memo-receipts.test.sql

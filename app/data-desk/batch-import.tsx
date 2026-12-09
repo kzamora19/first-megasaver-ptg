@@ -226,6 +226,11 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles 
         if(capability?.version!==1||capability.receipt_parts!==25)
           throw Error("Branchline catalog receipt service is not ready. No import steps started.");
       }
+      if(review.jobs.some(job=>job.ptg?.body.action==="import-reviewed")){
+        const result=await invokePtgData("ptg-memos",{action:"memo-capability"});
+        const capability=result.capability as {version?:number;skip_only?:boolean}|undefined;
+        if(capability?.version!==1||capability.skip_only!==true)throw Error("Reviewed memo receipt unavailable. No import steps started.");
+      }
       const recovered = await prepareBatchSalesRecovery(engine, review.jobs, async (name, params) => {
         const client = await authorizeSales();
         return client.rpc(name, params);
@@ -259,6 +264,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles 
                 throw Error("Branchline catalog receipt could not be verified.");
               return {state:"saved",detail:(receipt.recovered?"Recovered":"Committed")+" receipt "+receipt.receiptId};
             }
+            if(job.ptg.body.action==="import-reviewed"&&typeof (result.receipt as {receiptId?:string}|undefined)?.receiptId!=="string")throw Error("Memo receipt could not be verified.");
             if (!result.summary) throw new Error("Branchline did not confirm the result.");
             if ((result.summary as { skipped?: boolean }).skipped === true) return { state: "skipped", detail: "Memo identifier already exists. No memo was overwritten; use the individual memo review to compare its contents." };
           } catch (failure) {

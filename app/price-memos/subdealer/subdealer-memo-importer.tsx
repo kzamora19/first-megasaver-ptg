@@ -7,7 +7,7 @@ import { inspectSubdealerPdf, type SubdealerPreview } from "@/lib/ptg/subdealer-
 
 type ImportState = "READY" | "REVIEW" | "IMPORTED" | "SKIPPED" | "FAILED" | "VERIFY";
 type Entry = { id: number; fileName: string; preview?: SubdealerPreview; error?: string; state: ImportState };
-type ImportResult = { ok?: boolean; summary?: { skipped?: boolean; duplicate?: boolean; totalProducts?: number }; message?: string };
+type ImportResult = { receipt?: {receiptId?:string;recovered?:boolean}; ok?: boolean; summary?: { skipped?: boolean; duplicate?: boolean; totalProducts?: number }; message?: string };
 
 // For SUBCON-86 and SUB2026-327, the final number is the memo sequence.
 // Higher sequence numbers resolve conflicts within the same effective start date.
@@ -89,17 +89,19 @@ export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFil
     lock.current=true;setBusy(true);
     let imported = 0, skipped = 0, failed = 0;
     try {
+      if(intakeFiles){if(verifyPtg)await verifyPtg(sessionId);const result=await invokePtgData("ptg-memos",{action:"memo-capability"});if((result.capability as {version?:number}|undefined)?.version!==1)throw Error("Reviewed memo receipt unavailable. No memo was submitted.");}
       for (const entry of pending) {
         const preview = entry.preview!;
         try {
           if(verifyPtg)await verifyPtg(sessionId);
           else if(!sessionId||sessionId!==getPtgAppSessionId())throw Error("Session changed; reopen the importer.");
           const result = await invokePtgData("ptg-memos", {
-            action: "import", importKind: "SUBDEALER_PDF",
+            action: intakeFiles?"import-reviewed":"import", importKind: "SUBDEALER_PDF",
             memoId: preview.memoId, period: preview.period,
             memoType: "MEMO_LIST", sourceFile: preview.fileName,
             duplicateAction, products: preview.products,
           }) as ImportResult;
+          if (intakeFiles&&typeof result.receipt?.receiptId!=="string")throw Error("Memo receipt could not be verified.");
           if (!result.ok || !result.summary || typeof result.summary.skipped!=="boolean" || !Number.isInteger(result.summary.totalProducts)) throw Error(result.message || "Import result could not be confirmed.");
           const state = result.summary?.skipped ? "SKIPPED" : "IMPORTED";
           if (state === "SKIPPED") skipped++; else imported++;
@@ -114,7 +116,7 @@ export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFil
       }
       setMessage("Batch complete: " + imported + " imported, " +
         skipped + " skipped, " + failed + " failed or unconfirmed. Remaining memos were not submitted.");
-    } finally {
+    } catch(error){setMessage(error instanceof Error?error.message:"Import failed.");} finally {
       lock.current=false;setBusy(false);
     }
   }
@@ -176,7 +178,7 @@ export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFil
           <select disabled={busy} value={duplicateAction}
             onChange={event => setDuplicateAction(event.target.value as "SKIP" | "REPLACE")}>
             <option value="SKIP">Skip existing (recommended)</option>
-            <option value="REPLACE">Replace existing memo and products</option>
+            {!intakeFiles&&<option value="REPLACE">Replace existing memo and products</option>}
           </select>
         </label>
         <button type="button" className="admin-button" disabled={busy || uncertain || !ready.length || !usesEdgeData}

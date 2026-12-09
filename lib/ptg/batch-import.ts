@@ -195,7 +195,7 @@ export function buildBatchPlan(
       memoIds.add(id);
       jobs.push({ key: "ptg-memo-" + memoIds.size, label: name + " · " + parsed.products.length + " memo products",
         scope: "Shared PTG price memo", target: "ptg", state: "pending", ptg: { functionName: "ptg-memos",
-          body: { action: "import", memoId: parsed.memoId, period: parsed.period, memoType: parsed.memoType,
+          body: { action: "import-reviewed", memoId: parsed.memoId, period: parsed.period, memoType: parsed.memoType,
             sourceFile: name, duplicateAction: "SKIP", products: parsed.products } } });
     }
   }
@@ -241,7 +241,7 @@ export async function prepareBatchSalesRecovery(engine: Engine, jobs: BatchJob[]
 
 export function canRecoverBatchJob(job:BatchJob){
   return job.state==="verify" && (job.target==="sales"&&!!job.sales ||
-    job.ptg?.functionName==="ptg-products"&&job.ptg.body.action==="master-import-reviewed");
+    job.ptg?.functionName==="ptg-products"&&job.ptg.body.action==="master-import-reviewed" || job.ptg?.functionName==="ptg-memos"&&job.ptg.body.action==="import-reviewed");
 }
 
 export function reopenReceiptJobs(jobs:BatchJob[]){

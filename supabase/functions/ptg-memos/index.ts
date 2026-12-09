@@ -357,7 +357,15 @@ Deno.serve(async request => {
           added:number(meta.added_products),skipped:number(meta.skipped_products),total:number(meta.total_products)};
       }),hasMore:(found ?? []).length>pageSize,nextOffset:offset+events.length});
     }
-    if (requestedAction !== "import") return respond(origin, fail("Unsupported memo operation."), 400);
+    if (requestedAction==="memo-capability"){
+      if(session.role!=="SYSTEM_ADMIN")return respond(origin,fail("System Admin required."),403);
+      const capability=await admin.rpc("ptg_reviewed_memo_capability");
+      if(capability.error||capability.data?.version!==1||capability.data?.skip_only!==true)return respond(origin,fail("Reviewed memo receipt unavailable."),503);
+      return respond(origin,{ok:true,capability:capability.data});
+    }
+    const reviewed=requestedAction==="import-reviewed";
+    if (requestedAction !== "import"&&!reviewed) return respond(origin, fail("Unsupported memo operation."), 400);
+    if(reviewed&&session.role!=="SYSTEM_ADMIN")return respond(origin,fail("System Admin required."),403);
     const memoId = clean(body.memoId, 120);
     const sourceFile = clean(body.sourceFile, 240);
     const memoType = clean(body.memoType, 40).toUpperCase();
@@ -432,6 +440,18 @@ Deno.serve(async request => {
       return respond(origin, fail("One or more product rows contain missing identifiers or invalid prices."), 400);
     }
 
+    if(reviewed){
+      if(action!=="SKIP")return respond(origin,fail("Reviewed memo intake supports SKIP only. Use the original revision review for replacements."),400);
+      if(!isSubdealer&&/^SUB(?:CON-|D?20\d{2}-)/i.test(memoId))return respond(origin,fail("Restricted memo requires Subdealer route."),400);
+      const result=await admin.rpc("ptg_reviewed_memo_receipt",{p_actor:session.userId,p_session:session.id,p_kind:isSubdealer?"subdealer":isPromotionPdf?"promotion":"regular",
+        p_request:{memo_id:memoId,period,source_file:sourceFile,memo_type:memoType,duplicate_action:action,products,campaign,printed_memo_number:printedMemoNumber}});
+      if(result.error){
+        if(isSubdealer){const diagnostic=subdealerImportFailure(result.error);return respond(origin,fail(diagnostic.message),diagnostic.status);}
+        return respond(origin,fail("Reviewed memo was not confirmed. Reconcile the same receipt; do not use a replacement."),result.error.code==="42501"?403:result.error.code==="22023"?400:503);
+      }
+      if(typeof result.data?.receiptId!=="string"||!result.data?.summary)return respond(origin,fail("Memo receipt could not be confirmed."),503);
+      return respond(origin,{ok:true,receipt:{receiptId:result.data.receiptId,recovered:result.data.recovered===true},summary:result.data.summary});
+    }
     const { data, error } = isPromotionPdf
       ? await admin.rpc("ptg_import_named_promotion_pdf", {
           p_memo_id: memoId, p_period: period, p_source_file: sourceFile,

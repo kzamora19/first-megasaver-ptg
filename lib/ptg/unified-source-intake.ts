@@ -20,6 +20,10 @@ export async function reviewIntake(files:File[],cryptoApi=globalThis.crypto):Pro
     }
     const digest=Array.from(new Uint8Array(await cryptoApi.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
     const duplicateOf=seen.get(digest);
+    if(duplicateOf&&restrictedMemoHint(file.name)){
+      const original=rows.find(row=>row.digest===digest&&!row.duplicateOf);
+      if(original)original.route="subdealer";
+    }
     if(!duplicateOf)seen.set(digest,file.name);
     rows.push({file,digest,route:workbook?"workbook":restrictedMemoHint(file.name)?"subdealer":"",duplicateOf});
   }
@@ -31,7 +35,7 @@ export function groupIntake(rows:IntakeRow[]){
     if(row.duplicateOf)continue;
     if(row.error||!row.route||!sourceRoutes.includes(row.route))throw Error("Resolve every source before routing.");
     if(/\.pdf$/i.test(row.file.name)!==(row.route!=="workbook"))throw Error("Source format does not match its selected route.");
-    if(row.route==="promotion"&&restrictedMemoHint(row.file.name))throw Error("Restricted memo must use the Subdealer route.");
+    if(row.route==="promotion"&&rows.some(other=>other.digest===row.digest&&restrictedMemoHint(other.file.name)))throw Error("Restricted memo must use the Subdealer route.");
     groups[row.route].push(row.file);
   }
   if(!Object.values(groups).some(g=>g.length))throw Error("No distinct valid sources selected.");

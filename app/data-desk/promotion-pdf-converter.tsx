@@ -269,6 +269,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales, intakeFi
     setError("");
     let sales: Access | undefined;
     try {
+      if(intakeFiles&&selectedJobs.some(job=>job.ptg)){await verifyPtg(sessionId);const result=await invokePtgData("ptg-memos",{action:"memo-capability"});if((result.capability as {version?:number}|undefined)?.version!==1)throw Error("Reviewed memo receipt unavailable. No import steps started.");}
       await runBatch(selectedJobs, async job => {
         setCurrentJob(job.key);
         await verifyPtg(sessionId);
@@ -279,7 +280,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales, intakeFi
       }, async job => {
         if (job.ptg) {
           try {
-            const result = await invokePtgData(job.ptg.functionName, job.ptg.body);
+            const result = await invokePtgData(job.ptg.functionName, intakeFiles?{...job.ptg.body,action:"import-reviewed"}:job.ptg.body);
+            if(intakeFiles&&typeof (result.receipt as {receiptId?:string}|undefined)?.receiptId!=="string")throw Error("Memo receipt could not be verified.");
             const summary = result.summary as { skipped?: boolean; totalProducts?: number; addedProducts?: number } | undefined;
             if (!summary || !Number.isInteger(summary.totalProducts) || !Number.isInteger(summary.addedProducts) || (summary.addedProducts ?? -1) < 0 || (summary.addedProducts ?? 0) > (summary.totalProducts ?? 0) || Boolean(summary.skipped) !== (summary.addedProducts === 0)) throw new Error("PTG could not confirm its import.");
             const added = summary.addedProducts!;
@@ -303,7 +305,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales, intakeFi
         if (!Number.isInteger(data?.imported) || !Number.isInteger(data?.skipped) || data.imported < 0 || data.skipped < 0 || data.imported + data.skipped !== countJob(job)) throw new Error("Sales Tracker could not confirm its import.");
         return { state: data.imported ? "saved" : "skipped", detail: data.imported + " saved · " + data.skipped + " already present.",resultCounts:{added:data.imported,skipped:data.skipped} };
       }, jobs => setReview(previous => previous ? {...previous,jobs:previous.jobs.map(job => jobs.find(updated => updated.key === job.key) ?? job)} : previous));
-    } finally { busy.current = false; setCurrentJob(""); setProgress(""); setConfirmed(false); }
+    } catch(failure){setError(failure instanceof Error?failure.message:"Unable to confirm promotion imports.");} finally { busy.current = false; setCurrentJob(""); setProgress(""); setConfirmed(false); }
   }
 
   return <main className="ptg-main">
