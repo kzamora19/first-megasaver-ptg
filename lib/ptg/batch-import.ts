@@ -186,7 +186,12 @@ export function buildBatchPlan(
   if (operations.includes("ptg-memos")) {
     if (!memos.length) issues.push({ severity: "ERROR", message: "No supported PTG price memos were selected." });
     const memoIds = new Set<string>();
-    for (const { name, parsed } of memos) {
+    const ordered=[...memos];
+    // Same printed ID: regular before kiosk, then stable source/period order.
+    ordered.sort((a,b)=>a.parsed.memoId.localeCompare(b.parsed.memoId)
+      || Number(a.parsed.memoType==="KIOSK_MEMO_LIST")-Number(b.parsed.memoType==="KIOSK_MEMO_LIST")
+      || a.parsed.period.localeCompare(b.parsed.period)||a.name.localeCompare(b.name));
+    for (const { name, parsed } of ordered) {
       const id = [parsed.memoId, parsed.period, parsed.memoType].join("|").toUpperCase();
       if (memoIds.has(id)) {
         issues.push({ severity: "ERROR", message: "The same memo and period appear twice in this batch.", source_file: name });
@@ -194,7 +199,7 @@ export function buildBatchPlan(
       }
       memoIds.add(id);
       jobs.push({ key: "ptg-memo-" + memoIds.size, label: name + " · " + parsed.products.length + " memo products",
-        scope: "Shared PTG price memo", target: "ptg", state: "pending", ptg: { functionName: "ptg-memos",
+        scope: (parsed.memoType==="KIOSK_MEMO_LIST"?"Kiosk price memo":"Regular price memo")+" · "+parsed.memoId, target: "ptg", state: "pending", ptg: { functionName: "ptg-memos",
           body: { action: "import-reviewed", memoId: parsed.memoId, period: parsed.period, memoType: parsed.memoType,
             sourceFile: name, duplicateAction: "SKIP", products: parsed.products } } });
     }

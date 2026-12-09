@@ -481,7 +481,7 @@ Deno.serve(async request => {
       return respond(origin, fail(diagnostic.message), diagnostic.status);
     }
     if (error) return respond(origin, fail("Price memo import failed. The existing memo was not changed."), 500);
-    const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number; addedProducts?: number };
+    const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number; addedProducts?: number; storedMemoId?: string; printedMemoNumber?: string };
     // PDF imports are audited atomically with their price and campaign writes in the database.
     if (!isPromotionPdf && !result.skipped) {
       await admin.from("security_audit_logs").insert({
@@ -494,6 +494,8 @@ Deno.serve(async request => {
         message: "Shared price memo import completed.",
         metadata: {
           source_file: sourceFile,
+          stored_memo_id: result.storedMemoId ?? memoId,
+          printed_memo_number: result.printedMemoNumber ?? memoId,
           period,
           memo_type: isSubdealer ? "SUBDEALER" : memoType,
           total_products: result.totalProducts,
@@ -508,6 +510,7 @@ Deno.serve(async request => {
       ...(isPromotionPdf ? { addedProducts: result.addedProducts } : {}),
       duplicate: result.duplicate === true,
       totalProducts: result.totalProducts ?? 0,
+      ...(result.storedMemoId ? {storedMemoId:result.storedMemoId,printedMemoNumber:result.printedMemoNumber??memoId,memoType}:{}),
     } });
   } catch {
     return respond(origin, fail("Price memo import service is temporarily unavailable."), 503);

@@ -69,13 +69,16 @@ begin
  v_summary:=jsonb_build_object('skipped',(v_result->>'skipped')::boolean,'duplicate',coalesce((v_result->>'duplicate')::boolean,false),
  'totalProducts',(v_result->>'totalProducts')::integer);
  if p_kind='promotion' then v_summary:=v_summary||jsonb_build_object('addedProducts',(v_result->>'addedProducts')::integer);end if;
+ if p_kind='regular' and v_result ? 'storedMemoId' then
+   v_summary:=v_summary||jsonb_build_object('storedMemoId',v_result->>'storedMemoId','printedMemoNumber',memo,'memoType',typ);
+ end if;
  insert into ptg_recovery_private.memo_receipts(actor_id,request_hash,kind,summary)
  values(p_actor,h,p_kind,v_summary) returning * into receipt;
  -- Promotion writer already audits its own mutation inside this transaction.
  if p_kind<>'promotion' and not (v_summary->>'skipped')::boolean then
   insert into public.security_audit_logs(actor_user_id,branch_id,event_category,action,target_identifier,outcome,message,metadata)
   values(p_actor,null,'PRICE_MEMO','IMPORT',memo,'SUCCESS','Reviewed memo committed with durable receipt.',
-   jsonb_build_object('receipt_id',receipt.receipt_id,'source_file',source,'period',period,'memo_type',case when p_kind='subdealer' then 'SUBDEALER' else typ end,
+   jsonb_build_object('receipt_id',receipt.receipt_id,'stored_memo_id',coalesce(v_result->>'storedMemoId',memo),'printed_memo_number',memo,'source_file',source,'period',period,'memo_type',case when p_kind='subdealer' then 'SUBDEALER' else typ end,
    'total_products',(v_summary->>'totalProducts')::integer,'scope','ALL_BRANCHES'));
  end if;
  return jsonb_build_object('receiptId',receipt.receipt_id,'recovered',false,'summary',v_summary);

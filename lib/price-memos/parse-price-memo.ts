@@ -59,7 +59,7 @@ function memoInfo(rows: unknown[][], fileName: string) {
   return { memoId, period };
 }
 export async function parsePriceMemo(file: File): Promise<ParsedMemo> {
-  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error("Use an Excel (.xlsx/.xls) or CSV Head Office price memo.");
+  if (!/\.(xlsx|xls|xlsm|csv)$/i.test(file.name)) throw new Error("Use an Excel (.xlsx/.xls) or CSV Head Office price memo.");
   if (file.size > 20 * 1024 * 1024) throw new Error("File exceeds the 20 MB limit.");
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: "array", cellText: true, cellDates: false });
@@ -85,13 +85,15 @@ export async function parsePriceMemo(file: File): Promise<ParsedMemo> {
     m12: findHeaderAbove(rows,headerRow,"12 MONTHS"), m18: findHeaderAbove(rows,headerRow,"18 MONTHS"),
     m24: findHeaderAbove(rows,headerRow,"24 MONTHS")
   };
+  if(c.tag<0)throw Error("Could not locate the Tag This price column.");
   const meta = memoInfo(rows,file.name);
   const products: MemoProduct[] = [];
   let eligible=0;
   for (const row of rows.slice(headerRow+1)) {
     const brand=clean(row[c.brand]), category=clean(row[c.category]), barcode=clean(row[c.barcode]), model=clean(row[c.model]);
     if (!brand && !category && !barcode && !model) continue;
-    if (!brand || !barcode || !model) continue;
+    if (!barcode) { if(brand&&model)throw Error("Product row missing barcode; review the original memo.");continue; }
+    if (!brand || !model || !category) throw Error("Memo product row missing required brand, category or model; review the original source.");
     const remarks=clean(row[c.remarks]), status=classify(remarks);
     eligible++;
     products.push({

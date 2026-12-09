@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'supabase/unified-memo-receipts-candidate.sql'
+      - 'supabase/memo-type-identity-candidate.sql'
+      - 'supabase/tests/memo-type-identity*'
       - 'supabase/tests/unified-memo-receipts*'
       - 'supabase/functions/ptg-memos/index.ts'
       - '.github/workflows/unified-memo-receipts.yml'
@@ -26,3 +28,4 @@ jobs:
         with:
           persist-credentials: false
       - run: psql -h 127.0.0.1 -U postgres -d memo_test -v ON_ERROR_STOP=1 -f supabase/tests/official-catalog-receipts-fixture.sql -f supabase/tests/unified-memo-receipts-fixture.sql -f supabase/unified-memo-receipts-candidate.sql -f supabase/unified-memo-receipts-candidate.sql -f supabase/tests/unified-memo-receipts.test.sql
+      - run: psql -h 127.0.0.1 -U postgres -d memo_test -v ON_ERROR_STOP=1 -f supabase/tests/memo-type-identity-fixture.sql -f supabase/memo-type-identity-candidate.sql -f supabase/tests/memo-type-identity.test.sql
