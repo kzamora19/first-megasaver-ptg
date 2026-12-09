@@ -569,7 +569,7 @@ function DataDeskView() {
       </section>
       <SubdealerMemoImporter />
     </main> :
-    tool ? <BatchImport key={tool.id} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /> : <UnifiedSourceIntake verifyPtg={verifyPtg} verifySales={verifySales}/>}</ClientSessionGate>;
+    tool || query.get("mode")==="workbook" ? <BatchImport key={tool?.id??"workbook"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /> : <UnifiedSourceIntake verifyPtg={verifyPtg} verifySales={verifySales}/>}</ClientSessionGate>;
 }
 
 export default function DataDeskPage() {

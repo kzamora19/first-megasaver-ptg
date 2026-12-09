@@ -12,6 +12,8 @@ export default function UnifiedSourceIntake({verifyPtg,verifySales}:Props){
  const [groups,setGroups]=useState<ReturnType<typeof groupIntake>>();
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[confirmed,setConfirmed]=useState(false);
  const lock=useRef(false);
+ const publishing=useRef(false);
+ function acquireWrite(){if(publishing.current)throw Error("Another destination is publishing. Finish that request first.");publishing.current=true;return ()=>{publishing.current=false;};}
  async function inspect(files:File[]){
    if(lock.current||groups||!files.length)return;
    lock.current=true;setBusy(true);setRows([]);setError("");setConfirmed(false);
@@ -36,10 +38,11 @@ export default function UnifiedSourceIntake({verifyPtg,verifySales}:Props){
     {!groups&&rows.length>0&&<><label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I verified the PDF types and destinations, including restricted Subdealer prices.</label><p><button type="button" className="admin-button" disabled={busy||!confirmed||rows.some(r=>!r.duplicateOf&&(!!r.error||!r.route))} onClick={route}>Open destination reviews</button></p></>}
     {groups&&<p role="status">Sources locked for this review. Each destination must be reviewed and confirmed separately; no source has been published by routing. To begin another batch, first finish or reconcile all destination results, then reopen Data Desk.</p>}
     <p>Existing individual importers remain available. Unsupported files must be removed by selecting a corrected source set before routing.</p>
+    {!groups&&<p><a href="?mode=workbook">Workbook / CSV importer</a>{" · "}<a href="?mode=promotion-pdf">Promotion PDF importer</a>{" · "}<a href="?mode=subdealer">Subdealer importer</a>{" · "}<a href="?mode=catalog">Catalog comparison</a></p>}
    </section>
   </main>
-  {groups?.workbook.length?<BatchImport verifyPtg={verifyPtg} verifySales={verifySales} intakeFiles={groups.workbook}/>:null}
-  {groups?.promotion.length?<PromotionPdfConverter verifyPtg={verifyPtg} verifySales={verifySales} intakeFiles={groups.promotion}/>:null}
-  {groups?.subdealer.length?<main className="ptg-main"><SubdealerMemoImporter intakeFiles={groups.subdealer} verifyPtg={verifyPtg}/></main>:null}
+  {groups?.workbook.length?<BatchImport verifyPtg={verifyPtg} verifySales={verifySales} intakeFiles={groups.workbook} acquireWrite={acquireWrite}/>:null}
+  {groups?.promotion.length?<PromotionPdfConverter verifyPtg={verifyPtg} verifySales={verifySales} intakeFiles={groups.promotion} acquireWrite={acquireWrite}/>:null}
+  {groups?.subdealer.length?<main className="ptg-main"><SubdealerMemoImporter intakeFiles={groups.subdealer} verifyPtg={verifyPtg} acquireWrite={acquireWrite}/></main>:null}
  </>;
 }

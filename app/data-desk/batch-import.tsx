@@ -19,7 +19,7 @@ const snapshotTime = (value: string) => value ? value + (value.length === 16 ? "
 type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
 type Review = { jobs: BatchJob[]; issues: Issue[]; scope?: Scope; inventory: boolean };
-type Props = { intakeFiles?: File[]; tool?: DeskSalesTool; verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
+type Props = { acquireWrite?:()=>()=>void; intakeFiles?: File[]; tool?: DeskSalesTool; verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
 const message = (error: unknown) => error instanceof Error ? error.message : "The batch could not be processed.";
 const promotionWorkbookMessage = "This Excel export is for review. Open Promotion PDF Import and upload the original PDFs to import the offers.";
 
@@ -35,7 +35,7 @@ async function readScope(client: SupabaseClient, table: string, columns: string,
   }
 }
 
-export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles }: Props) {
+export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles, acquireWrite }: Props) {
   const [sessionId] = useState(getPtgAppSessionId);
   const [sources, setSources] = useState<Source[]>([]);
   const [disabledSources, setDisabledSources] = useState<string[]>([]);
@@ -205,7 +205,9 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles 
     const { engine } = parsers;
     busy.current = true; setProgress("Importing reviewed data…");
     let salesClient: SupabaseClient | undefined;
+    let releaseWrite:(()=>void)|undefined;
     try {
+      releaseWrite=acquireWrite?.();
       const jobsToRun=recover?reopenReceiptJobs(review.jobs):review.jobs;
       const authorizeSales = async () => {
         await verifyPtg(sessionId);
@@ -277,7 +279,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles 
         return { state: "saved", detail: undefined };
       }, jobs => setReview({ ...review, jobs }));
     } catch (failure) { setError(message(failure)); }
-    finally { busy.current = false; setProgress(""); setConfirm(false); setInventoryConfirm(false); }
+    finally { releaseWrite?.();busy.current = false; setProgress(""); setConfirm(false); setInventoryConfirm(false); }
   }
 
   const branchOptions = branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>);

@@ -13,7 +13,7 @@ type ImportResult = { receipt?: {receiptId?:string;recovered?:boolean}; ok?: boo
 // Higher sequence numbers resolve conflicts within the same effective start date.
 const memoSequence = (memoId: string) => Number(memoId.match(/-(\d+)$/)?.[1] ?? 0);
 
-export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFiles?:File[];verifyPtg?:(id:string)=>Promise<void>}={}) {
+export default function SubdealerMemoImporter({intakeFiles,verifyPtg,acquireWrite}:{intakeFiles?:File[];verifyPtg?:(id:string)=>Promise<void>;acquireWrite?:()=>()=>void}={}) {
   const [sessionId]=useState(getPtgAppSessionId);
   const lock=useRef(false);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -76,10 +76,11 @@ export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFil
     }
   }
 
-  async function importReady() {
-    if (!usesEdgeData || busy || lock.current || entries.some(e=>e.state==="VERIFY")) return;
+  async function importReady(recover=false) {
+    const uncertain=entries.some(e=>e.state==="VERIFY");
+    if (!usesEdgeData || busy || lock.current || (uncertain&&!(recover&&intakeFiles))) return;
     // Import ascending by memo sequence within each effective start date.
-    const pending = entries.filter(item => item.state === "READY" && item.preview)
+    const pending = entries.filter(item => item.state === (recover?"VERIFY":"READY") && item.preview)
       .sort((a, b) => a.preview!.period.slice(0, 10).localeCompare(b.preview!.period.slice(0, 10))
         || memoSequence(a.preview!.memoId) - memoSequence(b.preview!.memoId)
         || a.preview!.memoId.localeCompare(b.preview!.memoId));
@@ -88,7 +89,9 @@ export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFil
         !window.confirm("Replace matching memo numbers for the same effective start date? Historical periods are preserved.")) return;
     lock.current=true;setBusy(true);
     let imported = 0, skipped = 0, failed = 0;
+    let releaseWrite:(()=>void)|undefined;
     try {
+      releaseWrite=acquireWrite?.();
       if(intakeFiles){if(verifyPtg)await verifyPtg(sessionId);const result=await invokePtgData("ptg-memos",{action:"memo-capability"});if((result.capability as {version?:number}|undefined)?.version!==1)throw Error("Reviewed memo receipt unavailable. No memo was submitted.");}
       for (const entry of pending) {
         const preview = entry.preview!;
@@ -117,7 +120,7 @@ export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFil
       setMessage("Batch complete: " + imported + " imported, " +
         skipped + " skipped, " + failed + " failed or unconfirmed. Remaining memos were not submitted.");
     } catch(error){setMessage(error instanceof Error?error.message:"Import failed.");} finally {
-      lock.current=false;setBusy(false);
+      releaseWrite?.();lock.current=false;setBusy(false);
     }
   }
 
@@ -141,7 +144,8 @@ export default function SubdealerMemoImporter({intakeFiles,verifyPtg}:{intakeFil
         <strong>Select subdealer PDF memos</strong>
         <span>Multiple PDFs · Maximum 20 MB each · Up to 10,000 products per memo</span>
       </label>}
-      {uncertain&&<p role="alert">An import response is uncertain. Check the original memo history and effective date before beginning another batch. No remaining memos will be submitted.</p>}
+      {uncertain&&<><p role="alert">{intakeFiles?"A memo response is uncertain. Reconcile the identical reviewed request before continuing.":"An import response is uncertain. Check the original memo history and effective date before beginning another batch."} No remaining memos will be submitted.</p>
+        {intakeFiles&&<button type="button" className="admin-button" disabled={busy} onClick={()=>{if(window.confirm("Reconcile the identical reviewed Subdealer memo? No replacement will be submitted."))void importReady(true);}}>Reconcile Subdealer memo receipt</button>}</>}
       {message && <p role="status" className="admin-muted">{message}</p>}
       {!!entries.length && <>
         <p><strong>{entries.length} PDF(s)</strong> · {totals.toLocaleString()} detected product rows ·
