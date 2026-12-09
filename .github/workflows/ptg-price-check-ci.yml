@@ -33,7 +33,7 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: node --test lib/ptg/price-validation.test.mjs lib/ptg/price-conflicts.test.mjs lib/ptg/revision-diff.test.mjs lib/ptg/revision-security.test.mjs lib/ptg/offer-coverage.test.mjs lib/ptg/print-queue-checks.test.mjs lib/ptg/queue-selection.test.mjs lib/ptg/offer-comparison.test.mjs lib/ptg/print-preflight.test.mjs lib/ptg/memo-audit-and-preflight.test.mjs lib/ptg/sales-insights-contract.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-artwork.test.mjs lib/ptg/megapost-editor.test.mjs
       - name: Verify Data Desk batch planning and receipt recovery
-        run: node --experimental-strip-types --test lib/ptg/batch-import.test.mjs
+        run: node --experimental-strip-types --test lib/ptg/batch-import.test.mjs lib/ptg/unified-source-intake.test.mjs
       - run: npx tsc --noEmit
       - uses: denoland/setup-deno@v2
         with:

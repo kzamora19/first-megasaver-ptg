@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { positionedPromotionRows } from "./promotion-pdf-layout.mjs";
+import { restrictedMemoHint } from "./unified-source-intake";
 
 type PdfDocument = Parameters<typeof positionedPromotionRows>[0];
 type PdfRow = ReturnType<typeof positionedPromotionRows>[number];
@@ -48,6 +49,7 @@ export async function createPromotionWorkbook(files: File[], inspect: (file: Fil
       }
       const document = await inspect(file);
       const sourceText = document.pages.slice(0, 2).flatMap((page: {items: {text: string}[]}) => page.items.map(item => item.text)).join(" ").replace(/\s+/g, " ").trim();
+      if(restrictedMemoHint(file.name)||restrictedMemoHint(sourceText))throw Error("Restricted Subdealer memo: use the private Subdealer importer. No shared offers were extracted.");
       const printed = sourceText.match(/\bmemo\s*(?:no\.?|number)\s*[:#.]?\s*((?:MKGT|MKTG)\s*[-–]\s*\d+|\d{6,12})\b/i)?.[1];
       const filename = file.name.match(/\b((?:MKGT|MKTG)[-– ]\d+|\d{6,12})(?=\b)/i)?.[1];
       memo.memoNumber = (printed || filename || "").replace(/\s*[-– ]\s*/g, "-").toUpperCase();

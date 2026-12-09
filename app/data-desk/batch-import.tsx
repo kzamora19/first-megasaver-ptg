@@ -19,7 +19,7 @@ const snapshotTime = (value: string) => value ? value + (value.length === 16 ? "
 type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
 type Review = { jobs: BatchJob[]; issues: Issue[]; scope?: Scope; inventory: boolean };
-type Props = { tool?: DeskSalesTool; verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
+type Props = { intakeFiles?: File[]; tool?: DeskSalesTool; verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
 const message = (error: unknown) => error instanceof Error ? error.message : "The batch could not be processed.";
 const promotionWorkbookMessage = "This Excel export is for review. Open Promotion PDF Import and upload the original PDFs to import the offers.";
 
@@ -35,7 +35,7 @@ async function readScope(client: SupabaseClient, table: string, columns: string,
   }
 }
 
-export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
+export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles }: Props) {
   const [sessionId] = useState(getPtgAppSessionId);
   const [sources, setSources] = useState<Source[]>([]);
   const [disabledSources, setDisabledSources] = useState<string[]>([]);
@@ -290,9 +290,9 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
     <section className="admin-card"><fieldset disabled={!!progress || started}>
       <legend>Source files and destinations</legend>
       {tool?.operation === "inventory" && <p><a className="admin-button" href={withBasePath("/data-desk/?tool=inventory&report=all-locations")}>Stock quantities report · All locations</a></p>}
-      <label className="upload-drop"><input type="file" multiple accept=".xlsx,.xls,.xlsm,.csv"
+      {intakeFiles ? <button className="admin-button" type="button" disabled={!!progress||sources.length>0} onClick={()=>void inspect(intakeFiles)}>Inspect {intakeFiles.length} routed workbook / CSV source(s)</button> : <label className="upload-drop"><input type="file" multiple accept=".xlsx,.xls,.xlsm,.csv"
         onChange={event => void inspect(Array.from(event.target.files ?? []))} /><strong>Choose original source files</strong>
-        <span>Up to 80 files · 20 MB each · 160 MB combined</span></label>
+        <span>Up to 80 files · 20 MB each · 160 MB combined</span></label>}
       {!tool && <p><a className="admin-link" href={withBasePath("/data-desk/?mode=promotion-pdf")}>Promotion PDF Import</a>{" · "}<a className="admin-link" href={withBasePath("/data-desk/?mode=subdealer")}>Subdealer Memo Import</a>{" · "}<a className="admin-link" href={withBasePath("/data-desk/?mode=catalog")}>Cross-App Catalog Review</a></p>}
       {sources.length > 0 && <>
         {(!tool?.operation || tool.operation==="inventory") && <>

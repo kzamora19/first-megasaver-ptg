@@ -9,6 +9,7 @@ import ClientSessionGate from "@/components/client-session-gate";
 import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import BatchImport from "./batch-import";
+import UnifiedSourceIntake from "./unified-source-intake";
 import { parseLocationQuantityRows, buildLocationQuantityUpdates } from "@/lib/ptg/location-quantity-import.mjs";
 import PromotionPdfConverter from "./promotion-pdf-converter";
 import PromotionRegistryConverter from "./promotion-registry-converter";
@@ -568,7 +569,7 @@ function DataDeskView() {
       </section>
       <SubdealerMemoImporter />
     </main> :
-    <><BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /></>}</ClientSessionGate>;
+    tool ? <BatchImport key={tool.id} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /> : <UnifiedSourceIntake verifyPtg={verifyPtg} verifySales={verifySales}/>}</ClientSessionGate>;
 }
 
 export default function DataDeskPage() {

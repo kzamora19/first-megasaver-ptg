@@ -17,9 +17,9 @@ type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
 type PromotionHistoryEvent = { id: string; memoId: string; printedMemoNumber: string; campaign: string; sourceFile: string; period: string; createdAt: string; importedBy: string; action: string; added: number | null; skipped: number | null; total: number | null };
 type SalesHistoryEvent = {file_digest:string;branch_id:string;branch_name:string;memo_number:string;campaign:string;source_name:string;valid_from:string|null;valid_to:string|null;linked_by:string;importer:string;linked_at:string;offers:number;revoked_offers:number};
-type Props = { verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
+type Props = { intakeFiles?: File[]; verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
 
-export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props) {
+export default function PromotionPdfConverter({ verifyPtg, verifySales, intakeFiles }: Props) {
   const busy = useRef(false);
   const [sessionId] = useState(getPtgAppSessionId);
   const [progress, setProgress] = useState("");
@@ -310,7 +310,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     <h1>Promotion PDF Import</h1>
     <p>Upload the original PDFs, then review and import the offers here.</p>
     <section className="admin-card">
-      <label className="upload-drop">
+      {intakeFiles ? <button type="button" className="admin-button" disabled={Boolean(progress)||!!result||uncertain} onClick={()=>void convert(intakeFiles)}>Inspect {intakeFiles.length} routed promotion PDF(s)</button> : <label className="upload-drop">
         <input type="file" accept=".pdf,application/pdf" multiple disabled={Boolean(progress) || uncertain} onChange={event => {
           const files = Array.from(event.target.files ?? []);
           event.target.value = "";
@@ -318,7 +318,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         }} />
         <strong>Choose promotion PDFs</strong>
         <span>Up to 80 files · 20 MB each · 160 MB combined</span>
-      </label>
+      </label>}
       {progress && <p role="status">{progress}</p>}
       {error && <p role="alert">{error}</p>}
       {result && <>
