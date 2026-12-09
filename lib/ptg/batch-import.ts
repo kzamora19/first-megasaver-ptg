@@ -118,10 +118,16 @@ export function sourceDivisions(sheets: Sheet[]) {
   return [...result].sort();
 }
 
+function catalogReceiptSource(sourceNames:string[],index:number,total:number){
+  const base=sourceNames.length===1?sourceNames[0]:"Data Desk unified import · "+sourceNames.length+" source files";
+  const suffix=" · part "+(Math.floor(index/25)+1)+" of "+Math.ceil(total/25);
+  return base.slice(0,240-suffix.length)+suffix;
+}
+
 export function buildBatchPlan(
   engine: Engine, preview: SalesPreview | undefined, operations: Operation[],
   memos: { name: string; parsed: ParsedMemo }[], branches: Branch[], uuid: () => string,
-  central?: CentralInventoryReview,
+  central?: CentralInventoryReview, sourceNames: string[] = [],
 ) {
   const jobs: BatchJob[] = [];
   const issues = [...(preview?.issues ?? [])];
@@ -173,7 +179,7 @@ export function buildBatchPlan(
           ({ barcode, description, brand, category, sub_category }));
         jobs.push({ key: "ptg-catalog-" + index, label: catalog.length + " Product Master rows", scope: "Global catalog",
           target: "ptg", state: "pending", ptg: { functionName: "ptg-products",
-            body: { action: "master-import-reviewed", sourceFile: "Data Desk unified import · part " + (Math.floor(index / 25) + 1) + " of " + Math.ceil(rows.length / 25), rows: catalog } } });
+            body: { action: "master-import-reviewed", sourceFile: catalogReceiptSource(sourceNames,index,rows.length), rows: catalog } } });
       }
     }
   }
@@ -231,6 +237,17 @@ export async function prepareBatchSalesRecovery(engine: Engine, jobs: BatchJob[]
     throw Error("Sales Tracker returned an invalid import recovery plan. No import steps started.");
   }
   return new Map(selected.map((job, index) => [job.key, recovered.jobs[index]]));
+}
+
+export function canRecoverBatchJob(job:BatchJob){
+  return job.state==="verify" && (job.target==="sales"&&!!job.sales ||
+    job.ptg?.functionName==="ptg-products"&&job.ptg.body.action==="master-import-reviewed");
+}
+
+export function reopenReceiptJobs(jobs:BatchJob[]){
+  if (!jobs.some(canRecoverBatchJob) || jobs.some(job=>job.state==="verify"&&!canRecoverBatchJob(job)))
+    throw Error("Verify non-receipted results in the original importer before continuing.");
+  return jobs.map(job=>canRecoverBatchJob(job)?{...job,state:"pending" as const,detail:undefined}:job);
 }
 
 export async function runBatch(jobs: BatchJob[], authorize: (job: BatchJob) => Promise<void>,

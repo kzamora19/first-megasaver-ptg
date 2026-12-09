@@ -6,7 +6,7 @@ import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { withBasePath } from "@/lib/base-path";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { parsePriceMemo } from "@/lib/price-memos/parse-price-memo";
-import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, salesOperations, inventoryOperations, isInventoryOperation, usesSalesDestination, sourceDivisions,
+import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, canRecoverBatchJob, reopenReceiptJobs, salesOperations, inventoryOperations, isInventoryOperation, usesSalesDestination, sourceDivisions,
   type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source, type StockContinuation } from "@/lib/ptg/batch-import";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true";
@@ -69,6 +69,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   const divisions = operations.includes("sales") ? sourceDivisions(sheets) : [];
   const started = review?.jobs.some(job => job.state !== "pending") ?? false;
   const uncertain = review?.jobs.some(job => job.state === "verify") ?? false;
+  const recoverable=uncertain&&!!review?.jobs.some(canRecoverBatchJob)&&!review.jobs.some(job=>job.state==="verify"&&!canRecoverBatchJob(job));
   const blockingIssues = review?.issues.filter(issue => issue.severity === "ERROR") ?? [];
   const otherIssues = review?.issues.filter(issue => issue.severity !== "ERROR") ?? [];
   const savedCount = review?.jobs.filter(job => job.state === "saved").length ?? 0;
@@ -192,19 +193,20 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
           catch (failure) { throw new Error(source.file.name + ": " + message(failure)); }
         }
       }
-      const plan = buildBatchPlan(engine, preview, operations, memos, branchList, () => crypto.randomUUID(),central);
+      const plan = buildBatchPlan(engine, preview, operations, memos, branchList, () => crypto.randomUUID(),central,included.map(source=>source.file.name));
       setReview({ ...plan, scope: access?.scope, inventory: operations.includes("inventory") });
     } catch (failure) { setError(message(failure)); }
     finally { busy.current = false; setProgress(""); }
   }
 
-  async function save() {
-    if (!writes || !review || !parsers || !confirm || busy.current || uncertain ||
+  async function save(recover=false) {
+    if (!writes || !review || !parsers || !confirm || busy.current || (uncertain && !(recover&&recoverable)) ||
       review.issues.some(issue => issue.severity === "ERROR") || (review.inventory && !inventoryConfirm)) return;
     const { engine } = parsers;
     busy.current = true; setProgress("Importing reviewed data…");
     let salesClient: SupabaseClient | undefined;
     try {
+      const jobsToRun=recover?reopenReceiptJobs(review.jobs):review.jobs;
       const authorizeSales = async () => {
         await verifyPtg(sessionId);
         const access = await verifySales();
@@ -221,7 +223,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         const client = await authorizeSales();
         return client.rpc(name, params);
       });
-      await runBatch(review.jobs, async job => {
+      await runBatch(jobsToRun, async job => {
         await verifyPtg(sessionId);
         if (job.target === "sales") {
           salesClient = await authorizeSales();
@@ -251,7 +253,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
               return {state:"saved",detail:(receipt.recovered?"Recovered":"Committed")+" receipt "+receipt.receiptId};
             }
             if (!result.summary) throw new Error("Branchline did not confirm the result.");
-            if ((result.summary as { skipped?: boolean }).skipped === true) return { state: "skipped", detail: "This memo already exists." };
+            if ((result.summary as { skipped?: boolean }).skipped === true) return { state: "skipped", detail: "Memo identifier already exists. No memo was overwritten; use the individual memo review to compare its contents." };
           } catch (failure) {
             if (failure instanceof Error && "status" in failure && [400, 401, 403, 429].includes(Number(failure.status))) {
               return { state: "blocked", detail: message(failure) };
@@ -370,12 +372,13 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         <tbody>{review.jobs.map(job => <tr key={job.key}><td>{job.target === "sales" ? "Sales Tracker" : "Branchline"}</td>
           <td>{job.label}</td><td>{job.scope}</td><td>{job.state === "verify" ? "Check destination before retrying" : job.state}
             {job.detail && " · " + job.detail}</td></tr>)}</tbody></table></div>}
-      {writes && !uncertain && review.jobs.some(job => job.state === "pending" || job.state === "blocked") && !blockingIssues.length && <fieldset disabled={!!progress}>
+      {uncertain && <p role="alert">{recoverable?"A receipt response was not confirmed. Reconcile the same reviewed request; committed steps are not applied twice.":"A non-receipted memo response is uncertain. Check the original memo history before preparing another batch."}</p>}
+      {writes && (!uncertain || recoverable) && review.jobs.some(job => job.state === "pending" || job.state === "blocked" || canRecoverBatchJob(job)) && !blockingIssues.length && <fieldset disabled={!!progress}>
         <legend>Confirm import</legend>
         <p><label><input type="checkbox" checked={confirm} onChange={event => setConfirm(event.target.checked)} /> I reviewed the counts and destinations.</label></p>
         {review.inventory && <p><label><input type="checkbox" checked={inventoryConfirm} onChange={event => setInventoryConfirm(event.target.checked)} /> Replace stock only for the reviewed branches and snapshot times.</label></p>}
-        <button className="admin-button" type="button" disabled={!confirm || (review.inventory && !inventoryConfirm)} onClick={() => void save()}>
-          {started ? "Resume remaining imports" : "Import reviewed data"}</button>
+        <button className="admin-button" type="button" disabled={!confirm || (review.inventory && !inventoryConfirm)} onClick={() => void save(recoverable)}>
+          {recoverable?"Reconcile receipts and resume":started ? "Resume remaining imports" : "Import reviewed data"}</button>
       </fieldset>}
     </section>}
   </main>;
