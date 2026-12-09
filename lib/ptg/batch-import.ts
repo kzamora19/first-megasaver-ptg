@@ -9,7 +9,13 @@ export function isPromotionPdfWorkbook(book: XLSX.WorkBook) {
 
 export const salesOperations = ["catalog", "sales", "daily", "inventory"] as const;
 export type SalesOperation = typeof salesOperations[number];
-export type Operation = SalesOperation | "ptg-catalog" | "ptg-memos";
+export const inventoryOperations = ["inventory", "inventory-catalog", "ptg-quantities"] as const;
+export type InventoryOperation = typeof inventoryOperations[number];
+export type Operation = SalesOperation | InventoryOperation | "ptg-catalog" | "ptg-memos";
+export const usesSalesDestination = (operation: Operation) =>
+  salesOperations.includes(operation as SalesOperation) || inventoryOperations.includes(operation as InventoryOperation);
+export const isInventoryOperation = (operation: Operation) =>
+  inventoryOperations.includes(operation as InventoryOperation);
 export const deskSalesTools = [
   { id: "inventory", label: "Inventory Counts & Serials", operation: "inventory" },
   { id: "sales", label: "Sales Database", operation: "sales" },
@@ -39,7 +45,22 @@ export type BatchJob = {
   key: string; label: string; scope: string; target: "sales" | "ptg"; state: "pending" | "saved" | "skipped" | "blocked" | "verify";
   detail?: string; promotion?: { fileDigest: string; sourceFile: string; campaign: string; memoNumber: string }; resultCounts?: { added: number; skipped: number }; sales?: SalesJob; ptg?: { functionName: string; body: Record<string, unknown> };
 };
+export type StockContinuation = {row:number;anchor:number;barcode:string;previousDescription:string;description:string};
+export type CentralInventoryReview = {
+  replacements: {branch:string;name:string;location:string;quantity:number;serialQuantity:number;items:unknown[]}[];
+  skippedBranches: {branch:string;name:string;reason:string}[];
+  excluded:string[]; excludedSerials:string[];
+  catalogItems: {barcode:string;description:string}[];
+  referenceLocations:{name:string;complete:boolean;items:{barcode:string;quantity:number}[]}[];
+  reportedAt:string;source:string;confirmedContinuations:number;
+};
 export type Engine = {
+  stockBarcodeContinuations(sheet:Sheet):StockContinuation[];
+  prepareCentralInventoryReports(sheets:Sheet[],options:{
+    branches:Branch[];today:string;live:boolean;references:boolean;catalog:boolean;
+    knownStock?:unknown[];knownCatalog?:unknown[];confirmedContinuations:StockContinuation[];
+  },inventory:unknown):CentralInventoryReview;
+  createCentralInventoryJobs(review:CentralInventoryReview):SalesJob[];
   inspectWorkbook(book: XLSX.WorkBook, file: string, fileId: string, xlsx: typeof XLSX): Sheet[];
   sourceLocations(sheets: Sheet[]): string[];
   prepareImport(sheets: Sheet[], options: {
@@ -100,10 +121,11 @@ export function sourceDivisions(sheets: Sheet[]) {
 export function buildBatchPlan(
   engine: Engine, preview: SalesPreview | undefined, operations: Operation[],
   memos: { name: string; parsed: ParsedMemo }[], branches: Branch[], uuid: () => string,
+  central?: CentralInventoryReview,
 ) {
   const jobs: BatchJob[] = [];
   const issues = [...(preview?.issues ?? [])];
-  const sales = operations.filter(operation => salesOperations.includes(operation as SalesOperation));
+  const sales = operations.filter(operation => salesOperations.includes(operation as SalesOperation) && !(central && operation === "inventory"));
   if (sales.length && preview?.valid) {
     const allowed = { catalog: "import_unified_products", sales: "import_unified_sales_history",
       daily: "import_daily_history_with_payments", inventory: "import_unified_inventory" };
@@ -130,17 +152,28 @@ export function buildBatchPlan(
       }
     }
   }
+  if (central) {
+    for (const [index,job] of engine.createCentralInventoryJobs(central).entries()) {
+      const branch = branches.find(b=>b.id===job.params.p_branch);
+      const scope = branch?.name ?? (job.rpc==="branchline_add_inventory_catalog" ? branches.map(b=>b.name).join(", ") : central.referenceLocations.map(l=>l.name).join(", "));
+      jobs.push({key:"inventory-v2-"+index,label:job.label,scope:scope+" · "+central.reportedAt,target:"sales",state:"pending",sales:job});
+    }
+    for (const entry of central.skippedBranches) issues.push({severity:"WARNING",message:entry.name+": existing live stock remains unchanged — "+entry.reason});
+    if (central.excluded.length) issues.push({severity:"INFO",message:"Outside live stock replacement: "+central.excluded.join(", ")});
+    if (central.excludedSerials.length) issues.push({severity:"INFO",message:"Serial locations outside live replacement: "+central.excludedSerials.join(", ")});
+    if (central.confirmedContinuations) issues.push({severity:"INFO",message:central.confirmedContinuations+" reviewed continuation rows consolidated."});
+  }
   if (operations.includes("ptg-catalog")) {
     const rows = preview?.catalog ?? [];
     if (!rows.length || rows.some(row => !row.barcode || !row.description || !row.brand || !row.category || !row.sub_category)) {
       issues.push({ severity: "ERROR", message: "PTG Product Master needs a barcode, description, brand, category and subcategory on every included product." });
     } else {
-      for (let index = 0; index < rows.length; index += 1000) {
-        const catalog = rows.slice(index, index + 1000).map(({ barcode, description, brand, category, sub_category }) =>
+      for (let index = 0; index < rows.length; index += 25) {
+        const catalog = rows.slice(index, index + 25).map(({ barcode, description, brand, category, sub_category }) =>
           ({ barcode, description, brand, category, sub_category }));
         jobs.push({ key: "ptg-catalog-" + index, label: catalog.length + " Product Master rows", scope: "Global catalog",
           target: "ptg", state: "pending", ptg: { functionName: "ptg-products",
-            body: { action: "master-import", sourceFile: "Data Desk unified import", rows: catalog } } });
+            body: { action: "master-import-reviewed", sourceFile: "Data Desk unified import · part " + (Math.floor(index / 25) + 1) + " of " + Math.ceil(rows.length / 25), rows: catalog } } });
       }
     }
   }

@@ -6,13 +6,13 @@ import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { withBasePath } from "@/lib/base-path";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { parsePriceMemo } from "@/lib/price-memos/parse-price-memo";
-import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, salesOperations, sourceDivisions,
-  type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source } from "@/lib/ptg/batch-import";
+import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, salesOperations, inventoryOperations, isInventoryOperation, usesSalesDestination, sourceDivisions,
+  type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source, type StockContinuation } from "@/lib/ptg/batch-import";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true";
 const labels: Record<Operation, string> = {
   catalog: "Sales Tracker catalog", sales: "Sales database", daily: "Daily monitoring",
-  inventory: "Inventory counts and serials", "ptg-catalog": "PTG Product Master", "ptg-memos": "PTG price memos",
+  inventory: "Live inventory · paired quantity and serial reports", "inventory-catalog": "Add missing products to all Sales Tracker branches", "ptg-quantities": "Branchline reference quantities · all report locations", "ptg-catalog": "Branchline Product Master · explicit catalog corrections", "ptg-memos": "Branchline price memos",
 };
 const formatDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" });
 const snapshotTime = (value: string) => value ? value + (value.length === 16 ? ":00" : "") + "+08:00" : "";
@@ -41,9 +41,9 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   const [disabledSources, setDisabledSources] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [selectedOperations, setOperations] = useState<Operation[]>([]);
-  const operations = tool?.operation ? [tool.operation] : selectedOperations;
+  const operations: Operation[] = tool?.operation ? [tool.operation,...(tool.operation==="inventory"?selectedOperations.filter(op=>op!=="inventory"&&isInventoryOperation(op)):[])] : selectedOperations;
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [locationMap, setLocationMap] = useState<Record<string, string>>({});
+  const [approvedContinuations, setApprovedContinuations] = useState<StockContinuation[]>([]);
   const [divisionMap, setDivisionMap] = useState<Record<string, string>>({});
   const [today] = useState(() => formatDate.format(new Date()));
   const [asOf, setAsOf] = useState(today);
@@ -56,9 +56,11 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   const [parsers, setParsers] = useState<Awaited<ReturnType<typeof loadBatchEngine>>>();
   const included = sources.filter(source => !disabledSources.includes(source.file.name));
   const sheets = included.flatMap(source => source.sheets).filter(sheet => !excluded.includes(sheet.id));
-  const locations = operations.includes("inventory") ? parsers?.engine.sourceLocations(sheets) ?? [] : [];
-  const inventorySheets = operations.includes("inventory")
-    ? sheets.filter(sheet => ["inventory", "serials"].includes(sheet.config.role)) : [];
+  const centralInventory=operations.some(isInventoryOperation);
+  const inventorySheets = centralInventory
+    ? sheets.filter(sheet => sheet.config.role==="inventory" || (operations.includes("inventory")&&sheet.config.role==="serials")) : [];
+  const stockSheets=inventorySheets.filter(sheet=>sheet.config.role==="inventory");
+  const continuations=stockSheets.length===1 && typeof parsers?.engine.stockBarcodeContinuations==="function" ? parsers.engine.stockBarcodeContinuations(stockSheets[0]) : [];
   const singlePair = inventorySheets.length === 2 &&
     new Set(inventorySheets.map(sheet => sheet.config.role)).size === 2 &&
     inventorySheets.every(sheet => parsers?.engine.sourceLocations([sheet]).length === 1);
@@ -83,7 +85,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   async function inspect(files: File[]) {
     if (!files.length || busy.current) return;
     invalidate();
-    setSources([]); setExcluded([]); setDisabledSources([]); setLocationMap({}); setDivisionMap({});
+    setSources([]); setExcluded([]); setDisabledSources([]); setApprovedContinuations([]); setDivisionMap({});
     if (files.length > 80 || files.reduce((total, file) => total + file.size, 0) > 160 * 1024 * 1024 ||
       new Set(files.map(file => file.name)).size !== files.length) {
       setError("Choose up to 80 uniquely named source files, 160 MB combined.");
@@ -124,7 +126,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
     if (busy.current) return;
     invalidate();
     setOperations(current => checked ? [...current, operation] : current.filter(item => item !== operation));
-    if (!checked || !salesOperations.includes(operation as SalesOperation) || branches.length) return;
+    if (!checked || !usesSalesDestination(operation) || branches.length) return;
     busy.current = true; setProgress("Checking Sales Tracker permissions…");
     try { setBranches((await verifySales()).scope.branches); }
     catch (failure) { setOperations(current => current.filter(item => item !== operation)); setError(message(failure)); }
@@ -149,25 +151,35 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
       if (!sheets.length) throw new Error("Include at least one readable worksheet.");
       const unrecognized = sheets.find(sheet => sheet.config.role === "unknown");
       if (unrecognized) throw new Error("Exclude or correct the unrecognized sheet " + unrecognized.file + " / " + unrecognized.name + ".");
-      const selectedSales = operations.filter(operation => salesOperations.includes(operation as SalesOperation)) as SalesOperation[];
-      const access = selectedSales.length ? await verifySales() : undefined;
+      const selectedSales = operations.filter(operation => salesOperations.includes(operation as SalesOperation)&&operation!=="inventory") as SalesOperation[];
+      const access = operations.some(usesSalesDestination) ? await verifySales() : undefined;
       const branchList = access?.scope.branches ?? [];
       if (access && !branches.length) {
         setBranches(branchList);
-        if (locations.length || divisions.length || operations.includes("daily")) {
+        if (divisions.length || operations.includes("daily")) {
           setError("Sales Tracker access verified. Finish the branch settings below, then choose Extract and review again.");
           return;
         }
       }
       const needed = [...new Set([...selectedSales, ...(operations.includes("ptg-catalog") ? ["catalog" as const] : [])])];
       const [knownProducts, knownStock] = await Promise.all([
-        access && selectedSales.includes("catalog")
+        access && (selectedSales.includes("catalog") || operations.includes("inventory"))
           ? readScope(access.client, "products", "branch_id,barcode,brand,model_description", branchList) : [],
         access && selectedSales.includes("inventory")
           ? readScope(access.client, "inventory_stock", "branch_id,barcode,serialized", branchList) : [],
       ]);
-      const preview = needed.length ? engine.prepareImport(sheets, { branches: branchList, operations: needed, asOf, today,
-        locationMap, divisionMap, knownProducts, knownStock }, apis) : undefined;
+      // Stock report identity is handled by the central insert-only route; it must
+      // never become an accidental catalog correction or historical price source.
+      const genericSheets=sheets.filter(s=>!["inventory","serials"].includes(s.config.role));
+      const preview = needed.length ? engine.prepareImport(genericSheets, { branches: branchList, operations: needed, asOf, today,
+        locationMap:{}, divisionMap, knownProducts, knownStock }, apis) : undefined;
+      if (centralInventory && (typeof engine.prepareCentralInventoryReports!=="function" ||
+          typeof engine.createCentralInventoryJobs!=="function"))
+        throw Error("Unified Inventory 2.0 parser is not available. Reload after the coordinated release. No data saved.");
+      const central=centralInventory?engine.prepareCentralInventoryReports(sheets,{branches:branchList,today,
+        live:operations.includes("inventory"),references:operations.includes("ptg-quantities"),
+        catalog:operations.includes("inventory-catalog"),knownStock,knownCatalog:knownProducts,
+        confirmedContinuations:approvedContinuations},apis.inventory):undefined;
       const memos = [];
       if (operations.includes("ptg-memos")) {
         for (const source of included) {
@@ -180,7 +192,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
           catch (failure) { throw new Error(source.file.name + ": " + message(failure)); }
         }
       }
-      const plan = buildBatchPlan(engine, preview, operations, memos, branchList, () => crypto.randomUUID());
+      const plan = buildBatchPlan(engine, preview, operations, memos, branchList, () => crypto.randomUUID(),central);
       setReview({ ...plan, scope: access?.scope, inventory: operations.includes("inventory") });
     } catch (failure) { setError(message(failure)); }
     finally { busy.current = false; setProgress(""); }
@@ -199,6 +211,12 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         if (JSON.stringify(access.scope) !== JSON.stringify(review.scope)) throw new Error("Sales Tracker account or branch scope changed. Start a new review.");
         return access.client;
       };
+      if(review.jobs.some(job=>job.key.startsWith("inventory-v2-"))){
+        const client=await authorizeSales();
+        const {data,error}=await client.rpc("branchline_unified_inventory_v2_capability");
+        if(error || data?.version!==2 || data?.catalog_insert_only!==true || data?.reference_receipts!==true)
+          throw Error("Unified Inventory 2.0 server is not ready. No import steps started. Use the existing fallback only after reviewing its scope.");
+      }
       const recovered = await prepareBatchSalesRecovery(engine, review.jobs, async (name, params) => {
         const client = await authorizeSales();
         return client.rpc(name, params);
@@ -226,7 +244,13 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         } else if (job.ptg) {
           try {
             const result = await invokePtgData(job.ptg.functionName, job.ptg.body);
-            if (!result.summary) throw new Error("PTG did not confirm the result.");
+            if(job.ptg.body.action==="master-import-reviewed"){
+              const receipt=result.receipt as {receiptId?:string;products?:number;recovered?:boolean}|undefined;
+              if(!receipt||typeof receipt.receiptId!=="string"||receipt.products!==(job.ptg.body.rows as unknown[]).length)
+                throw Error("Branchline catalog receipt could not be verified.");
+              return {state:"saved",detail:(receipt.recovered?"Recovered":"Committed")+" receipt "+receipt.receiptId};
+            }
+            if (!result.summary) throw new Error("Branchline did not confirm the result.");
             if ((result.summary as { skipped?: boolean }).skipped === true) return { state: "skipped", detail: "This memo already exists." };
           } catch (failure) {
             if (failure instanceof Error && "status" in failure && [400, 401, 403, 429].includes(Number(failure.status))) {
@@ -245,7 +269,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   const branchSelect = (value: string, onChange: (id: string) => void) => <select value={value} onChange={event => onChange(event.target.value)}>
     <option value="">Choose a branch</option>{branchOptions}
   </select>;
-  const list: readonly Operation[] = tool ? salesOperations : [...salesOperations, "ptg-catalog", "ptg-memos"];
+  const list: readonly Operation[] = tool?.operation==="inventory"?inventoryOperations:[...new Set<Operation>([...salesOperations,...inventoryOperations,"ptg-catalog","ptg-memos"])];
   return <main className="ptg-main">
     <h1>{tool?.label ?? "Unified Importer 2.0"}</h1>
     <p>{tool
@@ -260,11 +284,11 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
       <label className="upload-drop"><input type="file" multiple accept=".xlsx,.xls,.xlsm,.csv"
         onChange={event => void inspect(Array.from(event.target.files ?? []))} /><strong>Choose original source files</strong>
         <span>Up to 80 files · 20 MB each · 160 MB combined</span></label>
-      {!tool && <p><a className="admin-link" href={withBasePath("/data-desk/?mode=promotion-pdf")}>Promotion PDF Import</a></p>}
+      {!tool && <p><a className="admin-link" href={withBasePath("/data-desk/?mode=promotion-pdf")}>Promotion PDF Import</a>{" · "}<a className="admin-link" href={withBasePath("/data-desk/?mode=subdealer")}>Subdealer Memo Import</a>{" · "}<a className="admin-link" href={withBasePath("/data-desk/?mode=catalog")}>Cross-App Catalog Review</a></p>}
       {sources.length > 0 && <>
-        {!tool?.operation && <>
+        {(!tool?.operation || tool.operation==="inventory") && <>
           <h2>What should this batch import?</h2>
-          {list.map(operation => <p key={operation}><label><input type="checkbox" checked={operations.includes(operation)}
+          {list.map(operation => <p key={operation}><label><input type="checkbox" checked={operations.includes(operation)} disabled={tool?.operation===operation}
             onChange={event => void selectOperation(operation, event.target.checked)} /> {labels[operation]}</label></p>)}
           <label>Pricing as of <input type="date" value={asOf} onChange={event => { setAsOf(event.target.value); invalidate(); }} /></label>
         </>}
@@ -285,7 +309,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
               </div>}
               {sheet.config.role === "forecast" && <p><label>Forecast year <input type="number" value={sheet.config.forecastYear}
                 onChange={event => configure(sheet.id, { forecastYear: event.target.value })} /></label></p>}
-              {operations.includes("inventory") && ["inventory", "serials"].includes(sheet.config.role) && <div>
+              {centralInventory && inventorySheets.includes(sheet) && <div>
                 {sheet.config.role === "inventory" && <p><label><input type="checkbox" checked={sheet.config.blankZero}
                   onChange={event => configure(sheet.id, { blankZero: event.target.checked })} /> Blank quantities mean zero in this source</label></p>}
                 {sheet.config.role === "serials" && <p><label>Received-date order <select value={sheet.config.dateOrder} onChange={event => configure(sheet.id, { dateOrder: event.target.value })}>
@@ -294,13 +318,18 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
             </details>)}
           </div>)}
         </details>
-        {(locations.length > 0 || divisions.length > 0) && <h2>Match the source to a Sales Tracker branch</h2>}
-        {locations.map(location => <p key={location}><label>{location} {branchSelect(locationMap[location] ?? "", id => {
-          setLocationMap(current => ({ ...current, [location]: id })); invalidate();
-        })}</label></p>)}
+        {centralInventory && <p>Live stock is matched by verified branch identity only; branches without matching serial coverage are left unchanged. Reference quantities include all report locations if selected.</p>}
+        {divisions.length > 0 && <h2>Match sales divisions to a Sales Tracker branch</h2>}
         {divisions.map(division => <p key={division}><label>Sales division {division} {branchSelect(divisionMap[division] ?? "", id => {
           setDivisionMap(current => ({ ...current, [division]: id })); invalidate();
         })}</label></p>)}
+        {continuations.length>0 && <fieldset>
+          <legend>Missing barcode continuation review</legend>
+          <p>Confirm only if every displayed continuation belongs to the preceding barcode.</p>
+          <ul>{continuations.map(c=><li key={c.row}>Row {c.row} → {c.barcode} · {c.previousDescription} / {c.description}</li>)}</ul>
+          <label><input type="checkbox" checked={JSON.stringify(approvedContinuations)===JSON.stringify(continuations)}
+            onChange={event=>{setApprovedContinuations(event.target.checked?continuations:[]);invalidate();}}/> I verified every continuation row</label>
+        </fieldset>}
         {inventorySheets.length > 0 && <fieldset>
           <legend>Inventory snapshot and coverage</legend>
           {singlePair ? <>
@@ -311,7 +340,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
             <p><label>Snapshot time (Philippine time) <input type="datetime-local" step="1" value={sharedSnapshot.slice(0, 19)}
               onChange={event => configure(inventorySheets.map(sheet => sheet.id), { reportDate: snapshotTime(event.target.value) })} /></label></p>
             <p><label><input type="checkbox" checked={inventorySheets.every(sheet => sheet.config.complete)}
-              onChange={event => configure(inventorySheets.map(sheet => sheet.id), { complete: event.target.checked })} /> Both reports are complete for the selected branch</label></p>
+              onChange={event => configure(inventorySheets.map(sheet => sheet.id), { complete: event.target.checked })} /> Both reports are complete for their covered locations</label></p>
           </> : inventorySheets.map(sheet => <div key={sheet.id}>
             <p><strong>{sheet.file} · {sheet.name}</strong></p>
             <p><label>Snapshot time (Philippine time) <input type="datetime-local" step="1" value={sheet.config.reportDate.slice(0, 19)}
