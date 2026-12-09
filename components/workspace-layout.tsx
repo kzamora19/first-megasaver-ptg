@@ -28,7 +28,7 @@ function WorkspaceFrame({ session, path, children }: { session: PtgClientSession
   // Data Desk is a PTG workspace tool, not a fifth Branchline application.
   const activeApp = path === "/studios" && query.get("studio")==="megaframe" ? "megaframe-studio" : path === "/studios" && query.get("studio")==="flyer" ? "flyer-studio" : "price-tag-generator";
   const apps = [
-    {id:"price-tag-generator",name:"Price Tag Generator",label:"PTG",href:withBasePath("/")},
+    {id:"price-tag-generator",name:"Branchline",label:"Branchline",href:withBasePath("/")},
     {id:"sales-tracker",name:"Sales Tracker",label:"Sales",href:"/branchline/"},
     {id:"megaframe-studio",name:"MegaFrame Studio",label:"Frame",href:withBasePath("/studios/?studio=megaframe")},
     {id:"flyer-studio",name:"MegaFlyer Studio",label:"Flyer",href:withBasePath("/studios/?studio=flyer")},
@@ -102,12 +102,12 @@ function WorkspaceFrame({ session, path, children }: { session: PtgClientSession
           aria-expanded={appMenuOpen} aria-controls="ptg-universal-app-drawer" onClick={toggleAppMenu}>
           <img src={withBasePath(browserShell ? "/icons/r6/Approved.branchline.png" : "/icons/official/branchline.png")} alt="" aria-hidden="true"/>
         </button>
-        <BrandLink className="ptg-brand" href={desk ? withBasePath("/data-desk/") : home} onClick={() => setOpenOnPath(null)} aria-label={desk ? "Data Desk home" : "Branchline Price Tag Generator home"}>
+        <BrandLink className="ptg-brand" href={desk ? withBasePath("/data-desk/") : home} onClick={() => setOpenOnPath(null)} aria-label={desk ? "Data Desk home" : "Branchline home"}>
           <span className="ptg-brand-lockup">
             <img className="ptg-r6-sidebar-logo" src={withBasePath(desk ? "/icons/official/data-desk.png" : "/icons/r6/Approved.ptg.png")} alt=""/>
             <img className="ptg-brand-wide-logo" src={withBasePath("/branchline-logo.png")} alt="" />
             <img className="ptg-brand-mini-logo" src={withBasePath("/icons/ptg-icon.svg")} alt="" />
-            <small>{desk ? "DATA DESK" : activeApp==="megaframe-studio" ? "MEGAFRAME STUDIO" : activeApp==="flyer-studio" ? "MEGAFLYER STUDIO" : "PRICE TAG GENERATOR"}</small>
+            <small>{desk ? "DATA DESK" : activeApp==="megaframe-studio" ? "MEGAFRAME STUDIO" : activeApp==="flyer-studio" ? "MEGAFLYER STUDIO" : "BRANCHLINE"}</small>
           </span>
         </BrandLink>
         <button className="ptg-menu-toggle" type="button"

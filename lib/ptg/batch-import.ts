@@ -34,7 +34,7 @@ export type SalesPreview = {
   valid: boolean; catalog: CatalogItem[]; issues: Issue[];
   sales: unknown[]; daily: unknown[]; inventory: unknown[];
 };
-export type SalesJob = { label: string; rpc: string; params: Record<string, unknown>; status: string; result?: unknown };
+export type SalesJob = { label: string; rpc: string; params: Record<string, unknown>; status: string; result?: unknown; receipt?: { plan: string; index: number } };
 export type BatchJob = {
   key: string; label: string; scope: string; target: "sales" | "ptg"; state: "pending" | "saved" | "skipped" | "blocked" | "verify";
   detail?: string; promotion?: { fileDigest: string; sourceFile: string; campaign: string; memoNumber: string }; resultCounts?: { added: number; skipped: number }; sales?: SalesJob; ptg?: { functionName: string; body: Record<string, unknown> };
@@ -47,7 +47,8 @@ export type Engine = {
     asOf: string; today: string; knownProducts?: unknown[]; knownStock?: unknown[];
   }, apis: unknown): SalesPreview;
   createImportJobs(preview: SalesPreview, uuid: () => string): SalesJob[];
-  executeImportJobs(jobs: SalesJob[], rpc: (name: string, params: Record<string, unknown>) => PromiseLike<unknown>): Promise<unknown>;
+  executeImportJobs(jobs: SalesJob[], rpc: (name: string, params: Record<string, unknown>, receipt?: SalesJob["receipt"]) => PromiseLike<unknown>): Promise<unknown>;
+  prepareDurableImportJobs(jobs: SalesJob[], rpc: (name: string, params: Record<string, unknown>) => PromiseLike<unknown>, confirmNew?: () => boolean): Promise<{jobs: SalesJob[]}>;
   TYPES: Record<string, string>;
 };
 
@@ -161,6 +162,42 @@ export function buildBatchPlan(
   }
   if (!jobs.length) issues.push({ severity: "ERROR", message: "No selected destination has importable rows." });
   return { jobs, issues };
+}
+
+// Match the native Sales Tracker unified import payload before hashing a server receipt.
+// This preserves the native import plan's ability to recognize the same reviewed data.
+export function normalizeSalesImportPayload(params: Record<string, unknown>) {
+  const upper = (value: unknown) => String(value ?? "").trim().toUpperCase();
+  const normalizeFields = (row: Record<string, unknown>) => ({ ...row, brand: upper(row.brand),
+    description: upper(row.description), category: upper(row.category), sub_category: upper(row.sub_category) });
+  return {
+    ...params,
+    ...(Array.isArray(params.p_items) ? { p_items: params.p_items.map(normalizeFields) } : {}),
+    ...(Array.isArray(params.p_sales) ? { p_sales: params.p_sales.map((sale: Record<string, unknown>) => ({
+      ...sale, customer: upper(sale.customer), ps_name: upper(sale.ps_name),
+      lines: (sale.lines as Record<string, unknown>[]).map(normalizeFields),
+    })) } : {}),
+    ...(params.p_label ? { p_label: upper(params.p_label) } : {}),
+  };
+}
+
+// Only Sales Tracker jobs belong to its server ledger. Never silently fall back
+// to non-receipted writes, and never open a fresh generation automatically.
+export async function prepareBatchSalesRecovery(engine: Engine, jobs: BatchJob[],
+  rpc: (name: string, params: Record<string, unknown>) => PromiseLike<unknown>) {
+  const selected = jobs.filter(job => job.target === "sales");
+  if (!selected.length) return new Map<string, SalesJob>();
+  if (selected.some(job => !job.sales) || typeof engine.prepareDurableImportJobs !== "function") {
+    throw Error("Sales Tracker durable import recovery is unavailable. No import steps started.");
+  }
+  const recovered = await engine.prepareDurableImportJobs(selected.map(job => job.sales!), rpc, () => false);
+  if (!Array.isArray(recovered.jobs) || recovered.jobs.length !== selected.length ||
+      recovered.jobs.some((job, index) => job.rpc !== selected[index].sales!.rpc ||
+        !job.receipt?.plan || job.receipt.index !== index ||
+        job.receipt.plan !== recovered.jobs[0].receipt?.plan)) {
+    throw Error("Sales Tracker returned an invalid import recovery plan. No import steps started.");
+  }
+  return new Map(selected.map((job, index) => [job.key, recovered.jobs[index]]));
 }
 
 export async function runBatch(jobs: BatchJob[], authorize: (job: BatchJob) => Promise<void>,

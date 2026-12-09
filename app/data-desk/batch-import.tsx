@@ -6,7 +6,7 @@ import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { withBasePath } from "@/lib/base-path";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { parsePriceMemo } from "@/lib/price-memos/parse-price-memo";
-import { buildBatchPlan, isPromotionPdfWorkbook, loadBatchEngine, runBatch, salesOperations, sourceDivisions,
+import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, salesOperations, sourceDivisions,
   type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source } from "@/lib/ptg/batch-import";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true";
@@ -193,18 +193,34 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
     busy.current = true; setProgress("Importing reviewed data…");
     let salesClient: SupabaseClient | undefined;
     try {
+      const authorizeSales = async () => {
+        await verifyPtg(sessionId);
+        const access = await verifySales();
+        if (JSON.stringify(access.scope) !== JSON.stringify(review.scope)) throw new Error("Sales Tracker account or branch scope changed. Start a new review.");
+        return access.client;
+      };
+      const recovered = await prepareBatchSalesRecovery(engine, review.jobs, async (name, params) => {
+        const client = await authorizeSales();
+        return client.rpc(name, params);
+      });
       await runBatch(review.jobs, async job => {
         await verifyPtg(sessionId);
         if (job.target === "sales") {
-          const access = await verifySales();
-          if (JSON.stringify(access.scope) !== JSON.stringify(review.scope)) throw new Error("Sales Tracker account or branch scope changed. Start a new review.");
-          salesClient = access.client;
+          salesClient = await authorizeSales();
         }
       }, async job => {
         if (job.sales && salesClient) {
-          const item = { ...job.sales };
-          const client = salesClient;
-          try { await engine.executeImportJobs([item], (name, params) => client.rpc(name, params)); }
+          const recoveredJob = recovered.get(job.key);
+          if (!recoveredJob?.receipt) throw Error("Missing Sales Tracker import receipt. No direct write was attempted.");
+          const item = { ...recoveredJob };
+          try { await engine.executeImportJobs([item], async (name, params, receipt) => {
+            if (!receipt) throw Error("Missing Sales Tracker import receipt.");
+            const client = await authorizeSales();
+            return client.rpc("branchline_import_plan_step", {
+              p_plan: receipt.plan, p_index: receipt.index, p_operation: name,
+              p_payload: normalizeSalesImportPayload(params),
+            });
+          }); }
           catch (failure) { if (item.status === "pending") return { state: "blocked", detail: message(failure) }; throw failure; }
           if (item.status !== "done") throw new Error("Sales Tracker did not confirm the result.");
         } else if (job.ptg) {
@@ -221,7 +237,8 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         } else throw new Error("The destination could not be verified.");
         return { state: "saved", detail: undefined };
       }, jobs => setReview({ ...review, jobs }));
-    } finally { busy.current = false; setProgress(""); setConfirm(false); setInventoryConfirm(false); }
+    } catch (failure) { setError(message(failure)); }
+    finally { busy.current = false; setProgress(""); setConfirm(false); setInventoryConfirm(false); }
   }
 
   const branchOptions = branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>);
@@ -230,10 +247,10 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   </select>;
   const list: readonly Operation[] = tool ? salesOperations : [...salesOperations, "ptg-catalog", "ptg-memos"];
   return <main className="ptg-main">
-    <h1>{tool?.label ?? "Unified Import"}</h1>
+    <h1>{tool?.label ?? "Unified Importer 2.0"}</h1>
     <p>{tool
       ? "Choose your original Excel or CSV downloads and review the extracted records for Sales Tracker here in Data Desk. A Sales Tracker administrator session is required."
-      : "Inspect the original Excel or CSV downloads together, then review the extracted records for both apps."}</p>
+      : "Inspect the original Excel or CSV downloads together, then review the extracted records for Branchline and Sales Tracker. Existing specialized import tools remain available."}</p>
     {!writes && <p role="status"><strong>Dry run only.</strong> {tool
       ? "This build prepares the import without saving to Sales Tracker."
       : "This build prepares the import without saving to either app."}</p>}
@@ -321,7 +338,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         <ul>{otherIssues.slice(0, 100).map((issue, index) => <li key={index}>{issue.severity} · {issue.source_file ? issue.source_file + " · " : ""}{issue.message}</li>)}</ul>
         {otherIssues.length > 100 && <p>Showing the first 100 review notes.</p>}</details>}
       {review.jobs.length > 0 && <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>App</th><th>Data and count</th><th>Scope</th><th>Result</th></tr></thead>
-        <tbody>{review.jobs.map(job => <tr key={job.key}><td>{job.target === "sales" ? "Sales Tracker" : "PTG"}</td>
+        <tbody>{review.jobs.map(job => <tr key={job.key}><td>{job.target === "sales" ? "Sales Tracker" : "Branchline"}</td>
           <td>{job.label}</td><td>{job.scope}</td><td>{job.state === "verify" ? "Check destination before retrying" : job.state}
             {job.detail && " · " + job.detail}</td></tr>)}</tbody></table></div>}
       {writes && !uncertain && review.jobs.some(job => job.state === "pending" || job.state === "blocked") && !blockingIssues.length && <fieldset disabled={!!progress}>

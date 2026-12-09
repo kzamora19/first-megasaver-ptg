@@ -10,7 +10,7 @@ export default function WorkspaceDownloadPage() {
     <main className="shell">
       <section className="hero">
         <h1>Branchline Workspace</h1>
-        <p className="intro">Open Sales Tracker and Price Tag Generator in one window using the account details for each app.</p>
+        <p className="intro">Open Sales Tracker and Branchline in one window using the account details for each app.</p>
       </section>
       <section className="panel install-panel">
         <h2>Ubuntu and other computers</h2>
@@ -19,7 +19,7 @@ export default function WorkspaceDownloadPage() {
         <p>To add an app icon in Chrome, open Workspace and choose <strong>⋮ → Cast, save, and share → Install page as app</strong>.</p>
         <p>Open an app directly</p>
         <p><a className="admin-link" href="https://kzamora19.github.io/branchline/">Sales Tracker</a>
-          {" · "}<a className="admin-link" href={withBasePath("/login/")}>Price Tag Generator</a></p>
+          {" · "}<a className="admin-link" href={withBasePath("/login/")}>Branchline</a></p>
       </section>
       <section className="panel install-panel">
         <h2>Android and iPhone</h2>
@@ -37,7 +37,7 @@ export default function WorkspaceDownloadPage() {
         <ol>
           <li>Run <strong>Branchline Workspace Setup.exe</strong>.</li>
           <li>Open <strong>Branchline Workspace</strong> from the Start menu.</li>
-          <li>Choose <strong>Sales Tracker</strong> or <strong>Price Tag Generator</strong> and sign in with the details for that app.</li>
+          <li>Choose <strong>Sales Tracker</strong> or <strong>Branchline</strong> and sign in with the details for that app.</li>
         </ol>
         <p className="admin-muted">This installer requires x64 Windows, an internet connection, and the Microsoft Edge WebView2 Runtime. Setup links to Microsoft’s download if the runtime is missing.</p>
       </section>
