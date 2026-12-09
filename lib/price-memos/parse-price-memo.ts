@@ -66,6 +66,9 @@ export async function parsePriceMemo(file: File): Promise<ParsedMemo> {
   if (!workbook.SheetNames.length) throw new Error("The workbook has no worksheets.");
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" }) as unknown[][];
+  return parsePriceMemoRows(rows,file.name);
+}
+export function parsePriceMemoRows(rows:unknown[][],fileName:string):ParsedMemo{
   if (!rows.length) throw new Error("The uploaded memo is empty.");
   const headerRow = rows.findIndex(row => {
     const h = row.map(norm);
@@ -86,7 +89,7 @@ export async function parsePriceMemo(file: File): Promise<ParsedMemo> {
     m24: findHeaderAbove(rows,headerRow,"24 MONTHS")
   };
   if(c.tag<0)throw Error("Could not locate the Tag This price column.");
-  const meta = memoInfo(rows,file.name);
+  const meta = memoInfo(rows,fileName);
   const products: MemoProduct[] = [];
   let eligible=0;
   for (const row of rows.slice(headerRow+1)) {
@@ -97,7 +100,7 @@ export async function parsePriceMemo(file: File): Promise<ParsedMemo> {
     const remarks=clean(row[c.remarks]), status=classify(remarks);
     eligible++;
     products.push({
-      period:meta.period, source_file:file.name, brand, category, barcode, model,
+      period:meta.period, source_file:fileName, brand, category, barcode, model,
       srp:money(row[c.srp]), cash_payment:c.cash<0?0:money(row[c.cash]), tag_this:c.tag<0?0:money(row[c.tag]),
       months_6:c.m6<0?0:money(row[c.m6]), months_9:c.m9<0?0:money(row[c.m9]),
       months_12:c.m12<0?0:money(row[c.m12]), months_18:c.m18<0?0:money(row[c.m18]),

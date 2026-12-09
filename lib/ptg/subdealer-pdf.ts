@@ -49,11 +49,13 @@ const canonicalMemo = (value: string) => value.toUpperCase().replace(/^SUBD(20\d
 export function subdealerMemoNumber(fileName: string, headingText: string) {
   const filenameId = (fileName.match(memoPattern) ?? [])[0];
   if (!filenameId) throw Error("Memo number is missing from the filename.");
-  const printed = headingText.match(memoPattern) ?? [];
+  // A replacement notice names the superseded memo, not the new memo.
+  const currentHeading=headingText.replace(/\bREPLACEMENT\s+TO\s+MEMO\s+NO\.?\s*:\s*(?:SUBCON-\d+|SUBD?20\d{2}-\d+)/gi," ");
+  const printed = currentHeading.match(memoPattern) ?? [];
   const verified = printed.find(id => canonicalMemo(id) === canonicalMemo(filenameId));
   // Some PDFs mention a different memo being superseded; never use that
   // reference as the current memo number.
-  if (!verified) throw Error("The memo number printed in the PDF does not match its filename.");
+  if (!verified || new Set(printed.map(canonicalMemo)).size!==1) throw Error("The current memo number printed in the PDF is ambiguous or does not match its filename.");
   return canonicalMemo(verified);
 }
 

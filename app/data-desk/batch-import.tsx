@@ -305,6 +305,9 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
       {sources.length > 0 && <>
         {(!tool?.operation || tool.operation==="inventory") && <>
           <h2>What should this batch import?</h2>
+          {sheets.some(s=>s.config.role==="forecast")&&<p><strong>Annual Sales Forecast detected.</strong> Use these reports for catalog classification and SRP evidence. Monthly totals, costs, forecasts and current-inventory columns are not sales transactions or live stock snapshots.</p>}
+          {sheets.some(s=>s.config.role==="memo")&&<p><strong>Price memos detected.</strong> Regular and kiosk formats remain separate even when their printed memo number is identical.</p>}
+          {stockSheets.length===1&&<p><strong>Quantity report detected.</strong> Reference quantities cover all included locations. Live inventory requires complete matching serialized coverage.</p>}
           {list.map(operation => <p key={operation}><label><input type="checkbox" checked={operations.includes(operation)} disabled={tool?.operation===operation}
             onChange={event => void selectOperation(operation, event.target.checked)} /> {labels[operation]}</label></p>)}
           <label>Pricing as of <input type="date" value={asOf} onChange={event => { setAsOf(event.target.value); invalidate(); }} /></label>
@@ -349,6 +352,10 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
         </fieldset>}
         {inventorySheets.length > 0 && <fieldset>
           <legend>Inventory snapshot and coverage</legend>
+          {stockSheets.length===1&&stockSheets[0].reportDate&&inventorySheets.some(s=>s.config.role==="serials")&&<div>
+            <p>Quantity snapshot: {stockSheets[0].reportDate.slice(0,19).replace("T"," ")} Philippine time. Serial reports may have been generated a few seconds later.</p>
+            <button type="button" className="admin-button" onClick={()=>{if(window.confirm("Use the printed quantity timestamp as the shared snapshot cutoff? Confirm there were no stock changes between the reports."))configure(inventorySheets.map(s=>s.id),{reportDate:stockSheets[0].reportDate});}}>Use quantity report timestamp for paired review</button>
+          </div>}
           {singlePair ? <>
             <ul>{inventorySheets.map(sheet => <li key={sheet.id}>
               {sheet.file} · Printed timestamp {sheet.reportDate ? sheet.reportDate.slice(0, 19).replace("T", " ") : "unavailable"}
@@ -359,7 +366,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
             <p><label><input type="checkbox" checked={inventorySheets.every(sheet => sheet.config.complete)}
               onChange={event => configure(inventorySheets.map(sheet => sheet.id), { complete: event.target.checked })} /> Both reports are complete for their covered locations</label></p>
           </> : inventorySheets.map(sheet => <div key={sheet.id}>
-            <p><strong>{sheet.file} · {sheet.name}</strong></p>
+            <p><strong>{sheet.file} · {sheet.name}</strong> · Printed timestamp {sheet.reportDate ? sheet.reportDate.slice(0,19).replace("T"," ") : "unavailable"}</p>
             <p><label>Snapshot time (Philippine time) <input type="datetime-local" step="1" value={sheet.config.reportDate.slice(0, 19)}
               onChange={event => configure(sheet.id, { reportDate: snapshotTime(event.target.value) })} /></label></p>
             <p><label><input type="checkbox" checked={sheet.config.complete} onChange={event => configure(sheet.id, { complete: event.target.checked })} /> Report is complete for its included branches</label></p>
