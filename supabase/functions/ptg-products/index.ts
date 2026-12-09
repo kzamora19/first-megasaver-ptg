@@ -582,6 +582,14 @@ Deno.serve(async request => {
       case "insights": return await productInsights(origin, session, body, request);
       case "master-search": return await searchProductMaster(origin, session, body);
       case "master-import": return await importProductMaster(origin, session, body);
+      case "master-import-capability": {
+        if(session.role!=="SYSTEM_ADMIN"||session.mustChangePassword)return respond(origin,fail("Active System Admin required."),403);
+        if(Deno.env.get("PTG_ENABLE_REVIEWED_CATALOG_WRITES")!=="true")return respond(origin,fail("Reviewed catalog writes are disabled pending controlled release."),403);
+        const result=await admin.rpc("ptg_catalog_receipt_capability");
+        if(result.error||result.data?.version!==1||result.data?.receipt_parts!==25)
+          return respond(origin,fail("Reviewed catalog receipt unavailable."),503);
+        return respond(origin,{ok:true,capability:result.data});
+      }
       case "master-import-reviewed": {
         if(session.role!=="SYSTEM_ADMIN"||session.mustChangePassword)return respond(origin,fail("Active System Admin required."),403);
         if(Deno.env.get("PTG_ENABLE_REVIEWED_CATALOG_WRITES")!=="true")return respond(origin,fail("Reviewed catalog writes are disabled pending controlled release."),403);

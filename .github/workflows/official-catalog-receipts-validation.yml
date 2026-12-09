@@ -2,6 +2,13 @@ name: PTG reviewed catalog receipts (DISPOSABLE DATABASE ONLY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
+  pull_request:
+    branches: [migration/github-pages]
+    paths:
+      - 'supabase/official-catalog-receipts-candidate.sql'
+      - 'supabase/tests/official-catalog-receipts.test.sql'
+      - 'supabase/functions/ptg-products/index.ts'
+      - '.github/workflows/official-catalog-receipts-validation.yml'
 permissions:
   contents: read
 jobs:

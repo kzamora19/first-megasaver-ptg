@@ -219,6 +219,13 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         if(error || data?.version!==2 || data?.catalog_insert_only!==true || data?.reference_receipts!==true)
           throw Error("Unified Inventory 2.0 server is not ready. No import steps started. Use the existing fallback only after reviewing its scope.");
       }
+      if(review.jobs.some(job=>job.ptg?.body.action==="master-import-reviewed")){
+        await verifyPtg(sessionId);
+        const result=await invokePtgData("ptg-products",{action:"master-import-capability"});
+        const capability=result.capability as {version?:number;receipt_parts?:number}|undefined;
+        if(capability?.version!==1||capability.receipt_parts!==25)
+          throw Error("Branchline catalog receipt service is not ready. No import steps started.");
+      }
       const recovered = await prepareBatchSalesRecovery(engine, review.jobs, async (name, params) => {
         const client = await authorizeSales();
         return client.rpc(name, params);
