@@ -135,10 +135,13 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
     p_regular_only: !includeSubdealer && body.regular_only === true,
     ...stock,
   };
+  // The legacy regular-only filter excludes promotions but can still select a kiosk workbook.
+  const searchFormat = memoFormat || (params.p_regular_only ? "MEMO_LIST" : "");
   const { data, error } = includeSubdealer
     ? await admin.rpc("ptg_ordered_product_search_secure", { ...params, p_include_subdealer: true })
-    : memoFormat ? await admin.rpc("ptg_ordered_product_search_by_format",{...params,p_memo_type:memoFormat})
-      : await admin.rpc("ptg_ordered_product_search", params);
+    : searchFormat
+    ? await admin.rpc("ptg_ordered_product_search_by_format", { ...params, p_memo_type: searchFormat })
+    : await admin.rpc("ptg_ordered_product_search", params);
   if (error || !data) return respond(origin, fail("Could not search imported memo products."), 500);
   const canSeeCashPrice = session.role === "SYSTEM_ADMIN" ||
     (session.role === "BRANCH_ADMIN" && session.legacyRole.trim().toUpperCase() === "BRANCH MANAGER");
