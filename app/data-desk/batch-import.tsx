@@ -7,7 +7,7 @@ import { withBasePath } from "@/lib/base-path";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { parsePriceMemo } from "@/lib/price-memos/parse-price-memo";
 import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, canRecoverBatchJob, reopenReceiptJobs, batchJournalKey, batchReviewFingerprint, readBatchJournal, beginBatchJournal, finishBatchJournal, salesOperations, inventoryOperations, isInventoryOperation, usesSalesDestination, sourceDivisions,
-  type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source, type StockContinuation } from "@/lib/ptg/batch-import";
+  type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source, type StockContinuation, type ClassificationEvidence } from "@/lib/ptg/batch-import";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true";
 const labels: Record<Operation, string> = {
@@ -57,6 +57,8 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
   const [parsers, setParsers] = useState<Awaited<ReturnType<typeof loadBatchEngine>>>();
   const [journalKey,setJournalKey]=useState("");
   const [journalPending,setJournalPending]=useState(false);
+  const [classificationSearch,setClassificationSearch]=useState("");
+  const [classificationPage,setClassificationPage]=useState(1);
   useEffect(()=>{
     let active=true;
     void (async()=>{
@@ -91,7 +93,12 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
   const skippedCount = review?.jobs.filter(job => job.state === "skipped").length ?? 0;
   const finished = !!review?.jobs.length && savedCount + skippedCount === review.jobs.length;
 
+  const classificationRows=(review?.jobs??[]).filter(job=>job.sales?.rpc==="branchline_fill_missing_classifications").flatMap(job=>job.sales!.params.p_items as ClassificationEvidence[]);
+  const matchingClassification=classificationRows.filter(row=>[row.barcode,row.brand,row.category,row.sub_category,row.evidence].some(value=>value.toLowerCase().includes(classificationSearch.trim().toLowerCase())));
+  const classificationPages=Math.max(1,Math.ceil(matchingClassification.length/50));
+  const shownClassificationPage=Math.min(classificationPage,classificationPages);
   function invalidate() {
+    setClassificationSearch("");setClassificationPage(1);
     setReview(undefined);
     setConfirm(false);
     setInventoryConfirm(false);
@@ -438,6 +445,11 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
       {otherIssues.length > 0 && <details><summary>{otherIssues.length} review notes</summary>
         <ul>{otherIssues.slice(0, 100).map((issue, index) => <li key={index}>{issue.severity} · {issue.source_file ? issue.source_file + " · " : ""}{issue.message}</li>)}</ul>
         {otherIssues.length > 100 && <p>Showing the first 100 review notes.</p>}</details>}
+      {classificationRows.length>0&&<details open><summary>Classification evidence · {classificationRows.length} barcodes</summary>
+        <p>Only missing compatible fields may be filled. A blank brand or subcategory is not evidence for a replacement. Final eligibility is rechecked by the server.</p>
+        <label>Search classification evidence <input type="search" value={classificationSearch} onChange={event=>{setClassificationSearch(event.target.value);setClassificationPage(1);}}/></label>
+        <p>Page {shownClassificationPage} of {classificationPages} · {matchingClassification.length} matching barcodes <button type="button" disabled={shownClassificationPage<=1} onClick={()=>setClassificationPage(shownClassificationPage-1)}>Previous</button> <button type="button" disabled={shownClassificationPage>=classificationPages} onClick={()=>setClassificationPage(shownClassificationPage+1)}>Next</button></p>
+        <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Barcode</th><th>Brand evidence</th><th>Category evidence</th><th>Subcategory evidence</th><th>Source</th></tr></thead><tbody>{matchingClassification.slice((shownClassificationPage-1)*50,shownClassificationPage*50).map(row=><tr key={row.barcode}><td>{row.barcode}</td><td>{row.brand||"Not supplied"}</td><td>{row.category}</td><td>{row.sub_category||"Not supplied"}</td><td>{row.evidence}</td></tr>)}</tbody></table></div></details>}
       {review.jobs.length > 0 && <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>App</th><th>Data and count</th><th>Scope</th><th>Result</th></tr></thead>
         <tbody>{review.jobs.map(job => <tr key={job.key}><td>{job.target === "sales" ? "Sales Tracker" : "Branchline"}</td>
           <td>{job.label}</td><td>{job.scope}</td><td>{job.state === "verify" ? "Check destination before retrying" : job.state}

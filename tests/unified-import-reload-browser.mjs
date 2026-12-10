@@ -12,11 +12,46 @@ assert.equal(execFileSync("git",["-C",workspace,"rev-parse","HEAD"],{encoding:"u
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",args:["--no-sandbox"]});
 try{
  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});
- await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-import-session"));
+ await ctx.addInitScript(()=>{
+  localStorage.setItem("ptg_app_session_id","synthetic-import-session");
+  const user={id:"00000000-0000-4000-8000-000000000001",aud:"authenticated",role:"authenticated",app_metadata:{},user_metadata:{},created_at:"2020-01-01T00:00:00Z"};
+  const expires_at=Math.floor(Date.now()/1000)+3600;
+  const encode=value=>btoa(JSON.stringify(value)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+  const token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:user.id,role:"authenticated",exp:expires_at})+".c3ludGhldGlj";
+  localStorage.setItem("sb-sales-example-auth-token",JSON.stringify({access_token:token,refresh_token:"synthetic",token_type:"bearer",expires_at,expires_in:3600,user}));
+ });
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  let commits=0,requests=0;const receipts=new Map();
+ let classificationCommits=0,classificationPreviews=0,classificationAllowed=true;
+ const classificationResult={products:1,rows:1,brand_fields:0,category_fields:1,subcategory_fields:1};
+ let classificationDigest="";
  await ctx.route("**/*",async route=>{
   const u=new URL(route.request().url());
+  if(u.hostname==="sales-example.supabase.co"){
+   if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
+   let data;
+   const body=route.request().method()==="POST"?route.request().postDataJSON()??{}:{};
+   const operation=u.pathname.split("/").at(-1);
+   if(u.pathname==="/auth/v1/user")data={id:"00000000-0000-4000-8000-000000000001",aud:"authenticated",role:"authenticated",app_metadata:{},user_metadata:{}};
+   else if(operation==="profiles")data={role:classificationAllowed?"admin":"manager",active:true,dealer_id:"qa-dealer"};
+   else if(operation==="branches")data=[{id:"00000000-0000-4000-8000-000000000011",name:"QA branch",code:"STG"}];
+   else if(operation==="unified_import_capabilities")data={version:1};
+   else if(operation==="branchline_unified_inventory_v2_capability")data={version:2,catalog_insert_only:true,reference_receipts:true,preserves_dependent_history:true,classification_fill_only:true,classification_category_only:true};
+   else if(operation==="branchline_classification_review"){
+    assert.equal(body.p_apply,false);assert.equal(body.p_items.length,1);
+    assert.equal(body.p_items[0].barcode,"00000002");assert.equal(body.p_items[0].brand,"");
+    assert.equal(body.p_items[0].category,"TV");assert.equal(body.p_items[0].sub_category,"LED");assert.ok(!("srp" in body.p_items[0]));
+    classificationPreviews++;data=classificationResult;
+   }else if(operation==="branchline_begin_import_plan"){
+    assert.equal(body.p_steps,1);assert.equal(body.p_new,false);assert.match(body.p_digest,/^[a-f0-9]{64}$/);
+    classificationDigest=body.p_digest;data={id:"00000000-0000-4000-8000-000000000111",committed:0,complete:false};
+   }else if(operation==="branchline_import_plan_step"){
+    assert.ok(classificationDigest);assert.equal(body.p_operation,"branchline_fill_missing_classifications");assert.equal(body.p_index,0);
+    assert.equal(body.p_payload.p_items[0].brand,"");assert.equal(body.p_payload.p_items[0].category,"TV");assert.ok(!("srp" in body.p_payload.p_items[0]));
+    classificationCommits++;data=classificationResult;
+   }else throw Error("Unexpected synthetic Sales Tracker request "+u.pathname);
+   return route.fulfill({status:200,headers:cors,body:JSON.stringify(data)});
+  }
   if(u.hostname==="example.supabase.co"){
    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
    const body=route.request().postDataJSON()??{};let payload={ok:true};
@@ -78,6 +113,30 @@ try{
  await prepare(90);
  await page.getByText(/Import complete\. Saved: 1\. Skipped: 0/).waitFor();
  assert.equal(requests,2);assert.equal(commits,1);assert.equal(await markerCount(),0);
+ // Exercise forecast-only classification through the actual exported browser UI.
+ const forecast=XLSX.utils.book_new();XLSX.utils.book_append_sheet(forecast,XLSX.utils.aoa_to_sheet([
+  ["Item Category","Sub Category","item Code","Item Name","SRP"],["TV","LED","00000002","QA FORECAST MODEL",100]
+ ]),"SalesForecast_w_srp");
+ await page.goto(host+base+"data-desk/");
+ await page.locator('input[type="file"]').first().setInputFiles({name:"QA Forecast 2020.xlsx",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:Buffer.from(XLSX.write(forecast,{type:"buffer",bookType:"xlsx"}))});
+ await page.getByRole("checkbox",{name:/I verified the PDF types and destinations/}).check();
+ await page.getByRole("button",{name:"Open destination reviews"}).click();
+ await page.getByRole("button",{name:/Inspect 1 routed workbook/}).click();
+ const fill=page.getByRole("checkbox",{name:/Sales Tracker · Fill missing classifications only/});
+ classificationAllowed=false;await fill.check();
+ await page.getByText("An active Sales Tracker administrator account is required.",{exact:true}).waitFor();
+ assert.equal(classificationCommits,0);
+ classificationAllowed=true;await fill.check();
+ await page.getByRole("button",{name:"Extract and review"}).click();
+ await page.getByText("Review ready. Nothing has been saved.",{exact:true}).waitFor();
+ await page.getByText("Classification evidence · 1 barcodes",{exact:true}).waitFor();
+ await page.getByRole("cell",{name:"Not supplied",exact:true}).waitFor();
+ assert.equal(classificationPreviews,1);assert.equal(classificationCommits,0);
+ await page.getByRole("checkbox",{name:"I reviewed the counts and destinations."}).check();
+ await page.getByRole("button",{name:"Import reviewed data"}).click();
+ await page.getByText(/Import complete\. Saved: 1\. Skipped: 0/).waitFor();
+ assert.equal(classificationCommits,1);assert.equal(await markerCount(),0);
+ console.log("PASS actual forecast classification browser flow: non-admin denied, evidence preview, explicit confirmation and fill-only receipt");
  assert.deepEqual(errors,[]);
  console.log("PASS real Data Desk UI + pinned Workspace parser: reload guard blocks modified requests and same reviewed memo recovers once (synthetic services only)");
  await ctx.close();

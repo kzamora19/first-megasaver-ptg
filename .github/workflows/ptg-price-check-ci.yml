@@ -46,6 +46,8 @@ jobs:
           NEXT_PUBLIC_BASE_PATH: /first-megasaver-ptg
           NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_test
+          NEXT_PUBLIC_SALES_TRACKER_SUPABASE_URL: https://sales-example.supabase.co
+          NEXT_PUBLIC_SALES_TRACKER_SUPABASE_PUBLISHABLE_KEY: sb_publishable_synthetic
           NEXT_PUBLIC_PTG_USE_EDGE_AUTH: "true"
           NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
           NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "true"
