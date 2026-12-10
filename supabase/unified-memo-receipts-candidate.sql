@@ -72,7 +72,7 @@ begin
  v_summary:=jsonb_build_object('skipped',(v_result->>'skipped')::boolean,'duplicate',coalesce((v_result->>'duplicate')::boolean,false),
  'totalProducts',(v_result->>'totalProducts')::integer);
  if p_kind='promotion' then v_summary:=v_summary||jsonb_build_object('addedProducts',(v_result->>'addedProducts')::integer);end if;
- if p_kind='regular' and v_result ? 'storedMemoId' then
+ if p_kind in ('regular','subdealer') and v_result ? 'storedMemoId' then
    v_summary:=v_summary||jsonb_build_object('storedMemoId',v_result->>'storedMemoId','printedMemoNumber',memo,'memoType',typ);
  end if;
  insert into ptg_recovery_private.memo_receipts(actor_id,request_hash,kind,summary)

@@ -242,7 +242,7 @@ Deno.serve(async request => {
     }
     if (requestedAction === "price-revisions") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
-      const memoNumber = clean(body.memoId, 120);
+      const memoNumber = clean(body.memoId, 140);
       const offset = Number(body.offset ?? 0);
       if (!memoNumber || !Number.isSafeInteger(offset) || offset < 0 || offset > 50000)
         return respond(origin, fail("Provide a memo number and valid audit page."), 400);
@@ -299,6 +299,7 @@ Deno.serve(async request => {
           return {
             id: event.id,
             memoId: clean(event.target_identifier, 120),
+            storedMemoId: clean(meta.stored_memo_id, 140) || clean(event.target_identifier, 120),
             action: clean(event.action, 30),
             createdAt: event.created_at,
             importedBy: clean(names.get(event.actor_user_id) || "Former / unknown user", 120),

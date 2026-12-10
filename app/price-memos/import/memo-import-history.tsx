@@ -8,6 +8,7 @@ import { useEffect } from "react";
 type MemoAuditEvent = {
   id: number;
   memoId: string;
+  storedMemoId?: string;
   action: string;
   createdAt: string;
   importedBy: string;
@@ -76,13 +77,13 @@ export default function MemoImportHistory() {
               <th>Period</th><th>Source file</th><th>Type</th><th>Products</th><th>Rows replaced</th><th>Price changes</th></tr></thead>
             <tbody>{events.length ? events.map(event => <tr key={event.id}>
               <td>{event.createdAt ? new Date(event.createdAt).toLocaleString("en-PH") : "—"}</td>
-              <td>{event.memoId || "—"}</td><td>{event.action || "—"}</td>
+              <td>{event.memoId || "—"}{event.storedMemoId && event.storedMemoId!==event.memoId && <small style={{display:"block"}}>Record: {event.storedMemoId}</small>}</td><td>{event.action || "—"}</td>
               <td>{event.importedBy || "—"}</td><td>{event.period || "—"}</td>
               <td title={event.sourceFile || ""}>{event.sourceFile || "—"}</td>
               <td>{event.memoType || "—"}</td>
               <td>{event.productCount == null ? "—" : event.productCount.toLocaleString()}</td>
               <td>{event.supersededRows == null ? "—" : event.supersededRows.toLocaleString()}</td>
-              <td><button type="button" disabled={!event.memoId || busy} onClick={() => { setRevisionDraft(event.memoId); setSelectedRevisionMemo(event.memoId); }}>Review revisions</button></td>
+              <td><button type="button" disabled={!event.memoId || busy} onClick={() => { setRevisionDraft(event.storedMemoId || event.memoId); setSelectedRevisionMemo(event.storedMemoId || event.memoId); }}>Review revisions</button></td>
             </tr>) : <tr><td colSpan={10}>No successful import events found for this selection.</td></tr>}</tbody>
           </table></div>
           <div className="ptg-memo-history-pages">
@@ -93,7 +94,7 @@ export default function MemoImportHistory() {
         </>}
         <div className="ptg-history-open">
           <label className="admin-field"><span>Price changes for memo</span>
-            <input type="search" maxLength={120} value={revisionDraft} placeholder="Select an imported memo or enter a memo number"
+            <input type="search" maxLength={140} value={revisionDraft} placeholder="Select an imported memo or enter a memo number"
               onChange={event => setRevisionDraft(event.target.value)} />
             <button type="button" disabled={busy || !revisionDraft.trim()}
               onClick={() => setSelectedRevisionMemo(revisionDraft.trim())}>View price changes</button>
