@@ -8,6 +8,8 @@ on:
       - 'supabase/tests/actual-memo-writer*'
       - 'supabase/memo-format-search-candidate.sql'
       - 'supabase/tests/memo-format-search*'
+      - 'supabase/memo-classification-evidence-candidate.sql'
+      - 'supabase/tests/memo-classification-evidence.test.sql'
       - 'supabase/tests/unified-memo-receipts*'
       - 'supabase/functions/ptg-memos/index.ts'
       - '.github/workflows/unified-memo-receipts.yml'
@@ -34,3 +36,4 @@ jobs:
       - run: psql -h 127.0.0.1 -U postgres -d memo_test -v ON_ERROR_STOP=1 -f supabase/tests/memo-type-identity-fixture.sql -f supabase/memo-type-identity-candidate.sql -f supabase/tests/memo-type-identity.test.sql
       - run: psql -h 127.0.0.1 -U postgres -d memo_test -v ON_ERROR_STOP=1 -f supabase/tests/actual-memo-writer-fixture.sql -f supabase/tests/actual-memo-writer.test.sql
       - run: psql -h 127.0.0.1 -U postgres -d memo_test -v ON_ERROR_STOP=1 -f supabase/tests/memo-format-search-fixture.sql -f supabase/memo-format-search-candidate.sql -f supabase/tests/memo-format-search.test.sql
+      - run: psql -h 127.0.0.1 -U postgres -d memo_test -v ON_ERROR_STOP=1 -f supabase/memo-classification-evidence-candidate.sql -f supabase/tests/memo-classification-evidence.test.sql

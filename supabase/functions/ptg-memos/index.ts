@@ -103,6 +103,15 @@ Deno.serve(async request => {
     }
     const body = await request.json() as Record<string, unknown>;
     const requestedAction = clean(body.action, 20).toLowerCase();
+    if (requestedAction === "classification-read") {
+      if(session.role!=="SYSTEM_ADMIN")return respond(origin,fail("System Admin access required."),403);
+      const codes=body.barcodes;
+      if(!Array.isArray(codes)||codes.length<1||codes.length>200||codes.some(code=>typeof code!=="string"||!/^[A-Za-z0-9-]{1,64}$/.test(code))||new Set(codes).size!==codes.length)
+        return respond(origin,fail("Provide 1–200 distinct exact barcodes."),400);
+      const {data,error}=await admin.rpc("ptg_memo_classification_evidence",{p_codes:codes});
+      if(error||!Array.isArray(data)||data.length!==codes.length)return respond(origin,fail("Memo classification evidence is unavailable."),503);
+      return respond(origin,{ok:true,evidence:data});
+    }
     if (requestedAction === "registry-branches") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
       if (!(await registryReleaseEnabled("admin_import"))) return respond(origin, fail("Registry not enabled."), 503);

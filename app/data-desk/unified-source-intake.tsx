@@ -38,7 +38,7 @@ export default function UnifiedSourceIntake({verifyPtg,verifySales}:Props){
     {!groups&&rows.length>0&&<><label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I verified the PDF types and destinations, including restricted Subdealer prices.</label><p><button type="button" className="admin-button" disabled={busy||!confirmed||rows.some(r=>!r.duplicateOf&&(!!r.error||!r.route))} onClick={route}>Open destination reviews</button></p></>}
     {groups&&<p role="status">Sources locked for this review. Each destination must be reviewed and confirmed separately; no source has been published by routing. To begin another batch, first finish or reconcile all destination results, then reopen Data Desk.</p>}
     <p>Existing individual importers remain available. Unsupported files must be removed by selecting a corrected source set before routing.</p>
-    {!groups&&<p><a href="?mode=workbook">Workbook / CSV importer</a>{" · "}<a href="?mode=promotion-pdf">Promotion PDF importer</a>{" · "}<a href="?mode=subdealer">Subdealer importer</a>{" · "}<a href="?mode=catalog">Catalog comparison</a></p>}
+    {!groups&&<p><a href="?mode=workbook">Workbook / CSV importer</a>{" · "}<a href="?mode=promotion-pdf">Promotion PDF importer</a>{" · "}<a href="?mode=subdealer">Subdealer importer</a>{" · "}<a href="?mode=catalog">Catalog comparison</a>{" · "}<a href="?mode=classification-repair">Repair missing Sales Tracker classifications from existing memos</a></p>}
    </section>
   </main>
   {groups?.workbook.length?<BatchImport verifyPtg={verifyPtg} verifySales={verifySales} intakeFiles={groups.workbook} acquireWrite={acquireWrite}/>:null}
