@@ -244,6 +244,64 @@ export async function prepareBatchSalesRecovery(engine: Engine, jobs: BatchJob[]
   return new Map(selected.map((job, index) => [job.key, recovered.jobs[index]]));
 }
 
+// Browser journal is a guard, not the durable authority. It contains only
+// the SHA-256 identity of the reviewed request and the number of steps.
+const canonicalReview=(v:unknown):unknown=>Array.isArray(v)?v.map(canonicalReview):
+  v!==null&&typeof v==="object"?Object.fromEntries(Object.entries(v).filter(([,value])=>value!==undefined)
+    .sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,value])=>[k,canonicalReview(value)])):v;
+async function reviewHash(value:unknown,cryptoApi=globalThis.crypto){
+  if(!cryptoApi?.subtle)throw Error("Secure import recovery requires Web Crypto.");
+  const hash=await cryptoApi.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(canonicalReview(value))));
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+}
+export async function batchJournalKey(sessionId:string,cryptoApi=globalThis.crypto){
+  if(!sessionId)throw Error("An active session is required for import recovery.");
+  return "branchline-unified-import-v1:"+await reviewHash(["session",sessionId],cryptoApi);
+}
+export async function batchReviewFingerprint(jobs:BatchJob[],scope:unknown,cryptoApi=globalThis.crypto){
+  if(!jobs.length)throw Error("Review has no import steps.");
+  const groups=new Map<unknown,number>();
+  const normalized=jobs.map(job=>{
+    if(job.target==="sales"&&job.sales){
+      const params=normalizeSalesImportPayload(job.sales.params);
+      if(params.p_batch!=null){
+        if(!groups.has(params.p_batch))groups.set(params.p_batch,groups.size);
+        params.p_batch="batch-group:"+groups.get(params.p_batch);
+      }
+      return {target:"sales",rpc:job.sales.rpc,params};
+    }
+    if(job.target==="ptg"&&job.ptg)return {target:"ptg",functionName:job.ptg.functionName,body:job.ptg.body};
+    throw Error("Invalid reviewed destination.");
+  });
+  return reviewHash(["unified-batch-v1",scope??null,normalized],cryptoApi);
+}
+type JournalStorage=Pick<Storage,"getItem"|"setItem"|"removeItem">;
+type BatchJournal={version:1;fingerprint:string;steps:number};
+export function readBatchJournal(storage:JournalStorage,key:string):BatchJournal|undefined{
+  const raw=storage.getItem(key);
+  if(raw===null)return;
+  let value;
+  try{value=JSON.parse(raw);}catch{throw Error("Previous import recovery marker is unreadable. Reconcile destination history before clearing it.");}
+  if(value?.version!==1||!/^[0-9a-f]{64}$/.test(value.fingerprint??"")||!Number.isSafeInteger(value.steps)||value.steps<1)
+    throw Error("Invalid previous import recovery marker. Reconcile destination history before clearing it.");
+  return value as BatchJournal;
+}
+export function beginBatchJournal(storage:JournalStorage,key:string,fingerprint:string,steps:number){
+  const previous=readBatchJournal(storage,key);
+  if(previous&&(previous.fingerprint!==fingerprint||previous.steps!==steps))
+    throw Error("An earlier workbook import has not finished or been reconciled. Re-select the same original sources and review settings, or independently verify its results before clearing the recovery marker.");
+  const journal:BatchJournal={version:1,fingerprint,steps};
+  storage.setItem(key,JSON.stringify(journal));
+  return journal;
+}
+export function finishBatchJournal(storage:JournalStorage,key:string,fingerprint:string,jobs:BatchJob[]){
+  const marker=readBatchJournal(storage,key);
+  if(!marker||marker.fingerprint!==fingerprint||marker.steps!==jobs.length||
+    !jobs.every(job=>job.state==="saved"||job.state==="skipped"))return false;
+  storage.removeItem(key);
+  return true;
+}
+
 export function canRecoverBatchJob(job:BatchJob){
   return job.state==="verify" && (job.target==="sales"&&!!job.sales ||
     job.ptg?.functionName==="ptg-products"&&job.ptg.body.action==="master-import-reviewed" || job.ptg?.functionName==="ptg-memos"&&job.ptg.body.action==="import-reviewed");

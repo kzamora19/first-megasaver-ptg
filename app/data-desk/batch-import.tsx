@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { withBasePath } from "@/lib/base-path";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { parsePriceMemo } from "@/lib/price-memos/parse-price-memo";
-import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, canRecoverBatchJob, reopenReceiptJobs, salesOperations, inventoryOperations, isInventoryOperation, usesSalesDestination, sourceDivisions,
+import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload, isPromotionPdfWorkbook, loadBatchEngine, runBatch, canRecoverBatchJob, reopenReceiptJobs, batchJournalKey, batchReviewFingerprint, readBatchJournal, beginBatchJournal, finishBatchJournal, salesOperations, inventoryOperations, isInventoryOperation, usesSalesDestination, sourceDivisions,
   type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source, type StockContinuation } from "@/lib/ptg/batch-import";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true";
@@ -54,6 +54,20 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
   const [inventoryConfirm, setInventoryConfirm] = useState(false);
   const busy = useRef(false);
   const [parsers, setParsers] = useState<Awaited<ReturnType<typeof loadBatchEngine>>>();
+  const [journalKey,setJournalKey]=useState("");
+  const [journalPending,setJournalPending]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    void (async()=>{
+      try{
+        const key=await batchJournalKey(sessionId);
+        if(!active)return;
+        setJournalKey(key);
+        setJournalPending(!!readBatchJournal(window.sessionStorage,key));
+      }catch(failure){if(active){setJournalPending(true);setError(message(failure));}}
+    })();
+    return ()=>{active=false;};
+  },[sessionId]);
   const included = sources.filter(source => !disabledSources.includes(source.file.name));
   const sheets = included.flatMap(source => source.sheets).filter(sheet => !excluded.includes(sheet.id));
   const centralInventory=operations.some(isInventoryOperation);
@@ -99,7 +113,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
       const [xlsx, engine] = await Promise.all([import("xlsx"), loadBatchEngine()]);
       setParsers(engine);
       const next: Source[] = [];
-      for (const [index, file] of files.entries()) {
+      for (const [index, file] of [...files].sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0).entries()) {
         setProgress("Inspecting file " + (index + 1) + " of " + files.length + "…");
         try {
           if (!/\.(xlsx|xls|xlsm|csv)$/i.test(file.name) || file.size > 20 * 1024 * 1024) {
@@ -166,7 +180,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
       const [knownProducts, knownStock] = await Promise.all([
         access && (selectedSales.includes("catalog") || operations.includes("inventory"))
           ? readScope(access.client, "products", "branch_id,barcode,brand,model_description", branchList) : [],
-        access && selectedSales.includes("inventory")
+        access && operations.includes("inventory")
           ? readScope(access.client, "inventory_stock", "branch_id,barcode,serialized", branchList) : [],
       ]);
       // Stock report identity is handled by the central insert-only route; it must
@@ -233,10 +247,15 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
         const capability=result.capability as {version?:number;skip_only?:boolean}|undefined;
         if(capability?.version!==1||capability.skip_only!==true)throw Error("Reviewed memo receipt unavailable. No import steps started.");
       }
+      const key=journalKey||await batchJournalKey(sessionId);
+      const fingerprint=await batchReviewFingerprint(review.jobs,review.scope);
+      beginBatchJournal(window.sessionStorage,key,fingerprint,review.jobs.length);
+      setJournalPending(true);
       const recovered = await prepareBatchSalesRecovery(engine, review.jobs, async (name, params) => {
         const client = await authorizeSales();
         return client.rpc(name, params);
       });
+      let finalJobs=jobsToRun;
       await runBatch(jobsToRun, async job => {
         await verifyPtg(sessionId);
         if (job.target === "sales") {
@@ -277,7 +296,8 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
           }
         } else throw new Error("The destination could not be verified.");
         return { state: "saved", detail: undefined };
-      }, jobs => setReview({ ...review, jobs }));
+      }, jobs => {finalJobs=jobs;setReview({ ...review, jobs });});
+      if(finishBatchJournal(window.sessionStorage,key,fingerprint,finalJobs))setJournalPending(false);
     } catch (failure) { setError(message(failure)); }
     finally { releaseWrite?.();busy.current = false; setProgress(""); setConfirm(false); setInventoryConfirm(false); }
   }
@@ -295,6 +315,14 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
     {!writes && <p role="status"><strong>Dry run only.</strong> {tool
       ? "This build prepares the import without saving to Sales Tracker."
       : "This build prepares the import without saving to either app."}</p>}
+    {journalPending&&<section className="admin-card" role="status">
+      <h2>Earlier workbook import recovery</h2>
+      <p>An unfinished import marker was found for this session. Reload the same source files and review settings to recover the original receipts. A different request cannot be published until the previous results have been independently reconciled.</p>
+      {!started&&<button type="button" className="admin-button" disabled={!!progress||!journalKey} onClick={()=>{
+        if(!window.confirm("Confirm that you independently checked all previous destination results and no earlier import is running. Clear only the local recovery marker? Server receipts and business data will remain unchanged."))return;
+        try{window.sessionStorage.removeItem(journalKey);setJournalPending(false);setError("");}catch(failure){setError(message(failure));}
+      }}>Clear marker after manual reconciliation</button>}
+    </section>}
     <section className="admin-card"><fieldset disabled={!!progress || started}>
       <legend>Source files and destinations</legend>
       {tool?.operation === "inventory" && <p><a className="admin-button" href={withBasePath("/data-desk/?tool=inventory&report=all-locations")}>Stock quantities report · All locations</a></p>}
