@@ -210,7 +210,7 @@ export function buildBatchPlan(
   if(operations.includes("classification-fill")){
     issues.push(...(classification?.issues??[]));
     const rows=classification?.rows??[];
-    if(!rows.length)issues.push({severity:"ERROR",message:"No unambiguous supplied brand and category pairs found. Include original memo workbooks or use existing memo classification review."});
+    if(!rows.length)issues.push({severity:"ERROR",message:"No unambiguous supplied classification evidence found. Include original memo or forecast workbooks, or use existing memo classification review."});
     for(let i=0;i<rows.length;i+=200){
       const part=rows.slice(i,i+200);
       const sales:SalesJob={label:"Fill missing classifications · "+part.length+" evidence barcodes",rpc:"branchline_fill_missing_classifications",params:{p_items:part},status:"pending"};

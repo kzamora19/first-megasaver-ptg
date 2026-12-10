@@ -8,7 +8,7 @@ import {execFileSync} from "node:child_process";
 import * as XLSX from "xlsx";
 const host="https://kzamora19.github.io",base="/first-megasaver-ptg/",dir=path.resolve("out");
 const workspace=path.resolve(process.env.QA_WORKSPACE_PARSER_ROOT||"qa-workspace");
-assert.equal(execFileSync("git",["-C",workspace,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),"bb7c15050f1a85a76232877a46d213a6e4b1c41f","Use exact tested Workspace parser candidate");
+assert.equal(execFileSync("git",["-C",workspace,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),"3f6048bb2ba1a1919bd02d28414c99fcd35a6df6","Use exact tested Workspace parser candidate");
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",args:["--no-sandbox"]});
 try{
  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});

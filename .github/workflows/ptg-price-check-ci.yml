@@ -73,7 +73,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kzamora19/branchline
-          ref: bb7c15050f1a85a76232877a46d213a6e4b1c41f
+          ref: 3f6048bb2ba1a1919bd02d28414c99fcd35a6df6
           path: qa-workspace
           persist-credentials: false
       - name: Verify actual Data Desk reload recovery with real Workspace parser and synthetic services

@@ -213,7 +213,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
       if(operations.includes("classification-fill")){
         if(!access||typeof engine.prepareClassificationEvidence!=="function")throw Error("Protected classification parser unavailable.");
         const cap=await access.client.rpc("branchline_unified_inventory_v2_capability");
-        if(cap.error||cap.data?.classification_fill_only!==true||cap.data?.preserves_dependent_history!==true)throw Error("Protected classification writer unavailable.");
+        if(cap.error||cap.data?.classification_fill_only!==true||cap.data?.classification_category_only!==true||cap.data?.preserves_dependent_history!==true)throw Error("Protected classification writer unavailable.");
         classification=engine.prepareClassificationEvidence(genericSheets,asOf>today?today:asOf);
         // Do not remove no-op evidence from the reviewed plan: its identity
         // must remain stable even if prior parts committed before reload.
@@ -250,7 +250,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
       if(review.jobs.some(job=>job.key.startsWith("inventory-v2-")||job.sales?.rpc==="branchline_fill_missing_classifications")){
         const client=await authorizeSales();
         const {data,error}=await client.rpc("branchline_unified_inventory_v2_capability");
-        if(error || data?.version!==2 || data?.catalog_insert_only!==true || data?.reference_receipts!==true || data?.preserves_dependent_history!==true || (review.jobs.some(job=>job.sales?.rpc==="branchline_fill_missing_classifications")&&data?.classification_fill_only!==true))
+        if(error || data?.version!==2 || data?.catalog_insert_only!==true || data?.reference_receipts!==true || data?.preserves_dependent_history!==true || (review.jobs.some(job=>job.sales?.rpc==="branchline_fill_missing_classifications")&&(data?.classification_fill_only!==true||data?.classification_category_only!==true)))
           throw Error("Unified Inventory 2.0 server is not ready. No import steps started. Use the existing fallback only after reviewing its scope.");
       }
       if(review.jobs.some(job=>job.ptg?.body.action==="master-import-reviewed")){
