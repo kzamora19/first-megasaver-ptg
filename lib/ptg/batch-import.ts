@@ -263,7 +263,7 @@ export async function batchReviewFingerprint(jobs:BatchJob[],scope:unknown,crypt
   const groups=new Map<unknown,number>();
   const normalized=jobs.map(job=>{
     if(job.target==="sales"&&job.sales){
-      const params=normalizeSalesImportPayload(job.sales.params);
+      const params:Record<string,unknown>=normalizeSalesImportPayload(job.sales.params);
       if(params.p_batch!=null){
         if(!groups.has(params.p_batch))groups.set(params.p_batch,groups.size);
         params.p_batch="batch-group:"+groups.get(params.p_batch);
