@@ -51,6 +51,7 @@ jobs:
           NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "true"
           NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "true"
           NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
+          NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES: "true" # synthetic intercepted browser test only
       - name: Install real browser and PDF inspection tools
         run: |
           npm install --no-save --no-audit --no-fund --ignore-scripts playwright@1.56.1
@@ -68,6 +69,8 @@ jobs:
           node lib/ptg/browser-print-smoke.mjs
       - name: Test actual MegaPost editor and export
         run: node tests/megapost-browser.mjs
+      - name: Verify actual Data Desk reload recovery with synthetic services
+        run: node tests/unified-import-reload-browser.mjs
       - name: Upload MegaPost test previews
         if: always()
         uses: actions/upload-artifact@v4
