@@ -70,7 +70,8 @@ type ProductSalesInsights = StockInfo & {
   recent: { from: string; to: string; units: number; transactions: number; lastSaleDate: string | null };
 };
 type StockSerial = { serial: string; receivedOn: string | null; branch: string };
-type MemoFilter = "all" | "regular" | "promotion";
+type MemoFilter = "all" | "regular" | "promotion" | "regular-workbook" | "kiosk-workbook";
+const workbookMemoFormat=(filter:MemoFilter)=>filter==="regular-workbook"?"MEMO_LIST":filter==="kiosk-workbook"?"KIOSK_MEMO_LIST":undefined;
 
 function productSearchKey(query: string, page: number, inStock: boolean, filter: MemoFilter, campaign: string, subdealer: boolean, searchSize = 10) {
   return JSON.stringify([query.trim(), page, inStock, filter, campaign, subdealer, searchSize]);
@@ -176,7 +177,7 @@ const memoInfo = (product: Product | null): MemoInfo | null => {
 };
 const memoLabel = (memo: MemoInfo | null, product: Product | null) => {
   const memoId = memo?.memo_id || "";
-  if (!/^PDF-[a-f0-9]{64}$/i.test(memoId)) return memoId;
+  if (!/^PDF-[a-f0-9]{64}$/i.test(memoId)) return memoId.replace(/~(?:KIOSK|REGULAR)$/,"")+(memo?.memo_type==="KIOSK_MEMO_LIST"?" · KIOSK":"");
   const source = memo?.source_file || product?.source_file;
   return source?.trim().replace(/\.pdf$/i, "") || memoId;
 };
@@ -197,7 +198,7 @@ function SearchOfferLabel({ product }: { product: Product }) {
   const label = product.campaign === "SUBDEALER" ? "SUBDEALER · RESTRICTED · " + subdealerLifecycleLabel(product)
     : product.campaign
     ? product.campaign + " PROMO"
-    : /^PDF-[a-f0-9]{64}$/i.test(memo.memo_id) ? "PROMO" : "REGULAR MONTHLY";
+    : /^PDF-[a-f0-9]{64}$/i.test(memo.memo_id) ? "PROMO" : memo.memo_type==="KIOSK_MEMO_LIST" ? "KIOSK MONTHLY" : "REGULAR MONTHLY";
   return <><br /><small><strong>{label}</strong></small></>;
 }
 
@@ -398,7 +399,7 @@ export default function ProductSearch({
               action: "search", q: query.trim(), page: backendPage,
               in_stock: onlyStock, regular_only: filter === "regular",
               promotions_only: filter === "promotion", campaign: selectedCampaign,
-              include_subdealer: includeSubdealer,
+              include_subdealer: includeSubdealer, memo_format:workbookMemoFormat(filter),
             }, controller.signal) as typeof payload;
           }
           const params = new URLSearchParams({ page: String(backendPage) });
@@ -438,6 +439,7 @@ export default function ProductSearch({
           ? (payload.total ? "Promotion offers." : "No promotion offers found.")
           : filter === "regular"
             ? (payload.total ? "Regular memo offers." : "No regular memo offers found.")
+            : workbookMemoFormat(filter) ? (payload.total ? "Selected workbook format offers." : "No offers in the selected workbook format.")
             : (payload.total ? "Memo and SRP products." : "No memo or SRP products found."));
     } catch (error) {
       if (!controller.signal.aborted && request === searchRequest.current) {
@@ -907,7 +909,7 @@ export default function ProductSearch({
           const matches=demoProducts.filter(p=>[p.brand,p.model,p.barcode,p.description].some(v=>v.toLowerCase().includes(q)));
           return {ok:true,page,total:matches.length,products:matches.slice((page-1)*5,page*5)};
         }
-        const data=await invokePtgData("ptg-products",{action:"search",q:searchQuery.trim(),page,in_stock:inStock,regular_only:memoFilter==="regular",promotions_only:memoFilter==="promotion",campaign,include_subdealer:showSubdealer},signal);
+        const data=await invokePtgData("ptg-products",{action:"search",q:searchQuery.trim(),page,in_stock:inStock,regular_only:memoFilter==="regular",promotions_only:memoFilter==="promotion",campaign,include_subdealer:showSubdealer,memo_format:workbookMemoFormat(memoFilter)},signal);
         if(!valid())throw Error("Search scope or session changed. Start a new review.");
         return data as {ok:boolean;page:number;total:number;products:Product[]};
       },{signal:controller.signal,maxPages:10,onProgress:p=>{if(valid())setAuditMessage("Reviewed "+p.loaded+" of "+p.total+" matching offers…");}});
@@ -974,6 +976,12 @@ export default function ProductSearch({
                 onChange={event => changeMemoFilter(event.target.checked ? "regular" : "all")} /> Regular memos only</label>
               <label className="legacy-stock-filter"><input type="checkbox" checked={memoFilter === "promotion"} disabled={showSubdealer}
                 onChange={event => changeMemoFilter(event.target.checked ? "promotion" : "all")} /> Promotion memos only</label>
+              {!demo && usesEdgeData && <>
+                <label className="legacy-stock-filter"><input type="checkbox" checked={memoFilter === "regular-workbook"} disabled={showSubdealer}
+                  onChange={event=>changeMemoFilter(event.target.checked?"regular-workbook":"all")} /> Regular workbook format</label>
+                <label className="legacy-stock-filter"><input type="checkbox" checked={memoFilter === "kiosk-workbook"} disabled={showSubdealer}
+                  onChange={event=>changeMemoFilter(event.target.checked?"kiosk-workbook":"all")} /> Kiosk workbook format</label>
+              </>}
               {canSeeSubdealer && <label className="legacy-stock-filter ptg-subdealer-filter">
                 <input type="checkbox" checked={showSubdealer} onChange={event => {
                   const enabled = event.target.checked;

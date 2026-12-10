@@ -46,6 +46,7 @@ begin
   else
     p_memo_id := v_printed_id;
   end if;
+  if length(p_memo_id)>120 then raise exception using errcode='22023',message='Memo storage identifier exceeds the compatible 120-character limit';end if;
   v_uploaded_at := clock_timestamp();
   v_start := public.ptg_period_start(p_period);
   if v_start is null then

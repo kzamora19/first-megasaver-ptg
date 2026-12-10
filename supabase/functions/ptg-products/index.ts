@@ -105,6 +105,9 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
     (session.role === "BRANCH_ADMIN" && session.legacyRole.trim().toUpperCase() === "BRANCH MANAGER") ||
     (["BRANCH_USER", "BRANCH_ADMIN"].includes(session.role) && session.legacyRole.trim().toUpperCase() === "TEAM LEADER");
   const includeSubdealer = body.include_subdealer === true;
+  const memoFormat = clean(body.memo_format,40);
+  if(memoFormat && (!["MEMO_LIST","KIOSK_MEMO_LIST"].includes(memoFormat)||includeSubdealer))
+    return respond(origin,fail("Choose a valid unrestricted workbook memo format."),400);
   if (includeSubdealer && !canSeeSubdealer) {
     return respond(origin, fail("Subdealer prices are restricted to authorized managers."), 403);
   }
@@ -134,7 +137,8 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
   };
   const { data, error } = includeSubdealer
     ? await admin.rpc("ptg_ordered_product_search_secure", { ...params, p_include_subdealer: true })
-    : await admin.rpc("ptg_ordered_product_search", params);
+    : memoFormat ? await admin.rpc("ptg_ordered_product_search_by_format",{...params,p_memo_type:memoFormat})
+      : await admin.rpc("ptg_ordered_product_search", params);
   if (error || !data) return respond(origin, fail("Could not search imported memo products."), 500);
   const canSeeCashPrice = session.role === "SYSTEM_ADMIN" ||
     (session.role === "BRANCH_ADMIN" && session.legacyRole.trim().toUpperCase() === "BRANCH MANAGER");
