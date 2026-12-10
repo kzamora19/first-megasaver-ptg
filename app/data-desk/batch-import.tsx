@@ -412,6 +412,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
         ? "Nothing saved. Resolve the blocking issues and review again."
         : review.jobs.length ? "Review ready. Nothing has been saved." : "Nothing saved. No import jobs were prepared."}</p>}
       {started && <p role="status">{finished ? "Import complete." : "Import results so far."} Saved: {savedCount}. Skipped: {skippedCount}.</p>}
+      {finished&&review.jobs.some(job=>job.ptg?.body.action==="import-reviewed"||job.sales?.rpc==="branchline_add_inventory_catalog")&&<p><a className="admin-button" href={withBasePath("/data-desk/?mode=classification-repair")}>Review missing Sales Tracker classifications from imported memos</a></p>}
       {blockingIssues.length > 0 && <details open><summary>{blockingIssues.length} blocking issues</summary>
         <ul>{blockingIssues.slice(0, 100).map((issue, index) => <li key={index}>{issue.source_file ? issue.source_file + " · " : ""}{issue.message}</li>)}</ul>
         {blockingIssues.length > 100 && <p>Showing the first 100 blocking issues.</p>}</details>}

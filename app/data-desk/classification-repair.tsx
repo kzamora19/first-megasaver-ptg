@@ -20,6 +20,10 @@ export default function ClassificationRepair({verifyPtg,verifySales}:Props){
  const [sessionId]=useState(getPtgAppSessionId);
  const [review,setReview]=useState<Review>(),[busy,setBusy]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState(""),[confirmed,setConfirmed]=useState(false),[done,setDone]=useState(false),[started,setStarted]=useState(false);
  const lock=useRef(false);
+ const [query,setQuery]=useState(""),[page,setPage]=useState(1);
+ const matching=(review?.rows??[]).filter(row=>[row.barcode,row.brand,row.category,row.sub_category,row.evidence].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
+ const pages=Math.max(1,Math.ceil(matching.length/50));
+ const shownPage=Math.min(page,pages);
  async function authorize(scope?:Review["scope"]){
   await verifyPtg(sessionId);const access=await verifySales();
   if(scope&&JSON.stringify(access.scope)!==JSON.stringify(scope))throw Error("Sales Tracker scope changed. Reopen the review.");
@@ -28,7 +32,7 @@ export default function ClassificationRepair({verifyPtg,verifySales}:Props){
   return access;
  }
  async function scan(){
-  if(lock.current||started&&!done)return;lock.current=true;setBusy("Checking current catalog and memo evidence…");setError("");setNotice("");setReview(undefined);setConfirmed(false);setDone(false);setStarted(false);
+  if(lock.current||started&&!done)return;lock.current=true;setBusy("Checking current catalog and memo evidence…");setError("");setNotice("");setReview(undefined);setConfirmed(false);setDone(false);setStarted(false);setQuery("");setPage(1);
   try{
    const access=await authorize();const res=await access.client.rpc("branchline_missing_classification_codes");
    if(res.error||!Array.isArray(res.data)||res.data.length>20000||res.data.some((v:unknown)=>typeof v!=="string"))throw Error("Missing classification list unavailable.");
@@ -77,7 +81,7 @@ export default function ClassificationRepair({verifyPtg,verifySales}:Props){
  {busy&&<p role="status">{busy}</p>}{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  {review&&<><p><strong>{review.counts.rows.toLocaleString()} branch product rows eligible for repair</strong> across {review.scope.branches.map(b=>b.name).join(", ")}. Brand fields: {review.counts.brand_fields}; category fields: {review.counts.category_fields}; subcategory fields: {review.counts.subcategory_fields}.</p>
  <p>{review.missing} barcodes lack suitable memo evidence; {review.conflicts} have conflicting latest evidence. Matched products with existing incompatible classifications are not changed.</p>
- <p>Review source evidence (first 100 candidates; write-time checks always protect existing values).</p><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Barcode</th><th>Brand evidence</th><th>Category evidence</th><th>Subcategory evidence</th><th>Source</th></tr></thead><tbody>{review.rows.slice(0,100).map(row=><tr key={row.barcode}><td>{row.barcode}</td><td>{row.brand}</td><td>{row.category}</td><td>{row.sub_category||"Not supplied"}</td><td>{row.evidence}</td></tr>)}</tbody></table></div>
+ <p>Review source evidence. Write-time checks always protect existing values.</p><label>Search evidence <input type="search" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);}}/></label><p>{matching.length} source candidates · Page {shownPage} of {pages} <button type="button" disabled={shownPage<=1} onClick={()=>setPage(shownPage-1)}>Previous</button> <button type="button" disabled={shownPage>=pages} onClick={()=>setPage(shownPage+1)}>Next</button></p><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Barcode</th><th>Brand evidence</th><th>Category evidence</th><th>Subcategory evidence</th><th>Source</th></tr></thead><tbody>{matching.slice((shownPage-1)*50,shownPage*50).map(row=><tr key={row.barcode}><td>{row.barcode}</td><td>{row.brand}</td><td>{row.category}</td><td>{row.sub_category||"Not supplied"}</td><td>{row.evidence}</td></tr>)}</tbody></table></div>
  {!writes&&<p>Writes disabled pending controlled release.</p>}
  {writes&&review.jobs.length>0&&!done&&<><label><input type="checkbox" checked={confirmed} disabled={!!busy} onChange={e=>setConfirmed(e.target.checked)}/> I reviewed the evidence and authorize filling missing fields only.</label><p><button type="button" className="admin-button" disabled={!!busy||!confirmed} onClick={()=>void save()}>{started?"Reconcile same repair":"Apply reviewed classifications"}</button></p></>}</>}
  </section></main>;
