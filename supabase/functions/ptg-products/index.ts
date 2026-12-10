@@ -89,9 +89,21 @@ function clean(value: unknown, max: number) {
 }
 
 async function readSalesInventory(request: Request, mode: string, barcode?: string, branchCode?: string) {
-  return fetch(salesInventoryUrl, {
+  const isProduction = projectUrl.replace(/\/$/, "") === "https://agknxlowackphvwyvxge.supabase.co";
+  const configuredUrl = Deno.env.get("PTG_STOCK_SALES_URL")?.trim();
+  const configuredKey = Deno.env.get("PTG_STOCK_SALES_PUBLISHABLE_KEY")?.trim();
+  const inventoryUrl = configuredUrl && configuredKey
+    ? new URL("/functions/v1/ptg-inventory", configuredUrl).href
+    : isProduction ? salesInventoryUrl : null;
+  const inventoryKey = configuredUrl && configuredKey ? configuredKey : salesPublicKey;
+  if (!inventoryUrl) {
+    return new Response(JSON.stringify(fail("Sales Tracker inventory is not configured for this environment.")), {
+      status: 503, headers: { "Content-Type": "application/json" },
+    });
+  }
+  return fetch(inventoryUrl, {
     method: "POST",
-    headers: { "Content-Type": "application/json", apikey: salesPublicKey, "x-ptg-public-key": publicKey,
+    headers: { "Content-Type": "application/json", apikey: inventoryKey, "x-ptg-public-key": publicKey,
       Authorization: request.headers.get("authorization") ?? "", "x-ptg-session-id": request.headers.get("x-ptg-session-id") ?? "" },
     body: JSON.stringify({ mode, barcode, branch_code: branchCode }),
     signal: AbortSignal.timeout(20000),
