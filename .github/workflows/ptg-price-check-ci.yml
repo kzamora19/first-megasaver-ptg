@@ -69,7 +69,14 @@ jobs:
           node lib/ptg/browser-print-smoke.mjs
       - name: Test actual MegaPost editor and export
         run: node tests/megapost-browser.mjs
-      - name: Verify actual Data Desk reload recovery with synthetic services
+      - name: Checkout exact coordinated Workspace parser candidate for integration test
+        uses: actions/checkout@v4
+        with:
+          repository: kzamora19/branchline
+          ref: 6e1ae52c57db8a7f55e5a07eb736a2a01ec837d0
+          path: qa-workspace
+          persist-credentials: false
+      - name: Verify actual Data Desk reload recovery with real Workspace parser and synthetic services
         run: node tests/unified-import-reload-browser.mjs
       - name: Upload MegaPost test previews
         if: always()

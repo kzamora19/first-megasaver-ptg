@@ -1,19 +1,20 @@
-// Real exported Data Desk UI; synthetic source, mock parser classification,
+// Real exported Data Desk UI and pinned Workspace parser; synthetic source,
 // authenticated-session fixture and mock receipt service. No network writes.
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
 import {readFile,stat} from "node:fs/promises";
 import path from "node:path";
+import {execFileSync} from "node:child_process";
 import * as XLSX from "xlsx";
 const host="https://kzamora19.github.io",base="/first-megasaver-ptg/",dir=path.resolve("out");
+const workspace=path.resolve(process.env.QA_WORKSPACE_PARSER_ROOT||"qa-workspace");
+assert.equal(execFileSync("git",["-C",workspace,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),"6e1ae52c57db8a7f55e5a07eb736a2a01ec837d0","Use exact tested Workspace parser candidate");
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",args:["--no-sandbox"]});
 try{
  const ctx=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});
  await ctx.addInitScript(()=>localStorage.setItem("ptg_app_session_id","synthetic-import-session"));
  const cors={"access-control-allow-origin":host,"access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  let commits=0,requests=0;const receipts=new Map();
- const parser=`export const TYPES={memo:"Memo / kiosk memo"};export function sourceLocations(){return []}
- export function inspectWorkbook(book,file,fileId,xlsx){return book.SheetNames.map((name,i)=>({id:fileId+":"+i,file,name,rows:xlsx.utils.sheet_to_json(book.Sheets[name],{header:1,defval:""}),config:{role:"memo",header:4,cols:{},reportDate:"",year:"",forecastYear:"",branch:"",cutoff:"",complete:false,blankZero:false,dateOrder:"mdy",validFrom:"",validTo:"",memoNumber:""}}));}`;
  await ctx.route("**/*",async route=>{
   const u=new URL(route.request().url());
   if(u.hostname==="example.supabase.co"){
@@ -31,9 +32,14 @@ try{
    return route.fulfill({status:200,headers:cors,body:JSON.stringify(payload)});
   }
   if(u.origin!==host)return route.abort();
-  if(u.pathname==="/branchline/unified-import.mjs")return route.fulfill({contentType:"application/javascript",body:parser});
-  const globals={"/branchline/sales-history.js":"BranchlineSalesHistory","/branchline/daily-history.js":"BranchlineDailyHistory","/branchline/inventory.js":"BranchlineInventory"};
-  if(globals[u.pathname])return route.fulfill({contentType:"application/javascript",body:"window."+globals[u.pathname]+"={};"});
+  if(u.pathname.startsWith("/branchline/")){
+   const relative=decodeURIComponent(u.pathname.slice("/branchline/".length));
+   // Only actual reviewed shared parser code may be requested.
+   if(!/^(?:unified-import\.mjs|branch-inventory-import\.mjs|sales-history\.js|daily-history\.js|inventory\.js|import-engine\/[a-zA-Z0-9._/-]+\.mjs)$/.test(relative)||relative.includes(".."))return route.fulfill({status:404,body:""});
+   const file=path.resolve(workspace,relative);
+   if(!file.startsWith(workspace+path.sep))return route.fulfill({status:404,body:""});
+   return route.fulfill({contentType:"application/javascript",body:await readFile(file)});
+  }
   if(!u.pathname.startsWith(base))return route.fulfill({status:404,body:""});
   let file=path.resolve(dir,decodeURIComponent(u.pathname.slice(base.length)));
   if(file!==dir&&!file.startsWith(dir+path.sep))return route.fulfill({status:404,body:""});
@@ -73,6 +79,6 @@ try{
  await page.getByText(/Import complete\. Saved: 1\. Skipped: 0/).waitFor();
  assert.equal(requests,2);assert.equal(commits,1);assert.equal(await markerCount(),0);
  assert.deepEqual(errors,[]);
- console.log("PASS real Data Desk UI: reload guard blocks modified requests and same reviewed memo recovers once (synthetic services only)");
+ console.log("PASS real Data Desk UI + pinned Workspace parser: reload guard blocks modified requests and same reviewed memo recovers once (synthetic services only)");
  await ctx.close();
 }finally{await browser.close();}
