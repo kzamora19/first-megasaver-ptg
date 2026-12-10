@@ -11,9 +11,9 @@ export const salesOperations = ["catalog", "sales", "daily", "inventory"] as con
 export type SalesOperation = typeof salesOperations[number];
 export const inventoryOperations = ["inventory", "inventory-catalog", "ptg-quantities"] as const;
 export type InventoryOperation = typeof inventoryOperations[number];
-export type Operation = SalesOperation | InventoryOperation | "ptg-catalog" | "ptg-memos";
+export type Operation = SalesOperation | InventoryOperation | "ptg-catalog" | "ptg-memos" | "classification-fill";
 export const usesSalesDestination = (operation: Operation) =>
-  salesOperations.includes(operation as SalesOperation) || inventoryOperations.includes(operation as InventoryOperation);
+  salesOperations.includes(operation as SalesOperation) || inventoryOperations.includes(operation as InventoryOperation) || operation==="classification-fill";
 export const isInventoryOperation = (operation: Operation) =>
   inventoryOperations.includes(operation as InventoryOperation);
 export const deskSalesTools = [
@@ -54,7 +54,10 @@ export type CentralInventoryReview = {
   referenceLocations:{name:string;complete:boolean;items:{barcode:string;quantity:number}[]}[];
   reportedAt:string;source:string;confirmedContinuations:number;
 };
+export type ClassificationEvidence = {barcode:string;brand:string;category:string;sub_category:string;evidence:string};
+export type ClassificationReview = {rows:ClassificationEvidence[];issues:Issue[]};
 export type Engine = {
+  prepareClassificationEvidence(sheets:Sheet[],asOf:string):ClassificationReview;
   stockBarcodeContinuations(sheet:Sheet):StockContinuation[];
   prepareCentralInventoryReports(sheets:Sheet[],options:{
     branches:Branch[];today:string;live:boolean;references:boolean;catalog:boolean;
@@ -127,7 +130,7 @@ function catalogReceiptSource(sourceNames:string[],index:number,total:number){
 export function buildBatchPlan(
   engine: Engine, preview: SalesPreview | undefined, operations: Operation[],
   memos: { name: string; parsed: ParsedMemo }[], branches: Branch[], uuid: () => string,
-  central?: CentralInventoryReview, sourceNames: string[] = [],
+  central?: CentralInventoryReview, sourceNames: string[] = [], classification?:ClassificationReview,
 ) {
   const jobs: BatchJob[] = [];
   const issues = [...(preview?.issues ?? [])];
@@ -202,6 +205,16 @@ export function buildBatchPlan(
         scope: (parsed.memoType==="KIOSK_MEMO_LIST"?"Kiosk price memo":"Regular price memo")+" · "+parsed.memoId, target: "ptg", state: "pending", ptg: { functionName: "ptg-memos",
           body: { action: "import-reviewed", memoId: parsed.memoId, period: parsed.period, memoType: parsed.memoType,
             sourceFile: name, duplicateAction: "SKIP", products: parsed.products } } });
+    }
+  }
+  if(operations.includes("classification-fill")){
+    issues.push(...(classification?.issues??[]));
+    const rows=classification?.rows??[];
+    if(!rows.length)issues.push({severity:"ERROR",message:"No unambiguous supplied brand and category pairs found. Include original memo workbooks or use existing memo classification review."});
+    for(let i=0;i<rows.length;i+=200){
+      const part=rows.slice(i,i+200);
+      const sales:SalesJob={label:"Fill missing classifications · "+part.length+" evidence barcodes",rpc:"branchline_fill_missing_classifications",params:{p_items:part},status:"pending"};
+      jobs.push({key:"classification-"+i,label:sales.label,scope:branches.map(b=>b.name).join(", "),target:"sales",state:"pending",sales});
     }
   }
   if (!jobs.length) issues.push({ severity: "ERROR", message: "No selected destination has importable rows." });

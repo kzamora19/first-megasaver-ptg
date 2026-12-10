@@ -11,7 +11,8 @@ import { buildBatchPlan, prepareBatchSalesRecovery, normalizeSalesImportPayload,
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true";
 const labels: Record<Operation, string> = {
-  catalog: "Sales Tracker catalog", sales: "Sales database", daily: "Daily monitoring",
+  "classification-fill": "Sales Tracker · Fill missing classifications only (memo / forecast evidence)",
+  catalog: "Sales Tracker catalog · explicit catalog corrections", sales: "Sales database", daily: "Daily monitoring",
   inventory: "Live inventory · paired quantity and serial reports", "inventory-catalog": "Add missing products to all Sales Tracker branches", "ptg-quantities": "Branchline reference quantities · all report locations", "ptg-catalog": "Branchline Product Master · explicit catalog corrections", "ptg-memos": "Branchline price memos",
 };
 const formatDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -207,7 +208,24 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
           catch (failure) { throw new Error(source.file.name + ": " + message(failure)); }
         }
       }
-      const plan = buildBatchPlan(engine, preview, operations, memos, branchList, () => crypto.randomUUID(),central,included.map(source=>source.file.name));
+      if(operations.includes("classification-fill")&&operations.includes("catalog"))throw Error("Choose fill-only classifications OR explicit Sales Tracker catalog corrections, not both.");
+      let classification:ReturnType<typeof engine.prepareClassificationEvidence>|undefined;
+      if(operations.includes("classification-fill")){
+        if(!access||typeof engine.prepareClassificationEvidence!=="function")throw Error("Protected classification parser unavailable.");
+        const cap=await access.client.rpc("branchline_unified_inventory_v2_capability");
+        if(cap.error||cap.data?.classification_fill_only!==true||cap.data?.preserves_dependent_history!==true)throw Error("Protected classification writer unavailable.");
+        classification=engine.prepareClassificationEvidence(genericSheets,asOf>today?today:asOf);
+        // Do not remove no-op evidence from the reviewed plan: its identity
+        // must remain stable even if prior parts committed before reload.
+        let eligible=0,brand=0,category=0,sub=0;
+        for(let i=0;i<classification.rows.length;i+=200){
+          const {data,error}=await access.client.rpc("branchline_classification_review",{p_items:classification.rows.slice(i,i+200),p_apply:false});
+          if(error||!data||![data.rows,data.brand_fields,data.category_fields,data.subcategory_fields].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("Classification dry run unavailable.");
+          eligible+=data.rows;brand+=data.brand_fields;category+=data.category_fields;sub+=data.subcategory_fields;
+        }
+        classification.issues.unshift({severity:"INFO",message:"Current fill-only preview: "+eligible+" eligible branch rows; "+brand+" brands, "+category+" categories, "+sub+" subcategories. Other fields remain unchanged. Products newly added in this same batch may also qualify."});
+      }
+      const plan = buildBatchPlan(engine, preview, operations, memos, branchList, () => crypto.randomUUID(),central,included.map(source=>source.file.name),classification);
       setReview({ ...plan, scope: access?.scope, inventory: operations.includes("inventory") });
     } catch (failure) { setError(message(failure)); }
     finally { busy.current = false; setProgress(""); }
@@ -229,10 +247,10 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
         if (JSON.stringify(access.scope) !== JSON.stringify(review.scope)) throw new Error("Sales Tracker account or branch scope changed. Start a new review.");
         return access.client;
       };
-      if(review.jobs.some(job=>job.key.startsWith("inventory-v2-"))){
+      if(review.jobs.some(job=>job.key.startsWith("inventory-v2-")||job.sales?.rpc==="branchline_fill_missing_classifications")){
         const client=await authorizeSales();
         const {data,error}=await client.rpc("branchline_unified_inventory_v2_capability");
-        if(error || data?.version!==2 || data?.catalog_insert_only!==true || data?.reference_receipts!==true)
+        if(error || data?.version!==2 || data?.catalog_insert_only!==true || data?.reference_receipts!==true || data?.preserves_dependent_history!==true || (review.jobs.some(job=>job.sales?.rpc==="branchline_fill_missing_classifications")&&data?.classification_fill_only!==true))
           throw Error("Unified Inventory 2.0 server is not ready. No import steps started. Use the existing fallback only after reviewing its scope.");
       }
       if(review.jobs.some(job=>job.ptg?.body.action==="master-import-reviewed")){
@@ -276,6 +294,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
           }); }
           catch (failure) { if (item.status === "pending") return { state: "blocked", detail: message(failure) }; throw failure; }
           if (item.status !== "done") throw new Error("Sales Tracker did not confirm the result.");
+          if(job.sales.rpc==="branchline_fill_missing_classifications"){const counts=item.result as {rows?:number;brand_fields?:number;category_fields?:number;subcategory_fields?:number};if(!counts||![counts.rows,counts.brand_fields,counts.category_fields,counts.subcategory_fields].every(v=>Number.isSafeInteger(v)&&Number(v)>=0))throw Error("Classification receipt counts unavailable.");return {state:"saved",detail:counts.rows+" branch rows; "+counts.brand_fields+" brands, "+counts.category_fields+" categories, "+counts.subcategory_fields+" subcategories"};}
         } else if (job.ptg) {
           try {
             const result = await invokePtgData(job.ptg.functionName, job.ptg.body);
@@ -306,7 +325,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
   const branchSelect = (value: string, onChange: (id: string) => void) => <select value={value} onChange={event => onChange(event.target.value)}>
     <option value="">Choose a branch</option>{branchOptions}
   </select>;
-  const list: readonly Operation[] = tool?.operation==="inventory"?inventoryOperations:[...new Set<Operation>([...salesOperations,...inventoryOperations,"ptg-catalog","ptg-memos"])];
+  const list: readonly Operation[] = tool?.operation==="inventory"?inventoryOperations:[...new Set<Operation>([...salesOperations,...inventoryOperations,"ptg-catalog","ptg-memos","classification-fill"])];
   return <main className="ptg-main">
     <h1>{tool?.label ?? "Unified Importer 2.0"}</h1>
     <p>{tool
