@@ -192,9 +192,9 @@ export function buildBatchPlan(
       || Number(a.parsed.memoType==="KIOSK_MEMO_LIST")-Number(b.parsed.memoType==="KIOSK_MEMO_LIST")
       || a.parsed.period.localeCompare(b.parsed.period)||a.name.localeCompare(b.name));
     for (const { name, parsed } of ordered) {
-      const id = [parsed.memoId, parsed.period, parsed.memoType].join("|").toUpperCase();
+      const id = [parsed.memoId.trim(), parsed.memoType].join("|").toUpperCase();
       if (memoIds.has(id)) {
-        issues.push({ severity: "ERROR", message: "The same memo and period appear twice in this batch.", source_file: name });
+        issues.push({ severity: "ERROR", message: "The same printed memo number and format appear more than once. Review one original or use the individual revision importer.", source_file: name });
         continue;
       }
       memoIds.add(id);

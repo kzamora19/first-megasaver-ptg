@@ -131,4 +131,11 @@ begin
   return result;
 end;
 $function$;
+-- Capability is installed in the same transaction as both type-aware writers.
+create or replace function public.ptg_memo_type_identity_capability()
+returns boolean language sql stable security invoker set search_path='' as $fn$
+ select true
+$fn$;
+revoke all on function public.ptg_memo_type_identity_capability() from public,anon,authenticated;
+grant execute on function public.ptg_memo_type_identity_capability() to service_role;
 commit;

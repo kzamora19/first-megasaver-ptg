@@ -244,8 +244,8 @@ export default function BatchImport({ tool, verifyPtg, verifySales, intakeFiles,
       }
       if(review.jobs.some(job=>job.ptg?.body.action==="import-reviewed")){
         const result=await invokePtgData("ptg-memos",{action:"memo-capability"});
-        const capability=result.capability as {version?:number;skip_only?:boolean}|undefined;
-        if(capability?.version!==1||capability.skip_only!==true)throw Error("Reviewed memo receipt unavailable. No import steps started.");
+        const capability=result.capability as {version?:number;skip_only?:boolean;typed_identity?:boolean}|undefined;
+        if(capability?.version!==1||capability.skip_only!==true||capability.typed_identity!==true)throw Error("Reviewed regular/kiosk memo writer is unavailable. No import steps started.");
       }
       const key=journalKey||await batchJournalKey(sessionId);
       const fingerprint=await batchReviewFingerprint(review.jobs,review.scope);

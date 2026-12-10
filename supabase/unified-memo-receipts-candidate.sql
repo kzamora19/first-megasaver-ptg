@@ -14,7 +14,7 @@ grant select,insert on ptg_recovery_private.memo_receipts to service_role;
 
 create or replace function public.ptg_reviewed_memo_capability()
 returns jsonb language sql stable security invoker set search_path='' as $fn$
- select jsonb_build_object('version',1,'skip_only',true)
+ select jsonb_build_object('version',1,'skip_only',true,'typed_identity',to_regprocedure('public.ptg_memo_type_identity_capability()') is not null)
 $fn$;
 revoke all on function public.ptg_reviewed_memo_capability() from public,anon,authenticated;
 grant execute on function public.ptg_reviewed_memo_capability() to service_role;
@@ -45,6 +45,9 @@ begin
   or (p_kind<>'subdealer' and (memo ~* '^SUB(CON-|D?20[0-9]{2}-)' or upper(campaign)='SUBDEALER'))
   or (p_kind='promotion' and (memo !~ '^PDF-[0-9a-f]{64}$' or source !~* '\.pdf$' or typ<>'MEMO_LIST' or period !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} to [0-9]{4}-[0-9]{2}-[0-9]{2}$'))
   or (p_kind='regular' and memo ~* '^PDF-') then raise exception using errcode='22023',message='Memo does not match selected destination';end if;
+ if p_kind='regular' and to_regprocedure('public.ptg_memo_type_identity_capability()') is null then
+   raise exception using errcode='55000',message='Type-aware regular/kiosk memo writer is not installed';
+ end if;
  h:=sha256(convert_to(jsonb_build_array('ptg-reviewed-memo-v1',p_kind,p_request)::text,'UTF8'));
  -- Use the same transaction lock as the existing writers. Existing duplicate and
  -- effective-date semantics remain in their original functions.

@@ -3,6 +3,19 @@ do $$begin
  if has_function_privilege('authenticated','public.ptg_reviewed_memo_receipt(uuid,uuid,text,jsonb)','execute') or has_table_privilege('anon','ptg_recovery_private.memo_receipts','select') then raise exception 'Unsafe memo receipt access';end if;
 end $$;
 set role service_role;
+do $$begin
+ if (public.ptg_reviewed_memo_capability()->>'typed_identity')::boolean then raise exception 'Typed capability falsely available';end if;
+ begin
+  perform public.ptg_reviewed_memo_receipt('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000011','regular','{"memo_id":"QA-BLOCKED","period":"2026-01-01 to 2026-01-31","source_file":"qa.xlsx","memo_type":"MEMO_LIST","duplicate_action":"SKIP","products":[{"barcode":"00000001"}]}');
+  raise exception 'Unsafe regular memo accepted without type capability';
+ exception when object_not_in_prerequisite_state then null;
+ end;
+end $$;
+reset role;
+-- Isolated stub marker for contract test only. Actual writer and marker are
+-- installed and tested together in memo-type-identity.test.sql.
+create function public.ptg_memo_type_identity_capability() returns boolean language sql as $$select true$$;
+set role service_role;
 do $$
 declare actor uuid:='00000000-0000-4000-8000-000000000001';sess uuid:='00000000-0000-4000-8000-000000000011';
  q jsonb:='{"memo_id":"QA-001","period":"2026-01-01 to 2026-01-31","source_file":"qa.xlsx","memo_type":"MEMO_LIST","duplicate_action":"SKIP","products":[{"barcode":"00000001"}]}'; a jsonb;b jsonb;
