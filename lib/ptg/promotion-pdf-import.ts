@@ -5,7 +5,7 @@ import type { PromotionPdfOffer } from "./promotion-pdf-workbook";
 export type CatalogProduct = { branch_id: string; barcode: string; brand: string; model_description: string; srp: number | null };
 export type SavedPromotion = { branch_id: string; barcode: string; source_name: string; source_page: number; source_excerpt: string; valid_from?: string | null; valid_to?: string | null; memo_srp?: number | null; tag_price?: number | null; description?: string; price_conflict?: boolean; components?: unknown };
 export type PromotionComponent = { id: string; barcode: string; quantity: number; free: boolean };
-type Selection = { sales: boolean; ptg: boolean; start: string; end: string; barcode?: string; campaign?: string; campaignOverrides?: Record<string, string> };
+type Selection = { sales: boolean; ptg: boolean; start: string; end: string; barcode?: string; campaign?: string; campaignOverrides?: Record<string, string>; allowMemoSrpFallback?: boolean };
 type Exception = { fileDigest: string; destination: string; barcode: string; description: string; file: string; page: number; reason: string };
 type BranchCoverage = { branch: string; total: number; alreadyPresent: number; ready: number; needsReview: number };
 const code = (value: string) => {
@@ -173,7 +173,7 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
     const available = catalog.filter(product => product.branch_id === branch.id);
     const alreadyPresent = new Set<string>();
     const approved = [];
-    for (const item of matchPromotionComponents(rows, available)) {
+    for (const item of matchPromotionComponents(rows, available, selection.allowMemoSrpFallback === true)) {
       const row = item.row as PromotionPdfOffer;
       const reason = [issue(row), ...item.reasons].filter(Boolean).join(" ");
       if (reason) { addException("Sales Tracker · " + branch.name, row, reason); continue; }
