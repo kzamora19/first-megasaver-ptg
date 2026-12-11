@@ -32,6 +32,8 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: node --test lib/ptg/price-validation.test.mjs lib/ptg/price-conflicts.test.mjs lib/ptg/revision-diff.test.mjs lib/ptg/revision-security.test.mjs lib/ptg/offer-coverage.test.mjs lib/ptg/print-queue-checks.test.mjs lib/ptg/queue-selection.test.mjs lib/ptg/offer-comparison.test.mjs lib/ptg/print-preflight.test.mjs lib/ptg/memo-audit-and-preflight.test.mjs lib/ptg/sales-insights-contract.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-artwork.test.mjs lib/ptg/megapost-editor.test.mjs
+      - name: Verify Data Desk batch planning and receipt recovery
+        run: node --experimental-strip-types --test lib/ptg/batch-import.test.mjs lib/ptg/unified-source-intake.test.mjs lib/ptg/sample-source-formats.test.mjs
       - run: npx tsc --noEmit
       - uses: denoland/setup-deno@v2
         with:
@@ -44,11 +46,14 @@ jobs:
           NEXT_PUBLIC_BASE_PATH: /first-megasaver-ptg
           NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_test
+          NEXT_PUBLIC_SALES_TRACKER_SUPABASE_URL: https://sales-example.supabase.co
+          NEXT_PUBLIC_SALES_TRACKER_SUPABASE_PUBLISHABLE_KEY: sb_publishable_synthetic
           NEXT_PUBLIC_PTG_USE_EDGE_AUTH: "true"
           NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
           NEXT_PUBLIC_PTG_ENABLE_PROMOTION_REGISTRY_READ: "true"
           NEXT_PUBLIC_PTG_ENABLE_REGISTRY_PTG_QUEUE: "true"
           NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
+          NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES: "true" # synthetic intercepted browser test only
       - name: Install real browser and PDF inspection tools
         run: |
           npm install --no-save --no-audit --no-fund --ignore-scripts playwright@1.56.1
@@ -66,6 +71,15 @@ jobs:
           node lib/ptg/browser-print-smoke.mjs
       - name: Test actual MegaPost editor and export
         run: node tests/megapost-browser.mjs
+      - name: Checkout exact coordinated Workspace parser candidate for integration test
+        uses: actions/checkout@v4
+        with:
+          repository: kzamora19/branchline
+          ref: 3f6048bb2ba1a1919bd02d28414c99fcd35a6df6
+          path: qa-workspace
+          persist-credentials: false
+      - name: Verify actual Data Desk reload recovery with real Workspace parser and synthetic services
+        run: node tests/unified-import-reload-browser.mjs
       - name: Upload MegaPost test previews
         if: always()
         uses: actions/upload-artifact@v4

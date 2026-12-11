@@ -22,10 +22,10 @@ export default function WorkspaceNav({ role, active, desk = false, onNavigate }:
   const salesTool = onDesk && !catalog && !srp && !promotionPdf && !subdealerPdf && !unifiedInvites ? deskSalesTools.find(tool => tool.id === query.get("tool")) : undefined;
   const unified = onDesk && !catalog && !srp && !promotionPdf && !subdealerPdf && !unifiedInvites && !salesTool;
   if (system && desk) return <nav aria-label="Data Desk import tools" data-branchline-import-menu>
-    <Link href="/admin/accounts/" onClick={onNavigate} className="ptg-nav-item">← Back to PTG</Link>
+    <Link href="/admin/accounts/" onClick={onNavigate} className="ptg-nav-item">← Back to Branchline</Link>
     <a href={withBasePath("/data-desk/")} onClick={onNavigate}
       className={"ptg-nav-item" + (unified ? " active" : "")}
-      aria-current={unified ? "page" : undefined}>Unified Import</a>
+      aria-current={unified ? "page" : undefined}>Unified Importer 2.0</a>
     <a href={withBasePath("/data-desk/?mode=promotion-pdf")} onClick={onNavigate}
       className={"ptg-nav-item" + (promotionPdf ? " active" : "")}
       aria-current={promotionPdf ? "page" : undefined}>Promotion PDF Import</a>

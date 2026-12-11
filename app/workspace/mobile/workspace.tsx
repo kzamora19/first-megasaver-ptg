@@ -9,7 +9,7 @@ import "./workspace.css";
 
 const apps = [
   { key: "sales", name: "Sales Tracker", icon: "sales-tracker", summary: "Track sales and review performance", src: "/branchline/" },
-  { key: "ptg", name: "Price Tag Generator", icon: "price-tag-generator", summary: "Find products and prepare price tags", src: withBasePath("/login/") },
+  { key: "ptg", name: "Branchline", icon: "price-tag-generator", summary: "Find products and prepare price tags", src: withBasePath("/login/") },
   { key: "megaframe", name: "MegaFrame Studio", icon: "megaframe-studio", summary: "Photo frames and collages", src: withBasePath("/studios/?studio=megaframe") },
   { key: "flyer", name: "MegaFlyer Studio", icon: "flyer-studio", summary: "Promotional artwork and flyers", src: withBasePath("/studios/?studio=flyer") },
   { key: "megapost", name: "MegaPost Studio", icon: "megapost-studio", summary: "Product social media advertisements", src: withBasePath("/studios/megapost/") },

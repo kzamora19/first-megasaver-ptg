@@ -67,3 +67,12 @@ do $$begin
  if (select count(*) from ptg_recovery_private.catalog_receipts)<>3 then raise exception 'Unexpected part receipt count';end if;
  if (select count(*) from public.security_audit_logs where target_identifier like 'catalog.xlsx · part %')<>2 then raise exception 'Part replay duplicated audit';end if;
 end $$;
+
+do $$begin
+ if has_function_privilege('anon','public.ptg_catalog_receipt_capability()','EXECUTE') or has_function_privilege('authenticated','public.ptg_catalog_receipt_capability()','EXECUTE') then raise exception 'Unexpected preflight permission';end if;
+end $$;
+set role service_role;
+do $$begin
+ if public.ptg_catalog_receipt_capability() is distinct from '{"version":1,"receipt_parts":25}'::jsonb then raise exception 'Catalog preflight mismatch';end if;
+end $$;
+reset role;

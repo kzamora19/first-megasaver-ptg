@@ -103,6 +103,15 @@ Deno.serve(async request => {
     }
     const body = await request.json() as Record<string, unknown>;
     const requestedAction = clean(body.action, 20).toLowerCase();
+    if (requestedAction === "classification-read") {
+      if(session.role!=="SYSTEM_ADMIN")return respond(origin,fail("System Admin access required."),403);
+      const codes=body.barcodes;
+      if(!Array.isArray(codes)||codes.length<1||codes.length>200||codes.some(code=>typeof code!=="string"||!/^[A-Za-z0-9-]{1,64}$/.test(code))||new Set(codes).size!==codes.length)
+        return respond(origin,fail("Provide 1–200 distinct exact barcodes."),400);
+      const {data,error}=await admin.rpc("ptg_memo_classification_evidence",{p_codes:codes});
+      if(error||!Array.isArray(data)||data.length!==codes.length)return respond(origin,fail("Memo classification evidence is unavailable."),503);
+      return respond(origin,{ok:true,evidence:data});
+    }
     if (requestedAction === "registry-branches") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
       if (!(await registryReleaseEnabled("admin_import"))) return respond(origin, fail("Registry not enabled."), 503);
@@ -242,7 +251,7 @@ Deno.serve(async request => {
     }
     if (requestedAction === "price-revisions") {
       if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("System Admin access required."), 403);
-      const memoNumber = clean(body.memoId, 120);
+      const memoNumber = clean(body.memoId, 140);
       const offset = Number(body.offset ?? 0);
       if (!memoNumber || !Number.isSafeInteger(offset) || offset < 0 || offset > 50000)
         return respond(origin, fail("Provide a memo number and valid audit page."), 400);
@@ -299,6 +308,7 @@ Deno.serve(async request => {
           return {
             id: event.id,
             memoId: clean(event.target_identifier, 120),
+            storedMemoId: clean(meta.stored_memo_id, 140) || clean(event.target_identifier, 120),
             action: clean(event.action, 30),
             createdAt: event.created_at,
             importedBy: clean(names.get(event.actor_user_id) || "Former / unknown user", 120),
@@ -357,7 +367,15 @@ Deno.serve(async request => {
           added:number(meta.added_products),skipped:number(meta.skipped_products),total:number(meta.total_products)};
       }),hasMore:(found ?? []).length>pageSize,nextOffset:offset+events.length});
     }
-    if (requestedAction !== "import") return respond(origin, fail("Unsupported memo operation."), 400);
+    if (requestedAction==="memo-capability"){
+      if(session.role!=="SYSTEM_ADMIN")return respond(origin,fail("System Admin required."),403);
+      const capability=await admin.rpc("ptg_reviewed_memo_capability");
+      if(capability.error||capability.data?.version!==1||capability.data?.skip_only!==true)return respond(origin,fail("Reviewed memo receipt unavailable."),503);
+      return respond(origin,{ok:true,capability:capability.data});
+    }
+    const reviewed=requestedAction==="import-reviewed";
+    if (requestedAction !== "import"&&!reviewed) return respond(origin, fail("Unsupported memo operation."), 400);
+    if(reviewed&&session.role!=="SYSTEM_ADMIN")return respond(origin,fail("System Admin required."),403);
     const memoId = clean(body.memoId, 120);
     const sourceFile = clean(body.sourceFile, 240);
     const memoType = clean(body.memoType, 40).toUpperCase();
@@ -432,6 +450,18 @@ Deno.serve(async request => {
       return respond(origin, fail("One or more product rows contain missing identifiers or invalid prices."), 400);
     }
 
+    if(reviewed){
+      if(action!=="SKIP")return respond(origin,fail("Reviewed memo intake supports SKIP only. Use the original revision review for replacements."),400);
+      if(!isSubdealer&&/^SUB(?:CON-|D?20\d{2}-)/i.test(memoId))return respond(origin,fail("Restricted memo requires Subdealer route."),400);
+      const result=await admin.rpc("ptg_reviewed_memo_receipt",{p_actor:session.userId,p_session:session.id,p_kind:isSubdealer?"subdealer":isPromotionPdf?"promotion":"regular",
+        p_request:{memo_id:memoId,period,source_file:sourceFile,memo_type:memoType,duplicate_action:action,products,campaign,printed_memo_number:printedMemoNumber}});
+      if(result.error){
+        if(isSubdealer){const diagnostic=subdealerImportFailure(result.error);return respond(origin,fail(diagnostic.message),diagnostic.status);}
+        return respond(origin,fail("Reviewed memo was not confirmed. Reconcile the same receipt; do not use a replacement."),result.error.code==="42501"?403:result.error.code==="22023"?400:503);
+      }
+      if(typeof result.data?.receiptId!=="string"||!result.data?.summary)return respond(origin,fail("Memo receipt could not be confirmed."),503);
+      return respond(origin,{ok:true,receipt:{receiptId:result.data.receiptId,recovered:result.data.recovered===true},summary:result.data.summary});
+    }
     const { data, error } = isPromotionPdf
       ? await admin.rpc("ptg_import_named_promotion_pdf", {
           p_memo_id: memoId, p_period: period, p_source_file: sourceFile,
@@ -461,7 +491,7 @@ Deno.serve(async request => {
       return respond(origin, fail(diagnostic.message), diagnostic.status);
     }
     if (error) return respond(origin, fail("Price memo import failed. The existing memo was not changed."), 500);
-    const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number; addedProducts?: number };
+    const result = data as { skipped?: boolean; duplicate?: boolean; totalProducts?: number; addedProducts?: number; storedMemoId?: string; printedMemoNumber?: string };
     // PDF imports are audited atomically with their price and campaign writes in the database.
     if (!isPromotionPdf && !result.skipped) {
       await admin.from("security_audit_logs").insert({
@@ -474,6 +504,8 @@ Deno.serve(async request => {
         message: "Shared price memo import completed.",
         metadata: {
           source_file: sourceFile,
+          stored_memo_id: result.storedMemoId ?? memoId,
+          printed_memo_number: result.printedMemoNumber ?? memoId,
           period,
           memo_type: isSubdealer ? "SUBDEALER" : memoType,
           total_products: result.totalProducts,
@@ -488,6 +520,7 @@ Deno.serve(async request => {
       ...(isPromotionPdf ? { addedProducts: result.addedProducts } : {}),
       duplicate: result.duplicate === true,
       totalProducts: result.totalProducts ?? 0,
+      ...(result.storedMemoId ? {storedMemoId:result.storedMemoId,printedMemoNumber:result.printedMemoNumber??memoId,memoType}:{}),
     } });
   } catch {
     return respond(origin, fail("Price memo import service is temporarily unavailable."), 503);

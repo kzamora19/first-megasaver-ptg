@@ -1,7 +1,7 @@
 name: Official protected Studio real Auth recovery (LOCAL ONLY)
 on:
   push:
-    branches: [official-improvements-candidate-20261202]
+    branches: [official-improvements-candidate-20261202, feature/unified-importer-2-20261209]
     paths:
       - 'tests/official-real-auth/**'
       - 'supabase/functions/ptg-products/**'

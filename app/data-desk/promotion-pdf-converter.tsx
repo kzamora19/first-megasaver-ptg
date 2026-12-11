@@ -17,9 +17,9 @@ type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
 type PromotionHistoryEvent = { id: string; memoId: string; printedMemoNumber: string; campaign: string; sourceFile: string; period: string; createdAt: string; importedBy: string; action: string; added: number | null; skipped: number | null; total: number | null };
 type SalesHistoryEvent = {file_digest:string;branch_id:string;branch_name:string;memo_number:string;campaign:string;source_name:string;valid_from:string|null;valid_to:string|null;linked_by:string;importer:string;linked_at:string;offers:number;revoked_offers:number};
-type Props = { verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
+type Props = { acquireWrite?:()=>()=>void; intakeFiles?: File[]; verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
 
-export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props) {
+export default function PromotionPdfConverter({ verifyPtg, verifySales, intakeFiles, acquireWrite }: Props) {
   const busy = useRef(false);
   const [sessionId] = useState(getPtgAppSessionId);
   const [progress, setProgress] = useState("");
@@ -68,6 +68,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
   const started = review?.jobs.some(job => job.state !== "pending") ?? false;
   const pending = review?.jobs.some(job => job.state === "pending" || job.state === "blocked") ?? false;
   const uncertain = review?.jobs.some(job => job.state === "verify") ?? false;
+  const receiptRecovery=!!intakeFiles&&uncertain&&!!review?.jobs.every(job=>job.state!=="verify"||!!job.ptg);
   const completed = review?.jobs.filter(job => job.state === "saved" || job.state === "skipped").length ?? 0;
   const remainingJobs = review?.jobs.filter(job => job.state === "pending" || job.state === "blocked") ?? [];
   const readyOffers = remainingJobs.reduce((total, job) => {
@@ -260,15 +261,19 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     finally { busy.current = false; setProgress(""); }
   }
 
-  async function save(onlyMemo?: string) {
-    if (!live || !review || !confirmed || !pending || uncertain || busy.current) return;
-    const selectedJobs = onlyMemo ? review.jobs.filter(job => job.promotion?.fileDigest === onlyMemo) : review.jobs;
+  async function save(onlyMemo?: string,recover=false) {
+    if (!live || !review || !confirmed || (!pending&&!receiptRecovery) || (uncertain&&!(recover&&receiptRecovery)) || busy.current) return;
+    const selected=onlyMemo?review.jobs.filter(job=>job.promotion?.fileDigest===onlyMemo):review.jobs;
+    const selectedJobs=recover?selected.filter(job=>job.state==="verify"&&job.ptg).map(job=>({...job,state:"pending" as const})):selected;
     if (!selectedJobs.some(job => job.state === "pending" || job.state === "blocked")) return;
     busy.current = true;
     setProgress("Importing approved promotion offers…");
     setError("");
     let sales: Access | undefined;
+    let releaseWrite:(()=>void)|undefined;
     try {
+      releaseWrite=acquireWrite?.();
+      if(intakeFiles&&selectedJobs.some(job=>job.ptg)){await verifyPtg(sessionId);const result=await invokePtgData("ptg-memos",{action:"memo-capability"});if((result.capability as {version?:number}|undefined)?.version!==1)throw Error("Reviewed memo receipt unavailable. No import steps started.");}
       await runBatch(selectedJobs, async job => {
         setCurrentJob(job.key);
         await verifyPtg(sessionId);
@@ -279,7 +284,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       }, async job => {
         if (job.ptg) {
           try {
-            const result = await invokePtgData(job.ptg.functionName, job.ptg.body);
+            const result = await invokePtgData(job.ptg.functionName, intakeFiles?{...job.ptg.body,action:"import-reviewed"}:job.ptg.body);
+            if(intakeFiles&&typeof (result.receipt as {receiptId?:string}|undefined)?.receiptId!=="string")throw Error("Memo receipt could not be verified.");
             const summary = result.summary as { skipped?: boolean; totalProducts?: number; addedProducts?: number } | undefined;
             if (!summary || !Number.isInteger(summary.totalProducts) || !Number.isInteger(summary.addedProducts) || (summary.addedProducts ?? -1) < 0 || (summary.addedProducts ?? 0) > (summary.totalProducts ?? 0) || Boolean(summary.skipped) !== (summary.addedProducts === 0)) throw new Error("PTG could not confirm its import.");
             const added = summary.addedProducts!;
@@ -303,14 +309,14 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         if (!Number.isInteger(data?.imported) || !Number.isInteger(data?.skipped) || data.imported < 0 || data.skipped < 0 || data.imported + data.skipped !== countJob(job)) throw new Error("Sales Tracker could not confirm its import.");
         return { state: data.imported ? "saved" : "skipped", detail: data.imported + " saved · " + data.skipped + " already present.",resultCounts:{added:data.imported,skipped:data.skipped} };
       }, jobs => setReview(previous => previous ? {...previous,jobs:previous.jobs.map(job => jobs.find(updated => updated.key === job.key) ?? job)} : previous));
-    } finally { busy.current = false; setCurrentJob(""); setProgress(""); setConfirmed(false); }
+    } catch(failure){setError(failure instanceof Error?failure.message:"Unable to confirm promotion imports.");} finally { releaseWrite?.();busy.current = false; setCurrentJob(""); setProgress(""); setConfirmed(false); }
   }
 
   return <main className="ptg-main">
     <h1>Promotion PDF Import</h1>
     <p>Upload the original PDFs, then review and import the offers here.</p>
     <section className="admin-card">
-      <label className="upload-drop">
+      {intakeFiles ? <button type="button" className="admin-button" disabled={Boolean(progress)||!!result||uncertain} onClick={()=>void convert(intakeFiles)}>Inspect {intakeFiles.length} routed promotion PDF(s)</button> : <label className="upload-drop">
         <input type="file" accept=".pdf,application/pdf" multiple disabled={Boolean(progress) || uncertain} onChange={event => {
           const files = Array.from(event.target.files ?? []);
           event.target.value = "";
@@ -318,7 +324,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         }} />
         <strong>Choose promotion PDFs</strong>
         <span>Up to 80 files · 20 MB each · 160 MB combined</span>
-      </label>
+      </label>}
       {progress && <p role="status">{progress}</p>}
       {error && <p role="alert">{error}</p>}
       {result && <>
@@ -405,7 +411,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       </details>}
       {!review.jobs.length && <p role="status">No offers are ready to import. Review the exceptions and correct the source or matching issues, then revalidate.</p>}
       {!live && <p role="status">Import writes are disabled in this build; conversion and review are available.</p>}
-      {uncertain && <p role="alert">Check the destination before retrying the unconfirmed batch. Do not reimport until the previous result has been verified.</p>}
+      {uncertain && <p role="alert">{receiptRecovery?"The Branchline response is uncertain. Reconcile only the same reviewed request through its durable receipt.":"Check the destination before retrying the unconfirmed batch. Do not reimport until the previous result has been verified."}</p>}
       {review.exceptions.length > 0 && <details>
         <summary>{review.exceptions.length} destination exceptions · {groupedExceptions.length} distinct reasons</summary>
         <p>Repeated exceptions are grouped. Search by barcode, memo, destination or description.</p>
@@ -428,7 +434,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       <div style={{ position: "sticky", bottom: 0, zIndex: 2, background: "var(--card-bg, Canvas)", color: "CanvasText", borderTop: "1px solid #cbd5e1", padding: "12px", marginTop: "16px" }}>
         <fieldset disabled={Boolean(progress)}>
           <legend>Confirm destinations and offers</legend>
-          {pending && live && !uncertain && <p><label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I reviewed these offers and destinations.</label></p>}
+          {(pending||receiptRecovery) && live && (!uncertain||receiptRecovery) && <p><label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I reviewed these offers and destinations.</label></p>}
+          {receiptRecovery&&<button type="button" className="admin-button" disabled={!live||!confirmed||Boolean(progress)} onClick={()=>void save(undefined,true)}>Reconcile Branchline memo receipt</button>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
             <button type="button" className="admin-button" disabled={uncertain} onClick={() => { setReview(undefined); setConfirmed(false); }}>Cancel review</button>
             <button type="button" className="admin-button" disabled={uncertain} onClick={() => void prepare()}>Revalidate</button>

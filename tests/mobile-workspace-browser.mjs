@@ -30,30 +30,30 @@ try{
   await page.locator(".mobile-workspace-header").evaluate(el=>el.setAttribute("data-persistent-probe","original"));
   const originalHeader=await page.locator(".mobile-workspace-header").boundingBox();
   // Open PTG; the original shell remains mounted.
-  await page.locator(".mobile-workspace-home").getByRole("button",{name:/Price Tag Generator/}).click();
-  await page.frameLocator('iframe[title="Price Tag Generator"]').getByRole("textbox",{name:"Draft"}).fill("unsaved");
+  await page.locator(".mobile-workspace-home").getByRole("button",{name:/Branchline/}).click();
+  await page.frameLocator('iframe[title="Branchline"]').getByRole("textbox",{name:"Draft"}).fill("unsaved");
   assert.equal(await page.locator("header nav").count(),0);
   assert.equal(await page.locator(".mobile-workspace-brand").count(),1);
-  assert.equal(await page.frameLocator('iframe[title="Price Tag Generator"]').locator("html.bl-mobile-embedded").count(),1);
-  for(const name of ["Sales Tracker","MegaFrame Studio","MegaFlyer Studio","MegaPost Studio","Data Desk","Price Tag Generator"]){
+  assert.equal(await page.frameLocator('iframe[title="Branchline"]').locator("html.bl-mobile-embedded").count(),1);
+  for(const name of ["Sales Tracker","MegaFrame Studio","MegaFlyer Studio","MegaPost Studio","Data Desk","Branchline"]){
    await brand.click();
    await page.locator("#mobile-app-list").getByRole("button",{name:new RegExp(name)}).click();
    await page.locator('iframe[title="'+name+'"]').waitFor({state:"visible"});
    assert.equal(await page.locator(".mobile-workspace-header").getAttribute("data-persistent-probe"),"original");
    assert.equal((await page.locator(".mobile-workspace-header").boundingBox()).height,originalHeader.height);
-   if(name!=="Price Tag Generator")await page.frameLocator('iframe[title="'+name+'"]').getByRole("textbox",{name:"Draft"}).fill(name+" draft");
+   if(name!=="Branchline")await page.frameLocator('iframe[title="'+name+'"]').getByRole("textbox",{name:"Draft"}).fill(name+" draft");
    assert.equal(await page.locator("#mobile-app-list").count(),0);
    assert.equal(await page.locator("header nav").count(),0);
   }
-  assert.equal(await page.frameLocator('iframe[title="Price Tag Generator"]').getByRole("textbox",{name:"Draft"}).inputValue(),"unsaved");
+  assert.equal(await page.frameLocator('iframe[title="Branchline"]').getByRole("textbox",{name:"Draft"}).inputValue(),"unsaved");
   // Switching via a child app header must preserve both original documents.
-  const ptg=page.frameLocator('iframe[title="Price Tag Generator"]');
+  const ptg=page.frameLocator('iframe[title="Branchline"]');
   const post=page.frameLocator('iframe[title="MegaPost Studio"]');
   await ptg.getByRole("link",{name:"MegaPost app"}).click();
   await page.locator('iframe[title="MegaPost Studio"]').waitFor({state:"visible"});
   await post.getByRole("textbox",{name:"Draft"}).fill("unfinished MegaPost design");
   await post.getByRole("link",{name:"PTG app"}).click();
-  await page.locator('iframe[title="Price Tag Generator"]').waitFor({state:"visible"});
+  await page.locator('iframe[title="Branchline"]').waitFor({state:"visible"});
   assert.equal(await ptg.getByRole("textbox",{name:"Draft"}).inputValue(),"unsaved");
   await ptg.getByRole("link",{name:"MegaPost app"}).click();
   assert.equal(await post.getByRole("textbox",{name:"Draft"}).inputValue(),"unfinished MegaPost design");

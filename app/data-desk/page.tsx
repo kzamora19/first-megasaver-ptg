@@ -9,6 +9,8 @@ import ClientSessionGate from "@/components/client-session-gate";
 import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import BatchImport from "./batch-import";
+import UnifiedSourceIntake from "./unified-source-intake";
+import ClassificationRepair from "./classification-repair";
 import { parseLocationQuantityRows, buildLocationQuantityUpdates } from "@/lib/ptg/location-quantity-import.mjs";
 import PromotionPdfConverter from "./promotion-pdf-converter";
 import PromotionRegistryConverter from "./promotion-registry-converter";
@@ -548,7 +550,7 @@ function DataDeskView() {
   const unifiedInvites = query.get("mode") === "invitations";
   const invitationDrafts = query.get("mode") === "invitation-drafts";
   const tool = deskSalesTools.find(item => item.id === query.get("tool"));
-  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => locationQuantities ? <LocationQuantityPreview /> : srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> :
+  return <ClientSessionGate allowRoles={["SYSTEM_ADMIN"]}>{() => locationQuantities ? <LocationQuantityPreview /> : srp ? <SecurityWorkspace desk /> : catalog ? <CatalogPilot /> : query.get("mode")==="classification-repair" ? <ClassificationRepair verifyPtg={verifyPtg} verifySales={verifySales}/> :
     unifiedInvites ? <WorkspaceInvitations /> :
     invitationDrafts ? <UnifiedInvitations verifyPtg={verifyPtg} verifySales={verifySales} /> :
     centralPromotion && centralAvailable ? <>
@@ -568,7 +570,7 @@ function DataDeskView() {
       </section>
       <SubdealerMemoImporter />
     </main> :
-    <><BatchImport key={tool?.id ?? "unified"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /></>}</ClientSessionGate>;
+    tool || query.get("mode")==="workbook" ? <BatchImport key={tool?.id??"workbook"} tool={tool} verifyPtg={verifyPtg} verifySales={verifySales} /> : <UnifiedSourceIntake verifyPtg={verifyPtg} verifySales={verifySales}/>}</ClientSessionGate>;
 }
 
 export default function DataDeskPage() {

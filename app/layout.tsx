@@ -10,14 +10,14 @@ import "./official-navigation.css";
 
 export const metadata: Metadata = {
   other: { "branchline-web-release": String(release.sequence) },
-  title: "Branchline · Price Tag Generator",
-  description: "Branchline Price Tag Generator",
-  applicationName: "Branchline · Price Tag Generator",
+  title: "Branchline",
+  description: "Branchline product, pricing and inventory management",
+  applicationName: "Branchline",
   manifest: `${publicBasePath}/manifest.webmanifest`,
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Branchline PTG",
+    title: "Branchline",
   },
   icons: {
     icon: [{ url: `${publicBasePath}/icons/ptg-icon.svg`, type: "image/svg+xml" }],
@@ -50,7 +50,7 @@ export default function RootLayout({
         <div className="bl-startup-megasaver">
         <img src={publicBasePath + "/icons/r6/FirstMegasaverHeader.png"} alt="1st Megasaver" />
         </div>
-        <a className="bl-startup-icon" href="/first-megasaver-ptg/" aria-label="Open Price Tag Generator">
+        <a className="bl-startup-icon" href="/first-megasaver-ptg/" aria-label="Open Branchline">
         <img src={publicBasePath + "/icons/r6/Approved.ptg.png"} alt="" />
         </a>
         <a className="bl-startup-icon" href="/branchline/" aria-label="Open Sales Tracker">

@@ -1,8 +1,8 @@
 {
   "id": "/first-megasaver-ptg/",
-  "name": "Branchline Price Tag Generator",
-  "short_name": "Branchline PTG",
-  "description": "Branchline Price Tag Generator",
+  "name": "Branchline",
+  "short_name": "Branchline",
+  "description": "Branchline product, pricing and inventory management",
   "start_url": "/first-megasaver-ptg/login/",
   "scope": "/first-megasaver-ptg/",
   "display": "standalone",

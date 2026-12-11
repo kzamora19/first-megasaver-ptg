@@ -57,4 +57,11 @@ begin
 end $fn$;
 revoke all on function public.ptg_reviewed_catalog_receipt(uuid,uuid,text,jsonb) from public,anon,authenticated;
 grant execute on function public.ptg_reviewed_catalog_receipt(uuid,uuid,text,jsonb) to service_role;
+-- Read-only release preflight. Only the service-role Edge Function can call it.
+create or replace function public.ptg_catalog_receipt_capability()
+returns jsonb language sql stable security invoker set search_path='' as $fn$
+ select jsonb_build_object('version',1,'receipt_parts',25)
+$fn$;
+revoke all on function public.ptg_catalog_receipt_capability() from public,anon,authenticated;
+grant execute on function public.ptg_catalog_receipt_capability() to service_role;
 commit;

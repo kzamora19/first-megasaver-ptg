@@ -89,9 +89,21 @@ function clean(value: unknown, max: number) {
 }
 
 async function readSalesInventory(request: Request, mode: string, barcode?: string, branchCode?: string) {
-  return fetch(salesInventoryUrl, {
+  const isProduction = projectUrl.replace(/\/$/, "") === "https://agknxlowackphvwyvxge.supabase.co";
+  const configuredUrl = Deno.env.get("PTG_STOCK_SALES_URL")?.trim();
+  const configuredKey = Deno.env.get("PTG_STOCK_SALES_PUBLISHABLE_KEY")?.trim();
+  const inventoryUrl = configuredUrl && configuredKey
+    ? new URL("/functions/v1/ptg-inventory", configuredUrl).href
+    : isProduction ? salesInventoryUrl : null;
+  const inventoryKey = configuredUrl && configuredKey ? configuredKey : salesPublicKey;
+  if (!inventoryUrl) {
+    return new Response(JSON.stringify(fail("Sales Tracker inventory is not configured for this environment.")), {
+      status: 503, headers: { "Content-Type": "application/json" },
+    });
+  }
+  return fetch(inventoryUrl, {
     method: "POST",
-    headers: { "Content-Type": "application/json", apikey: salesPublicKey, "x-ptg-public-key": publicKey,
+    headers: { "Content-Type": "application/json", apikey: inventoryKey, "x-ptg-public-key": publicKey,
       Authorization: request.headers.get("authorization") ?? "", "x-ptg-session-id": request.headers.get("x-ptg-session-id") ?? "" },
     body: JSON.stringify({ mode, barcode, branch_code: branchCode }),
     signal: AbortSignal.timeout(20000),
@@ -105,6 +117,9 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
     (session.role === "BRANCH_ADMIN" && session.legacyRole.trim().toUpperCase() === "BRANCH MANAGER") ||
     (["BRANCH_USER", "BRANCH_ADMIN"].includes(session.role) && session.legacyRole.trim().toUpperCase() === "TEAM LEADER");
   const includeSubdealer = body.include_subdealer === true;
+  const memoFormat = clean(body.memo_format,40);
+  if(memoFormat && (!["MEMO_LIST","KIOSK_MEMO_LIST"].includes(memoFormat)||includeSubdealer))
+    return respond(origin,fail("Choose a valid unrestricted workbook memo format."),400);
   if (includeSubdealer && !canSeeSubdealer) {
     return respond(origin, fail("Subdealer prices are restricted to authorized managers."), 403);
   }
@@ -132,8 +147,12 @@ async function searchMemoProducts(origin: string, session: ActiveSession, body: 
     p_regular_only: !includeSubdealer && body.regular_only === true,
     ...stock,
   };
+  // The legacy regular-only filter excludes promotions but can still select a kiosk workbook.
+  const searchFormat = memoFormat || (params.p_regular_only ? "MEMO_LIST" : "");
   const { data, error } = includeSubdealer
     ? await admin.rpc("ptg_ordered_product_search_secure", { ...params, p_include_subdealer: true })
+    : searchFormat
+    ? await admin.rpc("ptg_ordered_product_search_by_format", { ...params, p_memo_type: searchFormat })
     : await admin.rpc("ptg_ordered_product_search", params);
   if (error || !data) return respond(origin, fail("Could not search imported memo products."), 500);
   const canSeeCashPrice = session.role === "SYSTEM_ADMIN" ||
@@ -582,6 +601,14 @@ Deno.serve(async request => {
       case "insights": return await productInsights(origin, session, body, request);
       case "master-search": return await searchProductMaster(origin, session, body);
       case "master-import": return await importProductMaster(origin, session, body);
+      case "master-import-capability": {
+        if(session.role!=="SYSTEM_ADMIN"||session.mustChangePassword)return respond(origin,fail("Active System Admin required."),403);
+        if(Deno.env.get("PTG_ENABLE_REVIEWED_CATALOG_WRITES")!=="true")return respond(origin,fail("Reviewed catalog writes are disabled pending controlled release."),403);
+        const result=await admin.rpc("ptg_catalog_receipt_capability");
+        if(result.error||result.data?.version!==1||result.data?.receipt_parts!==25)
+          return respond(origin,fail("Reviewed catalog receipt unavailable."),503);
+        return respond(origin,{ok:true,capability:result.data});
+      }
       case "master-import-reviewed": {
         if(session.role!=="SYSTEM_ADMIN"||session.mustChangePassword)return respond(origin,fail("Active System Admin required."),403);
         if(Deno.env.get("PTG_ENABLE_REVIEWED_CATALOG_WRITES")!=="true")return respond(origin,fail("Reviewed catalog writes are disabled pending controlled release."),403);

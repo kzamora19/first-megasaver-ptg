@@ -59,13 +59,16 @@ function memoInfo(rows: unknown[][], fileName: string) {
   return { memoId, period };
 }
 export async function parsePriceMemo(file: File): Promise<ParsedMemo> {
-  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error("Use an Excel (.xlsx/.xls) or CSV Head Office price memo.");
+  if (!/\.(xlsx|xls|xlsm|csv)$/i.test(file.name)) throw new Error("Use an Excel (.xlsx/.xls) or CSV Head Office price memo.");
   if (file.size > 20 * 1024 * 1024) throw new Error("File exceeds the 20 MB limit.");
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: "array", cellText: true, cellDates: false });
   if (!workbook.SheetNames.length) throw new Error("The workbook has no worksheets.");
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" }) as unknown[][];
+  return parsePriceMemoRows(rows,file.name);
+}
+export function parsePriceMemoRows(rows:unknown[][],fileName:string):ParsedMemo{
   if (!rows.length) throw new Error("The uploaded memo is empty.");
   const headerRow = rows.findIndex(row => {
     const h = row.map(norm);
@@ -85,17 +88,19 @@ export async function parsePriceMemo(file: File): Promise<ParsedMemo> {
     m12: findHeaderAbove(rows,headerRow,"12 MONTHS"), m18: findHeaderAbove(rows,headerRow,"18 MONTHS"),
     m24: findHeaderAbove(rows,headerRow,"24 MONTHS")
   };
-  const meta = memoInfo(rows,file.name);
+  if(c.tag<0)throw Error("Could not locate the Tag This price column.");
+  const meta = memoInfo(rows,fileName);
   const products: MemoProduct[] = [];
   let eligible=0;
   for (const row of rows.slice(headerRow+1)) {
     const brand=clean(row[c.brand]), category=clean(row[c.category]), barcode=clean(row[c.barcode]), model=clean(row[c.model]);
     if (!brand && !category && !barcode && !model) continue;
-    if (!brand || !barcode || !model) continue;
+    if (!barcode) { if(brand&&model)throw Error("Product row missing barcode; review the original memo.");continue; }
+    if (!brand || !model || !category) throw Error("Memo product row missing required brand, category or model; review the original source.");
     const remarks=clean(row[c.remarks]), status=classify(remarks);
     eligible++;
     products.push({
-      period:meta.period, source_file:file.name, brand, category, barcode, model,
+      period:meta.period, source_file:fileName, brand, category, barcode, model,
       srp:money(row[c.srp]), cash_payment:c.cash<0?0:money(row[c.cash]), tag_this:c.tag<0?0:money(row[c.tag]),
       months_6:c.m6<0?0:money(row[c.m6]), months_9:c.m9<0?0:money(row[c.m9]),
       months_12:c.m12<0?0:money(row[c.m12]), months_18:c.m18<0?0:money(row[c.m18]),
