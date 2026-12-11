@@ -21,4 +21,31 @@ reset role;
 do $$begin
  if has_function_privilege('authenticated','public.ptg_memo_classification_evidence(text[])','execute') or has_function_privilege('anon','public.ptg_memo_classification_evidence(text[])','execute') then raise exception 'Unsafe evidence permission';end if;
 end $$;
+
+-- Test both import orders and ensure blank inventory metadata cannot undo the
+-- classification. Unresolved evidence and valid existing fields stay intact.
+do $declare actor uuid:='00000000-0000-4000-8000-000000000001'; p jsonb; period text:=(current_date-1)::text||' to '||(current_date+1)::text; begin
+ insert into public.product_master(barcode,description,brand,category,sub_category,source_file,imported_at,updated_at)
+ values ('00065729','LG PARTY SPEAKER XBOOM POWER5000','','','','stock.xlsx',now(),now());
+ p:=jsonb_build_array(jsonb_build_object('barcode','00065729','brand','LG','category','SPEAKER','model','POWER5000','srp',100,'tag_this',90,'cash_payment',80,'period',period));
+ perform public.import_price_memo(null,'QA-POWER5000',period,'MEMO_LIST','regular.xlsx',actor,'SKIP',p);
+ if not exists(select 1 from public.product_master where barcode='00065729' and brand='LG' and category='SPEAKER' and sub_category='' and description='LG PARTY SPEAKER XBOOM POWER5000' and source_file='stock.xlsx') then raise exception 'Memo did not enrich existing product'; end if;
+ update public.product_master set brand='',category='',sub_category='' where barcode='00065729';
+ if not exists(select 1 from public.product_master where barcode='00065729' and brand='LG' and category='SPEAKER') then raise exception 'Blank import erased classification'; end if;
+ insert into public.product_master(barcode,description,brand,category,sub_category,source_file,imported_at,updated_at)
+ values ('00000222','QA CONFLICT','','','','stock.xlsx',now(),now());
+ if not exists(select 1 from public.product_master where barcode='00000222' and brand='' and category='') then raise exception 'Conflicting memo evidence was applied';end if;
+ p:=jsonb_set(p,'{0,barcode}','"00065730"');
+ perform public.import_price_memo(null,'QA-MEMO-FIRST',period,'KIOSK_MEMO_LIST','kiosk.xlsx',actor,'SKIP',p);
+ insert into public.product_master(barcode,description,brand,category,sub_category,source_file,imported_at,updated_at)
+ values ('00065730','QA LATER STOCK','','','','stock.xlsx',now(),now());
+ if not exists(select 1 from public.product_master where barcode='00065730' and brand='LG' and category='SPEAKER') then raise exception 'Later stock import was not enriched';end if;
+ p:=jsonb_set(p,'{0,barcode}','"00065731"');
+ perform public.import_price_memo(null,'QA-BACKFILL',period,'MEMO_LIST','regular.xlsx',actor,'SKIP',p);
+ insert into public.product_master(barcode,description,brand,category,sub_category,source_file,imported_at,updated_at)
+ values ('00065731','QA DIFFERENT','OTHER BRAND','TV','LED','stock.xlsx',now(),now());
+ if public.ptg_fill_master_memo_classification(array['00065731'])<>0 then raise exception 'Existing valid classification changed';end if;
+ if not exists(select 1 from public.product_master where barcode='00065731' and brand='OTHER BRAND' and category='TV' and sub_category='LED') then raise exception 'Explicit classification overwritten';end if;
+end $;
+
 rollback;
