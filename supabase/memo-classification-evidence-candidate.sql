@@ -114,4 +114,35 @@ drop trigger if exists ptg_preserve_master_classification on public.product_mast
 create trigger ptg_preserve_master_classification before update of brand,category,sub_category on public.product_master
  for each row execute function public.ptg_preserve_master_classification();
 
+
+-- Covers the reverse import order: stock/product-master reports may arrive after
+-- a memo. Only missing fields qualify. Recursive updates are deliberately skipped.
+create or replace function public.ptg_enrich_master_after_catalog_write()
+returns trigger language plpgsql security invoker set search_path='' as $fn$
+declare part text[];
+begin
+ if pg_trigger_depth()>1 then return null; end if;
+ for part in
+   with codes as (
+     select distinct barcode from changed_master_rows
+     where coalesce(upper(btrim(brand)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A')
+        or coalesce(upper(btrim(category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A')
+   ), numbered as (select barcode,(row_number() over(order by barcode)-1)/200 as batch from codes)
+   select array_agg(barcode order by barcode) from numbered group by batch order by batch
+ loop
+   perform public.ptg_fill_master_memo_classification(part);
+ end loop;
+ return null;
+end $fn$;
+revoke all on function public.ptg_enrich_master_after_catalog_write() from public,anon,authenticated;
+grant execute on function public.ptg_enrich_master_after_catalog_write() to service_role;
+drop trigger if exists ptg_enrich_master_after_catalog_insert on public.product_master;
+create trigger ptg_enrich_master_after_catalog_insert after insert on public.product_master
+ referencing new table as changed_master_rows for each statement
+ execute function public.ptg_enrich_master_after_catalog_write();
+drop trigger if exists ptg_enrich_master_after_catalog_update on public.product_master;
+create trigger ptg_enrich_master_after_catalog_update after update on public.product_master
+ referencing new table as changed_master_rows for each statement
+ execute function public.ptg_enrich_master_after_catalog_write();
+
 commit;
