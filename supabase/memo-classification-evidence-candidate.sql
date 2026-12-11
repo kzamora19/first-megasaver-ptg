@@ -145,4 +145,31 @@ create trigger ptg_enrich_master_after_catalog_update after update on public.pro
  referencing new table as changed_master_rows for each statement
  execute function public.ptg_enrich_master_after_catalog_write();
 
+
+-- Explicit paginated backfill for records created before these import hooks.
+-- Run only with verified recovery coverage and a reviewed release. Scanning
+-- unresolved barcodes advances the cursor, even when no trustworthy memo exists.
+create or replace function public.ptg_backfill_master_memo_classification(p_after text default null,p_scan_limit integer default 200)
+returns jsonb language plpgsql security invoker set search_path='' as $fn$
+declare codes text[]; next_cursor text; changed integer;
+begin
+ if p_scan_limit is null or p_scan_limit not between 1 and 200 then
+   raise exception using errcode='22023',message='Backfill scan limit must be 1–200';
+ end if;
+ select array_agg(barcode order by barcode),max(barcode) into codes,next_cursor from (
+   select distinct p.barcode from public.product_master p
+   where (p_after is null or p.barcode>p_after)
+    and (coalesce(upper(btrim(p.brand)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A')
+     or coalesce(upper(btrim(p.category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A'))
+   order by p.barcode limit p_scan_limit
+ ) page;
+ if coalesce(cardinality(codes),0)=0 then
+   return jsonb_build_object('scanned',0,'corrected',0,'next_cursor',p_after,'done',true);
+ end if;
+ changed:=public.ptg_fill_master_memo_classification(codes);
+ return jsonb_build_object('scanned',cardinality(codes),'corrected',changed,'next_cursor',next_cursor,'done',cardinality(codes)<p_scan_limit);
+end $fn$;
+revoke all on function public.ptg_backfill_master_memo_classification(text,integer) from public,anon,authenticated;
+grant execute on function public.ptg_backfill_master_memo_classification(text,integer) to service_role;
+
 commit;
