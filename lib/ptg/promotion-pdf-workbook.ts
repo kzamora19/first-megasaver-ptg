@@ -48,15 +48,28 @@ export async function createPromotionWorkbook(files: File[], inspect: (file: Fil
       }
       const document = await inspect(file);
       const sourceText = document.pages.slice(0, 2).flatMap((page: {items: {text: string}[]}) => page.items.map(item => item.text)).join(" ").replace(/\s+/g, " ").trim();
-      const printed = sourceText.match(/\bmemo\s*(?:no\.?|number)\s*[:#.]?\s*((?:MKGT|MKTG)\s*[-–]\s*\d+|\d{6,12})\b/i)?.[1];
-      const filename = file.name.match(/\b((?:MKGT|MKTG)[-– ]\d+|\d{6,12})(?=\b)/i)?.[1];
+      const printed = sourceText.match(/\bmemo\s*(?:no\.?|number)\s*[:#.]?\s*((?:MKGT|MKTG)\s*[-–]\s*\d+|SP\s*[-–]?\s*\d+|\d{6,12})\b/i)?.[1];
+      const filename = file.name.match(/\b((?:MKGT|MKTG)[-– ]\d+|SP[-– ]?\d+|\d{6,12})(?=\b)/i)?.[1];
       memo.memoNumber = (printed || filename || "").replace(/\s*[-– ]\s*/g, "-").toUpperCase();
       memo.memoNumberSource = printed ? "printed" : filename ? "filename" : "unknown";
       const subject = sourceText.match(/\bSUBJECT\s*:\s*(.{3,100}?)(?=\s+(?:TO|FROM|MEMO\s+NO|DATE)\s*:)/i)?.[1];
-      const header = sourceText.match(/\bSPECIAL\s+MARKETING\s+MEMO\s+(.{3,80}?)(?=\s+Period\s+Covered\s*:)/i)?.[1];
+      const header = sourceText.match(/\b(?:SPECIAL\s+MARKETING|MARKETING\s+SPECIAL)\s+MEMO\s+(.{3,80}?)(?=\s+Period\s+Covered\s*:)/i)?.[1];
       const candidate = (header || subject || "").replace(/\s*[-–—]\s*\d{1,2}(?:\s*[-–—]\s*\d{1,2})+(?:,?\s+20\d{2})?\s*$/, "").trim().toUpperCase();
       if (candidate && candidate.length <= 80 && !/\b(?:MEMO NO|BARCODE|SUBDEALER|PERIOD COVERED)\b/.test(candidate)) memo.suggestedCampaign = candidate;
       const offers = positionedPromotionRows(document);
+      // A single-brand memo may split the last letter of a wrapped brand
+      // onto the next page. Use the explicit brand-sale heading only when
+      // another extracted row confirms that same full brand.
+      const printedBrand = sourceText.match(/\bMEGA\s+BRAND\s+SALE\s*:\s*([A-Z0-9][A-Z0-9 -]*?)(?=\s+Period\s+Covered\s*:)/i)?.[1]?.trim();
+      const compactBrand = (value: string) => value.replace(/\s+/g,"").toUpperCase();
+      if (printedBrand && offers.some(offer => compactBrand(offer.brand) === compactBrand(printedBrand))) {
+        for (const offer of offers) {
+          const fragment = compactBrand(offer.brand), full = compactBrand(printedBrand);
+          if (fragment.length >= 3 && (fragment === full || (fragment.length === full.length - 1 && full.startsWith(fragment)))) {
+            offer.brand = printedBrand.toUpperCase();
+          }
+        }
+      }
       const isReference = !offers.length && Boolean(subject) && /\bMARKETING DEPARTMENT\b/i.test(sourceText) && /\bCAMPAIGN MECHANICS\b/i.test(sourceText);
       memo.state = offers.length ? "read" : isReference ? "reference" : "empty";
       memo.rows = offers.length;
