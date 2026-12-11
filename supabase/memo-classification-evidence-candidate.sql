@@ -44,4 +44,74 @@ returns jsonb language sql stable security invoker set search_path='' as $fn$
 $fn$;
 revoke all on function public.ptg_memo_classification_evidence(text[]) from public,anon,authenticated;
 grant execute on function public.ptg_memo_classification_evidence(text[]) to service_role;
+
+-- Fill existing master records only from agreed, unrestricted memo evidence.
+create or replace function public.ptg_fill_master_memo_classification(p_codes text[])
+returns integer language plpgsql security invoker set search_path='' as $fn$
+declare changed integer;
+begin
+ if cardinality(p_codes) not between 1 and 200 then return 0; end if;
+ with evidence as (
+   select * from jsonb_to_recordset(public.ptg_memo_classification_evidence(p_codes))
+     as e(barcode text,status text,brand text,category text)
+   where e.status='match'
+     and e.brand not in ('','UNCLASSIFIED','UNKNOWN','N/A','LA','AMERICAN','FISHER','G')
+     and e.category not in ('','UNCLASSIFIED','UNKNOWN','N/A')
+ )
+ update public.product_master p
+ set brand=case when coalesce(upper(btrim(p.brand)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A') then e.brand else p.brand end,
+     category=case when coalesce(upper(btrim(p.category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A') then e.category else p.category end,
+     updated_at=now()
+ from evidence e where p.barcode=e.barcode
+   and (coalesce(upper(btrim(p.brand)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A') or upper(btrim(p.brand))=e.brand)
+   and (coalesce(upper(btrim(p.category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A') or upper(btrim(p.category))=e.category)
+   and (coalesce(upper(btrim(p.brand)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A')
+     or coalesce(upper(btrim(p.category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A'));
+ get diagnostics changed=row_count;
+ return changed;
+end $fn$;
+revoke all on function public.ptg_fill_master_memo_classification(text[]) from public,anon,authenticated;
+grant execute on function public.ptg_fill_master_memo_classification(text[]) to service_role;
+
+-- Covers legacy and reviewed memo writers without cross-project credentials.
+create or replace function public.ptg_enrich_master_after_memo_insert()
+returns trigger language plpgsql security invoker set search_path='' as $fn$
+declare part text[];
+begin
+ for part in
+   with codes as (
+     select distinct p.barcode from public.product_master p
+     join (select distinct barcode from inserted_memo_rows) m
+       on public.ptg_srp_barcode_key(p.barcode)=public.ptg_srp_barcode_key(m.barcode)
+     where coalesce(upper(btrim(p.brand)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A')
+        or coalesce(upper(btrim(p.category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A')
+   ), numbered as (select barcode,(row_number() over(order by barcode)-1)/200 as batch from codes)
+   select array_agg(barcode order by barcode) from numbered group by batch order by batch
+ loop
+   perform public.ptg_fill_master_memo_classification(part);
+ end loop;
+ return null;
+end $fn$;
+revoke all on function public.ptg_enrich_master_after_memo_insert() from public,anon,authenticated;
+grant execute on function public.ptg_enrich_master_after_memo_insert() to service_role;
+drop trigger if exists ptg_enrich_master_after_memo_insert on public.memo_products;
+create trigger ptg_enrich_master_after_memo_insert after insert on public.memo_products
+ referencing new table as inserted_memo_rows for each statement
+ execute function public.ptg_enrich_master_after_memo_insert();
+
+-- Inventory-only imports cannot erase existing valid metadata.
+create or replace function public.ptg_preserve_master_classification()
+returns trigger language plpgsql security invoker set search_path='' as $fn$
+begin
+ if coalesce(upper(btrim(new.brand)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A') then new.brand:=old.brand; end if;
+ if coalesce(upper(btrim(new.category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A') then new.category:=old.category; end if;
+ if coalesce(upper(btrim(new.sub_category)),'') in ('','UNCLASSIFIED','UNKNOWN','N/A') then new.sub_category:=old.sub_category; end if;
+ return new;
+end $fn$;
+revoke all on function public.ptg_preserve_master_classification() from public,anon,authenticated;
+grant execute on function public.ptg_preserve_master_classification() to service_role;
+drop trigger if exists ptg_preserve_master_classification on public.product_master;
+create trigger ptg_preserve_master_classification before update of brand,category,sub_category on public.product_master
+ for each row execute function public.ptg_preserve_master_classification();
+
 commit;
