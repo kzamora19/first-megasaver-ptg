@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { positionedPromotionRows } from "./promotion-pdf-layout.mjs";
+import { positionedPromotionRows, compactPromotionPeriod } from "./promotion-pdf-layout.mjs";
 
 type PdfDocument = Parameters<typeof positionedPromotionRows>[0];
 type PdfRow = ReturnType<typeof positionedPromotionRows>[number];
@@ -86,7 +86,8 @@ export async function createPromotionWorkbook(files: File[], inspect: (file: Fil
         XLSX.utils.book_append_sheet(book, sheet, sheetName);
         index.push([sheetName, file.name, first.sourcePage, rows.length]);
       }
-      const dates = readDates(document);
+      const explicitDates = readDates(document);
+      const dates = explicitDates.validFrom || explicitDates.validTo ? explicitDates : compactPromotionPeriod(document);
       Object.assign(memo, dates);
       extracted.push(...offers.map((offer, index) => ({ ...offer, ...dates, fileDigest, printedMemoNumber: memo.memoNumberSource === "printed" ? memo.memoNumber : "", id: fileDigest + "-" + index } as PromotionPdfOffer)));
       seen.add(fileDigest);
