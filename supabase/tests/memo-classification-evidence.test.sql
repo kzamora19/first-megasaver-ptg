@@ -24,7 +24,7 @@ end $$;
 
 -- Test both import orders and ensure blank inventory metadata cannot undo the
 -- classification. Unresolved evidence and valid existing fields stay intact.
-do $declare actor uuid:='00000000-0000-4000-8000-000000000001'; p jsonb; period text:=(current_date-1)::text||' to '||(current_date+1)::text; begin
+do $regression$declare actor uuid:='00000000-0000-4000-8000-000000000001'; p jsonb; period text:=(current_date-1)::text||' to '||(current_date+1)::text; begin
  insert into public.product_master(barcode,description,brand,category,sub_category,source_file,imported_at,updated_at)
  values ('00065729','LG PARTY SPEAKER XBOOM POWER5000','','','','stock.xlsx',now(),now());
  p:=jsonb_build_array(jsonb_build_object('barcode','00065729','brand','LG','category','SPEAKER','model','POWER5000','srp',100,'tag_this',90,'cash_payment',80,'period',period));
@@ -46,6 +46,6 @@ do $declare actor uuid:='00000000-0000-4000-8000-000000000001'; p jsonb; period 
  values ('00065731','QA DIFFERENT','OTHER BRAND','TV','LED','stock.xlsx',now(),now());
  if public.ptg_fill_master_memo_classification(array['00065731'])<>0 then raise exception 'Existing valid classification changed';end if;
  if not exists(select 1 from public.product_master where barcode='00065731' and brand='OTHER BRAND' and category='TV' and sub_category='LED') then raise exception 'Explicit classification overwritten';end if;
-end $;
+end $regression$;
 
 rollback;
