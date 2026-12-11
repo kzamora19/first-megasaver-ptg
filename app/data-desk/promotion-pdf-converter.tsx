@@ -254,7 +254,9 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       const brandsUrl = "/branchline/import-engine/brand-reference.mjs";
       const brands = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ brandsUrl)).BRAND_REFERENCE.brands
         .map((brand: { name: string }) => brand.name) as string[];
-      const plan = await planPromotionPdfImport(selectedOffers, destinations, access?.scope.branches ?? [], catalog, brands, saved);
+      const capability = access ? await access.client.rpc("promotion_single_item_srp_capability") : undefined;
+      const allowMemoSrpFallback = capability?.error == null && capability?.data === 1;
+      const plan = await planPromotionPdfImport(selectedOffers, {...destinations, allowMemoSrpFallback}, access?.scope.branches ?? [], catalog, brands, saved);
       setReview({ ...plan, scope: access?.scope });
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Unable to check the promotion offers."); }
     finally { busy.current = false; setProgress(""); }
