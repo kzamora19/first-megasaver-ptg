@@ -2,6 +2,8 @@
 
 import { useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient as ptgClient } from "@/lib/supabase/client";
+import { normalizeSrpBarcode, referenceSrpCandidates, planReferenceSrps, missingSrp } from "@/lib/ptg/promotion-standard-srp.mjs";
 import { getPtgAppSessionId } from "@/lib/ptg/auth-client";
 import { formatPromotionPeriod } from "@/lib/ptg/price-validation.mjs";
 import { invokePtgData } from "@/lib/ptg/edge-api";
@@ -15,6 +17,55 @@ const live = (process.env.NEXT_PUBLIC_PTG_ENABLE_PROMOTION_PDF_WRITES ??
 const pesos = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
+type SrpRepair = { branch_id: string; barcode: string; model_description: string; srp: number };
+type StandardSrp = { barcode: string; model_description: string; srp: number | string | null };
+
+async function readStandardSrps(codes: string[]): Promise<StandardSrp[]> {
+  const variants = [...new Set(codes.flatMap(code => /^\d{8}$/.test(code) ?
+    [code,code.replace(/^0+(?=\d)/,"")] : [code]))];
+  const rows: StandardSrp[] = [];
+  for (let first=0; first<variants.length; first+=100) {
+    const {data,error}=await ptgClient().from("product_srp")
+      .select("barcode,model_description,srp").in("barcode",variants.slice(first,first+100));
+    if(error)throw new Error("Could not verify the standard SRP register. Review again before import.");
+    rows.push(...(data??[]));
+  }
+  return rows;
+}
+
+async function syncReviewedSrps(access: Access, repairs: SrpRepair[]) {
+  if(!repairs.length)return;
+  const codes=[...new Set(repairs.map(row=>normalizeSrpBarcode(row.barcode)))];
+  const refs=await readStandardSrps(codes);
+  const current: CatalogProduct[]=[];
+  for(let first=0;first<codes.length;first+=100){
+    const batch=codes.slice(first,first+100);
+    const variants=[...new Set(batch.flatMap(code=>/^\d{8}$/.test(code)?[code,code.replace(/^0+(?=\d)/,"")]:[code]))];
+    const {data,error}=await access.client.from("products").select("branch_id,barcode,brand,model_description,srp")
+      .in("branch_id",access.scope.branches.map(branch=>branch.id)).in("barcode",variants).eq("active",true);
+    if(error)throw new Error("Could not verify current branch SRPs.");
+    current.push(...(data??[]));
+  }
+  const planned=planReferenceSrps(current,refs,codes) as SrpRepair[];
+  for(const row of repairs){
+    const key=normalizeSrpBarcode(row.barcode);
+    const matches=current.filter(p=>p.branch_id===row.branch_id&&p.barcode===row.barcode);
+    const reference=refs.filter(r=>normalizeSrpBarcode(r.barcode)===key);
+    if(matches.length!==1||matches[0].model_description!==row.model_description||
+      reference.length!==1||Number(reference[0].srp)!==row.srp||
+      String(reference[0].model_description).trim().toUpperCase().replace(/\s+/g," ")!==
+        row.model_description.trim().toUpperCase().replace(/\s+/g," "))
+      throw new Error("Standard SRP reference or catalog identity changed. Review again.");
+    if(Number(matches[0].srp)===row.srp)continue;
+    if(!missingSrp(matches[0].srp)||!planned.some(p=>p.branch_id===row.branch_id&&p.barcode===row.barcode&&p.srp===row.srp))
+      throw new Error("Standard SRP conflict. Existing prices have been preserved.");
+    const {data,error}=await access.client.from("products").update({srp:row.srp,updated_at:new Date().toISOString()})
+      .eq("branch_id",row.branch_id).eq("barcode",row.barcode).eq("model_description",row.model_description)
+      .eq("active",true).or("srp.is.null,srp.eq.0").select("srp");
+    if(error||data?.length!==1||Number(data[0].srp)!==row.srp)
+      throw new Error("Standard SRP synchronization could not be verified. Review again; no existing positive price was replaced.");
+  }
+}
 type PromotionHistoryEvent = { id: string; memoId: string; printedMemoNumber: string; campaign: string; sourceFile: string; period: string; createdAt: string; importedBy: string; action: string; added: number | null; skipped: number | null; total: number | null };
 type SalesHistoryEvent = {file_digest:string;branch_id:string;branch_name:string;memo_number:string;campaign:string;source_name:string;valid_from:string|null;valid_to:string|null;linked_by:string;importer:string;linked_at:string;offers:number;revoked_offers:number};
 type Props = { verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
@@ -43,7 +94,7 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
   const [existingCampaigns,setExistingCampaigns] = useState<string[]>([]);
   const competingPrices = useMemo(() => result ? competingPromotionPrices(result.offers.filter(offer => !excludedFiles.has(offer.fileDigest))) : [], [result, excludedFiles]);
   const [destinations, setDestinations] = useState({ sales: true, ptg: true, start: "", end: "", barcode: "", campaign: "", campaignOverrides: {} as Record<string,string> });
-  const [review, setReview] = useState<Awaited<ReturnType<typeof planPromotionPdfImport>> & { scope?: Scope }>();
+  const [review, setReview] = useState<Awaited<ReturnType<typeof planPromotionPdfImport>> & { scope?: Scope; srpRepairs?: SrpRepair[] }>();
   const [confirmed, setConfirmed] = useState(false);
   const [exceptionQuery, setExceptionQuery] = useState("");
   const [exceptionReason, setExceptionReason] = useState("");
@@ -256,8 +307,14 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         .map((brand: { name: string }) => brand.name) as string[];
       const capability = access ? await access.client.rpc("promotion_single_item_srp_capability") : undefined;
       const allowMemoSrpFallback = capability?.error == null && capability?.data === 1;
-      const plan = await planPromotionPdfImport(selectedOffers, {...destinations, allowMemoSrpFallback}, access?.scope.branches ?? [], catalog, brands, saved);
-      setReview({ ...plan, scope: access?.scope });
+      const selectedCodes=selectedOffers.map(offer=>normalizeSrpBarcode(offer.barcode));
+      const candidates=access?referenceSrpCandidates(catalog,selectedCodes):[];
+      const standardReferences=await readStandardSrps(candidates);
+      const srpRepairs=planReferenceSrps(catalog,standardReferences,selectedCodes) as SrpRepair[];
+      const plannedSrps=new Map(srpRepairs.map(row=>[JSON.stringify([row.branch_id,row.barcode]),row.srp]));
+      const plannedCatalog=catalog.map(row=>({...row,srp:plannedSrps.get(JSON.stringify([row.branch_id,row.barcode]))??row.srp}));
+      const plan = await planPromotionPdfImport(selectedOffers, {...destinations, allowMemoSrpFallback}, access?.scope.branches ?? [], plannedCatalog, brands, saved);
+      setReview({ ...plan, scope: access?.scope, srpRepairs });
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Unable to check the promotion offers."); }
     finally { busy.current = false; setProgress(""); }
   }
@@ -297,6 +354,9 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
           }
         }
         if (!job.sales || !sales) throw new Error("Sales Tracker access could not be verified.");
+        const offers=job.sales.params.p_offers as {p_components?:{barcode:string}[]}[]|undefined;
+        const componentCodes=new Set((offers??[]).flatMap(offer=>(offer.p_components??[]).map(part=>part.barcode)));
+        await syncReviewedSrps(sales,(review.srpRepairs??[]).filter(row=>row.branch_id===job.sales?.params.p_branch&&componentCodes.has(row.barcode)));
         const { data, error } = await sales.client.rpc(job.sales.rpc, job.sales.params);
         if (error) {
           if (/^[0-9A-Z]{5}$/.test(error.code ?? "")) return { state: "blocked", detail: error.message };
@@ -430,7 +490,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       <div style={{ position: "sticky", bottom: 0, zIndex: 2, background: "var(--card-bg, Canvas)", color: "CanvasText", borderTop: "1px solid #cbd5e1", padding: "12px", marginTop: "16px" }}>
         <fieldset disabled={Boolean(progress)}>
           <legend>Confirm destinations and offers</legend>
-          {pending && live && !uncertain && <p><label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I reviewed these offers and destinations.</label></p>}
+          {(review.srpRepairs?.length??0)>0 && <p>{review.srpRepairs!.length} missing branch standard SRPs can be filled from the verified PTG SRP register when the matching offers are imported. Existing positive SRPs are preserved.</p>}
+          {pending && live && !uncertain && <p><label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I reviewed these offers, destinations and any standard SRP synchronization shown above.</label></p>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
             <button type="button" className="admin-button" disabled={uncertain} onClick={() => { setReview(undefined); setConfirmed(false); }}>Cancel review</button>
             <button type="button" className="admin-button" disabled={uncertain} onClick={() => void prepare()}>Revalidate</button>
