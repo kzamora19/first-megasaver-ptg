@@ -48,4 +48,19 @@ do $regression$declare actor uuid:='00000000-0000-4000-8000-000000000001'; p jso
  if not exists(select 1 from public.product_master where barcode='00065731' and brand='OTHER BRAND' and category='TV' and sub_category='LED') then raise exception 'Explicit classification overwritten';end if;
 end $regression$;
 
+
+-- Reproduce a pre-upgrade blank row and exercise the real paginated backfill.
+do $backfill$declare actor uuid:='00000000-0000-4000-8000-000000000001'; p jsonb; result jsonb; period text:=(current_date-1)::text||' to '||(current_date+1)::text;begin
+ p:=jsonb_build_array(jsonb_build_object('barcode','00065732','brand','LG','category','SPEAKER','model','QA OLD PRODUCT','srp',100,'tag_this',90,'cash_payment',80,'period',period));
+ perform public.import_price_memo(null,'QA-OLD-PRODUCT',period,'MEMO_LIST','regular.xlsx',actor,'SKIP',p);
+ alter table public.product_master disable trigger ptg_enrich_master_after_catalog_insert;
+ insert into public.product_master(barcode,description,brand,category,sub_category,source_file,imported_at,updated_at)
+ values ('00065732','QA OLD PRODUCT','','','','stock.xlsx',now(),now());
+ alter table public.product_master enable trigger ptg_enrich_master_after_catalog_insert;
+ result:=public.ptg_backfill_master_memo_classification('00065731',1);
+ if result->>'corrected'<>'1' or result->>'next_cursor'<>'00065732' then raise exception 'Backfill failed: %',result;end if;
+ if not exists(select 1 from public.product_master where barcode='00065732' and brand='LG' and category='SPEAKER') then raise exception 'Pre-upgrade product not corrected';end if;
+ if has_function_privilege('authenticated','public.ptg_backfill_master_memo_classification(text,integer)','execute') or has_function_privilege('anon','public.ptg_backfill_master_memo_classification(text,integer)','execute') then raise exception 'Unsafe backfill access';end if;
+end $backfill$;
+
 rollback;
