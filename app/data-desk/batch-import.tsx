@@ -322,7 +322,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
       {!started && <p role="status">{blockingIssues.length
         ? "Nothing saved. Resolve the blocking issues and review again."
         : review.jobs.length ? "Review ready. Nothing has been saved." : "Nothing saved. No import jobs were prepared."}</p>}
-      {started && <p role="status">{finished ? "Import complete." : "Import results so far."} Saved: {savedCount}. Skipped: {skippedCount}.</p>}
+      {started && <p role="status">{finished ? review.deferred.length ? "Valid-row import complete. Deferred products were not imported." : "Import complete." : "Import results so far."} Saved: {savedCount}. Skipped: {skippedCount}.</p>}
       {blockingIssues.length > 0 && <details open><summary>{blockingIssues.length} blocking issues</summary>
         <ul>{blockingIssues.slice(0, 100).map((issue, index) => <li key={index}>{issue.source_file ? issue.source_file + " · " : ""}{issue.message}</li>)}</ul>
         {blockingIssues.length > 100 && <p>Showing the first 100 blocking issues.</p>}</details>}
