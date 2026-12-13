@@ -5,6 +5,7 @@ import PwaRegister from "@/components/pwa-register";
 import release from "@/public/updates/release.json";
 import AppConfirmProvider from "@/components/app-confirm";
 import WorkspaceLayout from "@/components/workspace-layout";
+import CatalogSyncNotice from "@/components/catalog-sync-notice";
 import "./globals.css";
 import "./official-navigation.css";
 
@@ -67,7 +68,7 @@ export default function RootLayout({
         </nav>
         </div>
         <PwaRegister />
-        <AppConfirmProvider><WorkspaceLayout>{children}</WorkspaceLayout></AppConfirmProvider>
+        <AppConfirmProvider><WorkspaceLayout><CatalogSyncNotice />{children}</WorkspaceLayout></AppConfirmProvider>
       </body>
     </html>
   );
