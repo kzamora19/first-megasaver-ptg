@@ -66,17 +66,21 @@ async function work(codes?:string[]):Promise<Result>{
   const session=await verifyPtg(),ptg=createPtgClient(),sales=await salesAccess();
   // One stable scan for the established taxonomy and missing products. No
   // fallback to a different dealer or branch, and no stock/price access.
-  const products=await page<Row>(first=>sales.client.from("products").select("id,branch_id,barcode,brand,category,sub_category,model_description").in("branch_id",sales.branchIds).eq("active",true).order("id").range(first,first+499));
-  const taxonomy=products.filter(r=>!missing(r.category)&&!missing(r.sub_category));
-  let wanted=codes?new Set(codes.map(codeKey).filter(Boolean)):new Set(products.filter(r=>missing(r.brand)||missing(r.category)).map(r=>codeKey(r.barcode)).filter(Boolean));
+  const columns="id,branch_id,barcode,brand,category,sub_category,model_description";
+  const products:Row[]=[];
+  if(codes){
+    for(const batch of slice([...new Set(codes.map(codeKey).filter(Boolean))],100))
+      products.push(...await page<Row>(first=>sales.client.from("products").select(columns).in("branch_id",sales.branchIds).in("barcode",variants(batch)).eq("active",true).order("id").range(first,first+499)));
+  }else products.push(...await page<Row>(first=>sales.client.from("products").select(columns).in("branch_id",sales.branchIds).eq("active",true).order("id").range(first,first+499)));
+  const taxonomy=codes?await page<{id:string;barcode:string;category:string|null;sub_category:string|null}>(first=>sales.client.from("products").select("id,barcode,category,sub_category").eq("branch_id",sales.branchIds[0]).eq("active",true).not("category","is",null).order("id").range(first,first+499)):products;
+  let wanted=codes?new Set(codes.map(codeKey).filter(Boolean)):new Set(products.filter(r=>missing(r.brand)||missing(r.category)||missing(r.sub_category)).map(r=>codeKey(r.barcode)).filter(Boolean));
   if(!codes){
     const masterMissing=await page<Row>(first=>ptg.from("product_master").select("id,barcode,description,brand,category,sub_category").order("id").range(first,first+499));
-    for(const r of masterMissing)if(missing(r.brand)||missing(r.category))wanted.add(codeKey(r.barcode));
+    for(const r of masterMissing)if(missing(r.brand)||missing(r.category)||missing(r.sub_category))wanted.add(codeKey(r.barcode));
   }
   wanted.delete("");result.scanned=wanted.size;
   // Subdealer offers are never evidence for shared product metadata.
-  const campaign=await page<{memo_number:string}>(first=>ptg.from("ptg_memo_campaigns").select("memo_number").eq("campaign","SUBDEALER").order("memo_number").range(first,first+499));
-  const restricted=new Set(campaign.map(r=>r.memo_number));
+  // The subdealer importer enforces SUB-series identifiers; exclude all of them.
   const byCode=new Map<string,Row[]>();
   for(const r of products){const k=codeKey(r.barcode);byCode.set(k,[...(byCode.get(k)??[]),r]);}
   for(const batch of slice([...wanted],100)){
@@ -86,7 +90,7 @@ async function work(codes?:string[]):Promise<Result>{
       page<Row>(first=>ptg.from("product_master").select("id,barcode,description,brand,category,sub_category").in("barcode",v).order("id").range(first,first+499)),
       page<Memo>(first=>ptg.from("memo_products").select("barcode,brand,category,model,price_memos!inner(branch_id,memo_id)").in("barcode",v).is("price_memos.branch_id",null).order("id").range(first,first+499))
     ]);
-    const memos=rawMemos.filter(r=>{const parent=Array.isArray(r.price_memos)?r.price_memos[0]:r.price_memos;return parent&&parent.branch_id===null&&!restricted.has(parent.memo_id);});
+    const memos=rawMemos.filter(r=>{const parent=Array.isArray(r.price_memos)?r.price_memos[0]:r.price_memos;return parent&&parent.branch_id===null&&!/^SUB/i.test(parent.memo_id);});
     const plan=planCatalogSync({products:batch.flatMap(c=>byCode.get(c)??[]),masters,memos,taxonomy,selectedCodes:batch});
     result.review+=plan.issues.length;
     // CAS writes only missing classifications; existing values, SRPs, stock,
