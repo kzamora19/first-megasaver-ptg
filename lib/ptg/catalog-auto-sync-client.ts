@@ -3,11 +3,12 @@ import { createClient as createSalesClient, type SupabaseClient } from "@supabas
 import { createClient as createPtgClient } from "@/lib/supabase/client";
 import { getPtgAppSessionId, invokePtgAuth } from "@/lib/ptg/auth-client";
 import { codeKey, missing, planCatalogSync } from "./catalog-auto-sync.mjs";
+import { missingSrp, planReferenceSrps } from "./promotion-standard-srp.mjs";
 
-type Row = {id:string;barcode:string;brand:string|null;category:string|null;sub_category:string|null;description?:string;model_description?:string;branch_id?:string;srp?:number|null};
+type Row = {id:string;barcode:string;brand:string|null;category:string|null;sub_category:string|null;description?:string;model_description?:string;branch_id?:string;srp?:number|string|null};
 type Memo = {barcode:string;brand:string|null;category:string|null;model:string|null;price_memos:{branch_id:string|null;memo_id:string}|{branch_id:string|null;memo_id:string}[]|null};
 type Repair = {id:string;barcode:string;branch_id?:string;description:string;before:Record<string,string|null>;changes:Record<string,string>};
-type Result = {sales:number;ptg:number;review:number;errors:string[];scanned:number};
+export type Result = {sales:number;ptg:number;srps:number;review:number;errors:string[];scanned:number};
 export const catalogSyncEvent = "branchline:catalog-sync-result";
 let running: Promise<Result>|undefined;
 const pending = new Set<string>();
@@ -40,7 +41,7 @@ async function salesAccess(){
   if(profile.error||!profile.data?.active||profile.data.role!=="admin"||!profile.data.dealer_id)throw new Error("Sales Tracker administrator access required.");
   const branches=await client.from("branches").select("id").eq("dealer_id",profile.data.dealer_id).order("id");
   if(branches.error||!branches.data?.length)throw new Error("Could not verify branch scope.");
-  return {client,branchIds:branches.data.map(r=>String(r.id))};
+  return {client,userId:user.user.id,dealerId:String(profile.data.dealer_id),branchIds:branches.data.map(r=>String(r.id))};
 }
 async function verifyPtg(){
   const id=getPtgAppSessionId();
@@ -62,18 +63,19 @@ async function patch(client:SupabaseClient,table:"products"|"product_master",row
   if(Object.entries(row.changes).some(([k,v])=>plain(data[0][k as keyof typeof data[0]])!==plain(v)))throw new Error("Classification verification failed: "+row.barcode);
 }
 async function work(codes?:string[]):Promise<Result>{
-  const result:Result={sales:0,ptg:0,review:0,errors:[],scanned:0};
+  const result:Result={sales:0,ptg:0,srps:0,review:0,errors:[],scanned:0};
+  try {
   const session=await verifyPtg(),ptg=createPtgClient(),sales=await salesAccess();
   // One stable scan for the established taxonomy and missing products. No
   // fallback to a different dealer or branch, and no stock/price access.
-  const columns="id,branch_id,barcode,brand,category,sub_category,model_description";
+  const columns="id,branch_id,barcode,brand,category,sub_category,model_description,srp";
   const products:Row[]=[];
   if(codes){
     for(const batch of slice([...new Set(codes.map(codeKey).filter(Boolean))],100))
       products.push(...await page<Row>(first=>sales.client.from("products").select(columns).in("branch_id",sales.branchIds).in("barcode",variants(batch)).eq("active",true).order("id").range(first,first+499)));
   }else products.push(...await page<Row>(first=>sales.client.from("products").select(columns).in("branch_id",sales.branchIds).eq("active",true).order("id").range(first,first+499)));
   const taxonomy=codes?await page<{id:string;barcode:string;category:string|null;sub_category:string|null}>(first=>sales.client.from("products").select("id,barcode,category,sub_category").eq("branch_id",sales.branchIds[0]).eq("active",true).not("category","is",null).order("id").range(first,first+499)):products;
-  let wanted=codes?new Set(codes.map(codeKey).filter(Boolean)):new Set(products.filter(r=>missing(r.brand)||missing(r.category)||missing(r.sub_category)).map(r=>codeKey(r.barcode)).filter(Boolean));
+  let wanted=codes?new Set(codes.map(codeKey).filter(Boolean)):new Set(products.filter(r=>missing(r.brand)||missing(r.category)||missing(r.sub_category)||missingSrp(r.srp)).map(r=>codeKey(r.barcode)).filter(Boolean));
   if(!codes){
     const masterMissing=await page<Row>(first=>ptg.from("product_master").select("id,barcode,description,brand,category,sub_category").order("id").range(first,first+499));
     for(const r of masterMissing)if(missing(r.brand)||missing(r.category)||missing(r.sub_category))wanted.add(codeKey(r.barcode));
@@ -91,7 +93,8 @@ async function work(codes?:string[]):Promise<Result>{
       page<Memo>(first=>ptg.from("memo_products").select("barcode,brand,category,model,price_memos!inner(branch_id,memo_id)").in("barcode",v).is("price_memos.branch_id",null).order("id").range(first,first+499))
     ]);
     const memos=rawMemos.filter(r=>{const parent=Array.isArray(r.price_memos)?r.price_memos[0]:r.price_memos;return parent&&parent.branch_id===null&&!/^SUB/i.test(parent.memo_id);});
-    const plan=planCatalogSync({products:batch.flatMap(c=>byCode.get(c)??[]),masters,memos,taxonomy,selectedCodes:batch});
+    const local= batch.flatMap(c=>byCode.get(c)??[]);
+    const plan=planCatalogSync({products:local,masters,memos,taxonomy,selectedCodes:batch});
     result.review+=plan.issues.length;
     // CAS writes only missing classifications; existing values, SRPs, stock,
     // serials and descriptions are never included in the update payload.
@@ -101,7 +104,21 @@ async function work(codes?:string[]):Promise<Result>{
     for(const row of plan.ptg as Repair[]){
       try{await patch(ptg,"product_master",row);result.ptg++;}catch(e){result.errors.push(e instanceof Error?e.message:"PTG catalog write failed.");}
     }
+    if(local.some(row=>missingSrp(row.srp))){
+      const references=await page<{barcode:string;model_description:string;srp:number|string|null}>(first=>ptg.from("product_srp").select("barcode,model_description,srp").in("barcode",v).order("id").range(first,first+499));
+      for(const repair of planReferenceSrps(local,references,batch)){
+        const matches=local.filter(row=>row.branch_id===repair.branch_id&&row.barcode===repair.barcode);
+        if(matches.length!==1)continue;
+        const row=matches[0];
+        const q=sales.client.from("products").update({srp:repair.srp,updated_at:new Date().toISOString()})
+          .eq("id",row.id).eq("branch_id",repair.branch_id).eq("barcode",repair.barcode).eq("model_description",repair.model_description).eq("active",true);
+        const {data,error}=await (row.srp===null?q.is("srp",null):q.eq("srp",0)).select("srp");
+        if(error||data?.length!==1||Number(data[0].srp)!==repair.srp)result.errors.push("Standard SRP synchronization not confirmed: "+repair.barcode);
+        else result.srps++;
+      }
+    }
   }
+  }catch(e){result.errors.push(e instanceof Error?e.message:"Catalog synchronization unavailable.");}
   return result;
 }
 export async function reconcileCatalog(codes?:string[]):Promise<Result>{
@@ -110,10 +127,10 @@ export async function reconcileCatalog(codes?:string[]):Promise<Result>{
     await running;
     if(codes&&pending.size)return reconcileCatalog([...pending]);
     if(!codes)return reconcileCatalog();
-    return {sales:0,ptg:0,review:0,errors:[],scanned:0};
+    return {sales:0,ptg:0,srps:0,review:0,errors:[],scanned:0};
   }
   const selected=codes?[...pending]:undefined;pending.clear();
-  running=work(selected).catch(e=>({sales:0,ptg:0,review:0,scanned:0,errors:[e instanceof Error?e.message:"Catalog synchronization unavailable."]}));
+  running=work(selected).catch(e=>({sales:0,ptg:0,srps:0,review:0,scanned:0,errors:[e instanceof Error?e.message:"Catalog synchronization unavailable."]}));
   try{
     const result=await running;
     if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(catalogSyncEvent,{detail:result}));
