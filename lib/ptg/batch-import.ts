@@ -29,9 +29,10 @@ export type Sheet = {
 };
 export type Source = { file: File; sheets: Sheet[]; error?: string };
 export type CatalogItem = { barcode: string; brand: string; description: string; category: string; sub_category: string; srp?: number };
-export type Issue = { severity: string; message: string; source_file?: string };
+export type Issue = { severity: string; message: string; source_file?: string; barcode?: string; issue?: string };
+export type ForecastCatalogItem = Omit<CatalogItem, "brand">;
 export type SalesPreview = {
-  valid: boolean; catalog: CatalogItem[]; issues: Issue[];
+  valid: boolean; catalog: CatalogItem[]; forecastCatalog?: ForecastCatalogItem[]; issues: Issue[];
   sales: unknown[]; daily: unknown[]; inventory: unknown[];
 };
 export type SalesJob = { label: string; rpc: string; params: Record<string, unknown>; status: string; result?: unknown };
@@ -44,7 +45,7 @@ export type Engine = {
   sourceLocations(sheets: Sheet[]): string[];
   prepareImport(sheets: Sheet[], options: {
     branches: Branch[]; operations: SalesOperation[]; locationMap: Record<string, string>; divisionMap: Record<string, string>;
-    asOf: string; today: string; knownProducts?: unknown[]; knownStock?: unknown[];
+    asOf: string; today: string; knownProducts?: unknown[]; knownStock?: unknown[]; allowForecastPtg?: boolean;
   }, apis: unknown): SalesPreview;
   createImportJobs(preview: SalesPreview, uuid: () => string): SalesJob[];
   executeImportJobs(jobs: SalesJob[], rpc: (name: string, params: Record<string, unknown>) => PromiseLike<unknown>): Promise<unknown>;
@@ -125,11 +126,31 @@ export function buildBatchPlan(
     }
     for (const operation of sales) {
       if (!jobs.some(job => job.sales?.rpc === allowed[operation as SalesOperation])) {
-        issues.push({ severity: "ERROR", message: "No usable Sales Tracker records were found for the selected " + operation + " import." });
+        issues.push({ severity: operation === "catalog" && preview.forecastCatalog?.length && operations.includes("ptg-catalog") ? "WARNING" : "ERROR", message: "No usable Sales Tracker records were found for the selected " + operation + " import." });
       }
     }
   }
   if (operations.includes("ptg-catalog")) {
+    if (preview?.forecastCatalog !== undefined) {
+      // Forecast workbooks supply exactly these five fields. The server
+      // retains existing brand and missing classifications and writes SRP
+      // through the established reference-price rules, not price memos.
+      const rows = preview.forecastCatalog;
+      if (!rows.length) {
+        issues.push({ severity: "ERROR", message: "No usable forecast catalog rows for PTG." });
+      } else {
+        const incomplete = rows.filter(row => !row.category || !row.sub_category);
+        if (incomplete.length) issues.push({ severity: "WARNING", message: incomplete.length +
+          " forecast products have a missing classification; existing classifications will be retained, new incomplete records will be reported." });
+        for (let index = 0; index < rows.length; index += 500) {
+          const catalog = rows.slice(index, index + 500).map(({ barcode, description, category, sub_category, srp }) =>
+            ({ barcode, description, category, sub_category, srp: srp ?? null }));
+          jobs.push({ key: "ptg-forecast-" + index, label: catalog.length + " forecast product / SRP reference rows", scope: "Global catalog",
+            target: "ptg", state: "pending", ptg: { functionName: "ptg-products",
+              body: { action: "master-import", mode: "forecast-catalog", sourceFile: "Data Desk unified forecast import", rows: catalog } } });
+        }
+      }
+    } else {
     const rows = preview?.catalog ?? [];
     if (!rows.length || rows.some(row => !row.barcode || !row.description || !row.brand || !row.category || !row.sub_category)) {
       issues.push({ severity: "ERROR", message: "PTG Product Master needs a barcode, description, brand, category and subcategory on every included product." });
@@ -143,6 +164,7 @@ export function buildBatchPlan(
       }
     }
   }
+    }
   if (operations.includes("ptg-memos")) {
     if (!memos.length) issues.push({ severity: "ERROR", message: "No supported PTG price memos were selected." });
     const memoIds = new Set<string>();
