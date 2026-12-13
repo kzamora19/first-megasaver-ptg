@@ -136,7 +136,7 @@ export function buildBatchPlan(
   }
   if (operations.includes("ptg-catalog")) {
     const rows: CatalogItem[] = isolated.ptgRows;
-    if (!rows.length || rows.some(row => !row.barcode || !row.description || !row.brand || !row.category || !row.sub_category)) {
+    if (!rows.length || rows.some(row => !row.barcode || !row.description || (!isolated.partial && (!row.brand || !row.category || !row.sub_category)))) {
       issues.push({ severity: isolated.partial && deferred.some(row => row.destination === "PTG Product Master") ? "WARNING" : "ERROR", message: isolated.partial ? "No complete PTG Product Master rows are ready. Review the deferred products and their missing fields." : "PTG Product Master needs a barcode, description, brand, category and subcategory on every included product." });
     } else {
       for (let index = 0; index < rows.length; index += 1000) {
