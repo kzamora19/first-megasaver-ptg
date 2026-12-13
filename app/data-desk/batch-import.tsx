@@ -7,7 +7,7 @@ import { withBasePath } from "@/lib/base-path";
 import { invokePtgData } from "@/lib/ptg/edge-api";
 import { parsePriceMemo } from "@/lib/price-memos/parse-price-memo";
 import { buildBatchPlan, isPromotionPdfWorkbook, loadBatchEngine, runBatch, salesOperations, sourceDivisions,
-  type BatchJob, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source } from "@/lib/ptg/batch-import";
+  type BatchJob, type DeferredCatalogRow, type Branch, type DeskSalesTool, type Issue, type Operation, type SalesOperation, type Sheet, type Source } from "@/lib/ptg/batch-import";
 
 const writes = process.env.NEXT_PUBLIC_PTG_ENABLE_BATCH_IMPORT_WRITES === "true";
 const labels: Record<Operation, string> = {
@@ -18,7 +18,7 @@ const formatDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", y
 const snapshotTime = (value: string) => value ? value + (value.length === 16 ? ":00" : "") + "+08:00" : "";
 type Scope = { userId: string; branches: Branch[] };
 type Access = { scope: Scope; client: SupabaseClient };
-type Review = { jobs: BatchJob[]; issues: Issue[]; scope?: Scope; inventory: boolean };
+type Review = { jobs: BatchJob[]; issues: Issue[]; deferred: DeferredCatalogRow[]; scope?: Scope; inventory: boolean };
 type Props = { tool?: DeskSalesTool; verifyPtg: (id: string) => Promise<void>; verifySales: () => Promise<Access> };
 const message = (error: unknown) => error instanceof Error ? error.message : "The batch could not be processed.";
 const promotionWorkbookMessage = "This Excel export is for review. Open Promotion PDF Import and upload the original PDFs to import the offers.";
@@ -322,10 +322,23 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
       {!started && <p role="status">{blockingIssues.length
         ? "Nothing saved. Resolve the blocking issues and review again."
         : review.jobs.length ? "Review ready. Nothing has been saved." : "Nothing saved. No import jobs were prepared."}</p>}
-      {started && <p role="status">{finished ? "Import complete." : "Import results so far."} Saved: {savedCount}. Skipped: {skippedCount}.</p>}
+      {started && <p role="status">{finished ? review.deferred.length ? "Valid-row import complete. Deferred products were not imported." : "Import complete." : "Import results so far."} Saved: {savedCount}. Skipped: {skippedCount}.</p>}
       {blockingIssues.length > 0 && <details open><summary>{blockingIssues.length} blocking issues</summary>
         <ul>{blockingIssues.slice(0, 100).map((issue, index) => <li key={index}>{issue.source_file ? issue.source_file + " · " : ""}{issue.message}</li>)}</ul>
         {blockingIssues.length > 100 && <p>Showing the first 100 blocking issues.</p>}</details>}
+      {review.deferred.length>0&&<details open>
+        <summary><strong>{review.deferred.length} deferred destination product rows — not included in this import</strong></summary>
+        <p>Only valid products will be saved. Incomplete rows are preserved in their current destination state and can be corrected separately.</p>
+        <p>{review.deferred.filter(row=>row.destination==="Sales Tracker").length} Sales Tracker · {review.deferred.filter(row=>row.destination==="PTG Product Master").length} PTG Product Master</p>
+        <button type="button" className="admin-button" onClick={async()=>{
+          const xlsx=await import("xlsx");
+          const book=xlsx.utils.book_new();
+          xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(review.deferred),"Deferred catalog rows");
+          xlsx.writeFile(book,"Deferred catalog products.xlsx");
+        }}>Download all deferred products</button>
+        <ul>{review.deferred.slice(0,100).map((row,index)=><li key={index}>{row.destination} · {row.barcode} · {row.description} · {row.reason}</li>)}</ul>
+        {review.deferred.length>100&&<p>Showing the first 100 deferred rows. Download the complete list above.</p>}
+      </details>}
       {otherIssues.length > 0 && <details><summary>{otherIssues.length} review notes</summary>
         <ul>{otherIssues.slice(0, 100).map((issue, index) => <li key={index}>{issue.severity} · {issue.source_file ? issue.source_file + " · " : ""}{issue.message}</li>)}</ul>
         {otherIssues.length > 100 && <p>Showing the first 100 review notes.</p>}</details>}
@@ -335,7 +348,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
             {job.detail && " · " + job.detail}</td></tr>)}</tbody></table></div>}
       {writes && !uncertain && review.jobs.some(job => job.state === "pending" || job.state === "blocked") && !blockingIssues.length && <fieldset disabled={!!progress}>
         <legend>Confirm import</legend>
-        <p><label><input type="checkbox" checked={confirm} onChange={event => setConfirm(event.target.checked)} /> I reviewed the counts and destinations.</label></p>
+        <p><label><input type="checkbox" checked={confirm} onChange={event => setConfirm(event.target.checked)} /> I reviewed the counts and destinations{review.deferred.length>0?" and understand deferred products will not be imported":""}.</label></p>
         {review.inventory && <p><label><input type="checkbox" checked={inventoryConfirm} onChange={event => setInventoryConfirm(event.target.checked)} /> Replace stock only for the reviewed branches and snapshot times.</label></p>}
         <button className="admin-button" type="button" disabled={!confirm || (review.inventory && !inventoryConfirm)} onClick={() => void save()}>
           {started ? "Resume remaining imports" : "Import reviewed data"}</button>
