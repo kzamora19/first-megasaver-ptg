@@ -407,6 +407,21 @@ async function searchProductMaster(origin: string, session: ActiveSession, body:
 async function importProductMaster(origin: string, session: ActiveSession, body: Record<string, unknown>) {
   if (session.mustChangePassword) return respond(origin, fail("Password change required."), 403);
   if (session.role !== "SYSTEM_ADMIN") return respond(origin, fail("Only the System Admin can import the product master."), 403);
+  if (body.mode === "forecast-catalog") {
+    if (Deno.env.get("PTG_ENABLE_FORECAST_CATALOG_WRITES") !== "true")
+      return respond(origin, fail("Forecast catalog writes are disabled pending controlled release."), 403);
+    const result = await admin.rpc("ptg_forecast_catalog_import", {
+      p_actor: session.userId, p_session: session.id, p_source: body.sourceFile, p_rows: body.rows,
+    });
+    if (result.error) return respond(origin, fail("Forecast catalog import could not be confirmed. Do not retry through the legacy writer."),
+      result.error.code === "22023" ? 400 : result.error.code === "42501" ? 403 : 503);
+    const summary = result.data;
+    if (!summary || typeof summary.receiptId !== "string" ||
+        !Number.isSafeInteger(summary.inserted) || !Number.isSafeInteger(summary.updated) ||
+        !Number.isSafeInteger(summary.srps) || !Array.isArray(summary.excluded))
+      return respond(origin, fail("Forecast catalog receipt could not be verified."), 503);
+    return respond(origin, { ok: true, summary });
+  }
   const maxRows = 10000;
   const sourceFile = clean(body.sourceFile, 240);
   const input = body.rows;
