@@ -207,6 +207,15 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
           try { await engine.executeImportJobs([item], (name, params) => client.rpc(name, params)); }
           catch (failure) { if (item.status === "pending") return { state: "blocked", detail: message(failure) }; throw failure; }
           if (item.status !== "done") throw new Error("Sales Tracker did not confirm the result.");
+          if(["import_unified_inventory","import_unified_products"].includes(job.sales.rpc)){
+            try {
+              const {reconcileCatalog,importCodes}=await import("@/lib/ptg/catalog-auto-sync-client");
+              const codes=importCodes({rows:job.sales.params.p_items});
+              if(codes.length)await reconcileCatalog(codes);
+            }catch(failure){
+              window.dispatchEvent(new CustomEvent("branchline:catalog-sync-result",{detail:{sales:0,ptg:0,srps:0,review:0,scanned:0,errors:[message(failure)]}}));
+            }
+          }
         } else if (job.ptg) {
           try {
             const result = await invokePtgData(job.ptg.functionName, job.ptg.body);

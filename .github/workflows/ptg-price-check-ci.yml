@@ -34,6 +34,7 @@ jobs:
       - run: node --test lib/ptg/price-validation.test.mjs lib/ptg/price-conflicts.test.mjs lib/ptg/revision-diff.test.mjs lib/ptg/revision-security.test.mjs lib/ptg/offer-coverage.test.mjs lib/ptg/print-queue-checks.test.mjs lib/ptg/queue-selection.test.mjs lib/ptg/offer-comparison.test.mjs lib/ptg/print-preflight.test.mjs lib/ptg/memo-audit-and-preflight.test.mjs lib/ptg/sales-insights-contract.test.mjs lib/ptg/responsive-layout.test.mjs lib/ptg/button-labels.test.mjs lib/ptg/megapost-artwork.test.mjs lib/ptg/megapost-editor.test.mjs
       - run: node --test lib/ptg/promotion-pdf-layout.test.mjs lib/ptg/promotion-pdf-layered-layout.test.mjs lib/ptg/promotion-pdf-wrapped-header.test.mjs
       - run: node --test lib/ptg/promotion-pdf-memo-srp.test.mjs lib/ptg/promotion-standard-srp.test.mjs
+      - run: node --test lib/ptg/catalog-auto-sync.test.mjs
       - run: npx tsc --noEmit
       - uses: denoland/setup-deno@v2
         with:
