@@ -1,4 +1,5 @@
 "use client";
+import { readSharedCatalog, useSharedCatalog } from "@/lib/ptg/shared-catalog.mjs";
 
 import { useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -37,10 +38,15 @@ async function syncReviewedSrps(access: Access, repairs: SrpRepair[]) {
   if(!repairs.length)return;
   const codes=[...new Set(repairs.map(row=>normalizeSrpBarcode(row.barcode)))];
   const refs=await readStandardSrps(codes);
-  const current: CatalogProduct[]=[];
+  const current: (CatalogProduct & {legacy_product_id?: string | null})[]=[];
   for(let first=0;first<codes.length;first+=100){
     const batch=codes.slice(first,first+100);
     const variants=[...new Set(batch.flatMap(code=>/^\d{8}$/.test(code)?[code,code.replace(/^0+(?=\d)/,"")]:[code]))];
+    if (useSharedCatalog()) {
+      const rows = await readSharedCatalog(access.client, access.scope.branches, variants);
+      current.push(...rows.map(row => ({...row, brand: row.brand ?? ""})));
+      continue;
+    }
     const {data,error}=await access.client.from("products").select("branch_id,barcode,brand,model_description,srp")
       .in("branch_id",access.scope.branches.map(branch=>branch.id)).in("barcode",variants).eq("active",true);
     if(error)throw new Error("Could not verify current branch SRPs.");
@@ -59,6 +65,13 @@ async function syncReviewedSrps(access: Access, repairs: SrpRepair[]) {
     if(Number(matches[0].srp)===row.srp)continue;
     if(!missingSrp(matches[0].srp)||!planned.some(p=>p.branch_id===row.branch_id&&p.barcode===row.barcode&&p.srp===row.srp))
       throw new Error("Standard SRP conflict. Existing prices have been preserved.");
+    if (useSharedCatalog() && matches[0].legacy_product_id === null) {
+      const {data,error} = await access.client.rpc("catalog_fill_standard_srp", {
+        p_branch: row.branch_id, p_code: row.barcode, p_description: row.model_description, p_srp: row.srp
+      });
+      if (error || Number(data) !== row.srp) throw Error("Shared SRP changed. Review again.");
+      continue;
+    }
     const {data,error}=await access.client.from("products").update({srp:row.srp,updated_at:new Date().toISOString()})
       .eq("branch_id",row.branch_id).eq("barcode",row.barcode).eq("model_description",row.model_description)
       .eq("active",true).or("srp.is.null,srp.eq.0").select("srp");
@@ -281,7 +294,10 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       const catalog: CatalogProduct[] = [];
       const saved: SavedPromotion[] = [];
       const selectedOffers = result.offers.filter(offer => !excluded.has(offer.id) && !excludedFiles.has(offer.fileDigest));
-      if (access) for (let first = 0; ; first += 1000) {
+      if (access && useSharedCatalog()) {
+        const rows = await readSharedCatalog(access.client, access.scope.branches);
+        catalog.push(...rows.map(row => ({...row, brand: row.brand ?? ""})));
+      } else if (access) for (let first = 0; ; first += 1000) {
         const response = await access.client.from("products").select("branch_id,barcode,brand,model_description,srp")
           .in("branch_id", access.scope.branches.map(branch => branch.id)).eq("active", true)
           .order("branch_id").order("barcode").range(first, first + 999);
