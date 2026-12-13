@@ -34,5 +34,21 @@ export async function invokePtgData(functionName: string, body: Record<string, u
     error.status = response.status;
     throw error;
   }
+  // A saved (or already present) memo/master import can complete missing
+  // cross-app classifications. Failure here must not misreport the original
+  // committed memo as failed; the separate synchronization receipt is visible.
+  const syncEligible=(functionName==="ptg-memos"&&body.action==="import"&&String(body.importKind??"").toUpperCase()!=="SUBDEALER_PDF"&&!/^SUB/i.test(String(body.memoId??"")))||
+    (functionName==="ptg-products"&&["master-import","master-import-reviewed"].includes(String(body.action)));
+  if(syncEligible && result && "summary" in result && typeof window!=="undefined"){
+    try{
+      const {reconcileCatalog,importCodes}=await import("./catalog-auto-sync-client");
+      const codes=importCodes(body);
+      if(codes.length)Object.assign(result,{catalogSync:await reconcileCatalog(codes)});
+    }catch(e){
+      const catalogSync={sales:0,ptg:0,srps:0,review:0,scanned:0,errors:[e instanceof Error?e.message:"Catalog synchronization unavailable."]};
+      Object.assign(result,{catalogSync});
+      window.dispatchEvent(new CustomEvent("branchline:catalog-sync-result",{detail:catalogSync}));
+    }
+  }
   return result as Record<string, unknown>;
 }
