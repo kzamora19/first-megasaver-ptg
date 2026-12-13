@@ -68,7 +68,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   const started = review?.jobs.some(job => job.state !== "pending") ?? false;
   const uncertain = review?.jobs.some(job => job.state === "verify") ?? false;
   const blockingIssues = review?.issues.filter(issue => issue.severity === "ERROR") ?? [];
-  const otherIssues = review?.issues.filter(issue => issue.severity !== "ERROR") ?? [];
+  const otherIssues = review?.issues.filter(issue => issue.severity !== "ERROR").sort((a,b) => Number(b.severity === "WARNING") - Number(a.severity === "WARNING")) ?? [];
   const savedCount = review?.jobs.filter(job => job.state === "saved").length ?? 0;
   const skippedCount = review?.jobs.filter(job => job.state === "skipped").length ?? 0;
   const finished = !!review?.jobs.length && savedCount + skippedCount === review.jobs.length;
@@ -167,7 +167,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
           ? readScope(access.client, "inventory_stock", "branch_id,barcode,serialized", branchList) : [],
       ]);
       const preview = needed.length ? engine.prepareImport(sheets, { branches: branchList, operations: needed, asOf, today,
-        locationMap, divisionMap, knownProducts, knownStock }, apis) : undefined;
+        locationMap, divisionMap, knownProducts, knownStock, allowForecastPtg: operations.includes("ptg-catalog") }, apis) : undefined;
       const memos = [];
       if (operations.includes("ptg-memos")) {
         for (const source of included) {
@@ -220,6 +220,16 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
           try {
             const result = await invokePtgData(job.ptg.functionName, job.ptg.body);
             if (!result.summary) throw new Error("PTG did not confirm the result.");
+            if (job.ptg.body.mode === "forecast-catalog") {
+              const summary = result.summary as { inserted?: number; updated?: number; srps?: number; excluded?: string[] };
+              if (!Number.isSafeInteger(summary.inserted) || !Number.isSafeInteger(summary.updated) ||
+                  !Number.isSafeInteger(summary.srps) || !Array.isArray(summary.excluded)) {
+                throw new Error("PTG forecast catalog result could not be verified.");
+              }
+              return { state: "saved", detail: (summary.inserted ?? 0) + " added, " +
+                (summary.updated ?? 0) + " updated, " + summary.srps + " SRP reference rows saved" +
+                (summary.excluded.length ? "; excluded: " + summary.excluded.join(", ") : "") };
+            }
             if ((result.summary as { skipped?: boolean }).skipped === true) return { state: "skipped", detail: "This memo already exists." };
           } catch (failure) {
             if (failure instanceof Error && "status" in failure && [400, 401, 403, 429].includes(Number(failure.status))) {
