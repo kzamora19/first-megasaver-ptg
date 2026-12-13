@@ -1,5 +1,6 @@
 import type * as XLSX from "xlsx";
 import type { ParsedMemo } from "../price-memos/parse-price-memo";
+import { isolateCatalogRows } from "./catalog-import-review.mjs";
 
 export function isPromotionPdfWorkbook(book: XLSX.WorkBook) {
   const index = book.Sheets["Source index"];
@@ -29,7 +30,8 @@ export type Sheet = {
 };
 export type Source = { file: File; sheets: Sheet[]; error?: string };
 export type CatalogItem = { barcode: string; brand: string; description: string; category: string; sub_category: string; srp?: number };
-export type Issue = { severity: string; message: string; source_file?: string };
+export type Issue = { severity: string; message: string; source_file?: string; issue?: string };
+export type DeferredCatalogRow = {destination:string;barcode:string;description:string;reason:string};
 export type SalesPreview = {
   valid: boolean; catalog: CatalogItem[]; issues: Issue[];
   sales: unknown[]; daily: unknown[]; inventory: unknown[];
@@ -101,7 +103,10 @@ export function buildBatchPlan(
   memos: { name: string; parsed: ParsedMemo }[], branches: Branch[], uuid: () => string,
 ) {
   const jobs: BatchJob[] = [];
-  const issues = [...(preview?.issues ?? [])];
+  const isolated = isolateCatalogRows(preview, operations);
+  const deferred: DeferredCatalogRow[] = isolated.deferred;
+  preview = isolated.preview;
+  const issues: Issue[] = [...(preview?.issues ?? [])];
   const sales = operations.filter(operation => salesOperations.includes(operation as SalesOperation));
   if (sales.length && preview?.valid) {
     const allowed = { catalog: "import_unified_products", sales: "import_unified_sales_history",
@@ -125,14 +130,14 @@ export function buildBatchPlan(
     }
     for (const operation of sales) {
       if (!jobs.some(job => job.sales?.rpc === allowed[operation as SalesOperation])) {
-        issues.push({ severity: "ERROR", message: "No usable Sales Tracker records were found for the selected " + operation + " import." });
+        issues.push({ severity: isolated.partial && operation === "catalog" && deferred.some(row => row.destination === "Sales Tracker") ? "WARNING" : "ERROR", message: "No usable Sales Tracker records were found for the selected " + operation + " import." });
       }
     }
   }
   if (operations.includes("ptg-catalog")) {
-    const rows = preview?.catalog ?? [];
+    const rows: CatalogItem[] = isolated.ptgRows;
     if (!rows.length || rows.some(row => !row.barcode || !row.description || !row.brand || !row.category || !row.sub_category)) {
-      issues.push({ severity: "ERROR", message: "PTG Product Master needs a barcode, description, brand, category and subcategory on every included product." });
+      issues.push({ severity: isolated.partial && deferred.some(row => row.destination === "PTG Product Master") ? "WARNING" : "ERROR", message: "No complete PTG Product Master rows are ready. Review the deferred products and their missing fields." });
     } else {
       for (let index = 0; index < rows.length; index += 1000) {
         const catalog = rows.slice(index, index + 1000).map(({ barcode, description, brand, category, sub_category }) =>
@@ -160,7 +165,7 @@ export function buildBatchPlan(
     }
   }
   if (!jobs.length) issues.push({ severity: "ERROR", message: "No selected destination has importable rows." });
-  return { jobs, issues };
+  return { jobs, issues, deferred };
 }
 
 export async function runBatch(jobs: BatchJob[], authorize: (job: BatchJob) => Promise<void>,
