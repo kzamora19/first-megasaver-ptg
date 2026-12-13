@@ -137,7 +137,7 @@ export function buildBatchPlan(
   if (operations.includes("ptg-catalog")) {
     const rows: CatalogItem[] = isolated.ptgRows;
     if (!rows.length || rows.some(row => !row.barcode || !row.description || !row.brand || !row.category || !row.sub_category)) {
-      issues.push({ severity: isolated.partial && deferred.some(row => row.destination === "PTG Product Master") ? "WARNING" : "ERROR", message: "No complete PTG Product Master rows are ready. Review the deferred products and their missing fields." });
+      issues.push({ severity: isolated.partial && deferred.some(row => row.destination === "PTG Product Master") ? "WARNING" : "ERROR", message: isolated.partial ? "No complete PTG Product Master rows are ready. Review the deferred products and their missing fields." : "PTG Product Master needs a barcode, description, brand, category and subcategory on every included product." });
     } else {
       for (let index = 0; index < rows.length; index += 1000) {
         const catalog = rows.slice(index, index + 1000).map(({ barcode, description, brand, category, sub_category }) =>
