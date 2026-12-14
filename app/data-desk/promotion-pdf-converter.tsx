@@ -156,8 +156,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     const active = jobs.some(job => job.key === currentJob);
     const status = memo.state === "duplicate" ? "Duplicate file" : memo.state === "reference" ? "Reference only" : memo.state === "failed" ? "Failed" : memo.state === "empty" ? "Needs review" :
       !selected ? "Excluded" : !review ? "Awaiting review" : active ? "Importing" : unconfirmed ? "Verify result" :
-      added + skipped > 0 && (ready > 0 || errors.length > 0 || memo.notes > 0) ? "Partial" :
-      blocked ? "Failed" : ready ? "Ready" : errors.length || memo.notes ? "Needs review" : added ? "Imported" : skipped ? "Skipped" : "No selected offers";
+      added + skipped > 0 && (ready > 0 || errors.length > 0 || blocked > 0) ? "Partial" :
+      blocked ? "Failed" : ready ? "Ready" : errors.length ? "Needs review" : added + skipped > 0 && memo.notes > 0 ? "Imported with notes" : added ? "Imported" : skipped ? "Skipped" : memo.notes ? "Needs review" : "No selected offers";
     const campaign = (destinations.campaignOverrides[memo.digest] ?? destinations.campaign).trim();
     const period = [memo.validFrom || destinations.start, memo.validTo || destinations.end].filter(Boolean).join(" to ");
     const scopes = [...new Set([...jobs.map(job => job.scope),...errors.map(item => item.destination),...prior.map(item => item.destination)])];
@@ -373,7 +373,10 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         const offers=job.sales.params.p_offers as {p_components?:{barcode:string}[]}[]|undefined;
         const componentCodes=new Set((offers??[]).flatMap(offer=>(offer.p_components??[]).map(part=>part.barcode)));
         await syncReviewedSrps(sales,(review.srpRepairs??[]).filter(row=>row.branch_id===job.sales?.params.p_branch&&componentCodes.has(row.barcode)));
-        const { data, error } = await sales.client.rpc(job.sales.rpc, job.sales.params);
+        let { data, error } = await sales.client.rpc(job.sales.rpc, job.sales.params);
+        // SQLSTATE 57014 is a canceled statement: its transaction did not commit.
+        // Retry once only, and never blindly retry a transport/unknown outcome.
+        if (error?.code === "57014") ({ data, error } = await sales.client.rpc(job.sales.rpc, job.sales.params));
         if (error) {
           if (/^[0-9A-Z]{5}$/.test(error.code ?? "")) return { state: "blocked", detail: error.message };
           throw new Error(error.message);
@@ -424,11 +427,11 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
                 </details>}
               </td>
               <td style={{padding:8}}>{row.memo.rows}<div><small>{review ? row.added+" saved · "+row.skipped+" skipped" : ""}</small></div></td>
-              <td style={{padding:8}}><strong style={{color:row.status==="Imported"?"#15803d":row.status==="Failed"?"#b91c1c":["Partial","Verify result","Needs review"].includes(row.status)?"#a16207":undefined}}>{row.status}</strong>{row.ready>0 && <div><small>{row.ready} destination rows ready</small></div>}</td>
+              <td style={{padding:8}}><strong style={{color:row.status==="Imported"?"#15803d":row.status==="Failed"?"#b91c1c":["Partial","Verify result","Needs review"].includes(row.status)?"#a16207":undefined}}>{row.status}</strong>{row.ready>0 && <div><small>{row.ready} destination rows pending</small></div>}{row.errors.length>0 && <div><small>{row.errors.length} validation exceptions · {row.errors[0].reason}</small></div>}{row.blocked>0 && <div><small>{row.jobs.find(job => job.state === "blocked")?.detail || "Destination blocked"}</small></div>}</td>
             </tr>)}</tbody>
           </table>
         </div>
-        <p><small>Product counts are extracted PDF rows; destination counts include each selected branch separately.</small></p>
+        <p><small>Product counts are extracted PDF rows; saved, skipped and pending counts are destination rows, including each selected branch separately. Imported with notes means all planned destination jobs finished, but PDF review notes remain.</small></p>
         {result.reviewCount > 0 && <p>Open the Review sheet for the PDF pages and rows that need attention.</p>}
         <button type="button" className="admin-button" onClick={() => downloadPromotionWorkbook(result.book)}>Download Excel for reference</button>
         <button type="button" className="admin-button" onClick={report}>Download import results</button>
