@@ -225,7 +225,9 @@ const endDate = (period: string) => {
   }
   return "";
 };
+const catalogOnly = (product: Product) => product.price_tag_status === "CATALOG ONLY";
 const displayStatus = (product: Product) => {
+  if (catalogOnly(product)) return "NO PRICE";
   if (product.price_tag_status === "SRP ONLY") return "SRP ONLY";
   if (product.eligible_for_price_tag === true || String(product.price_tag_status || "").toUpperCase().includes("ELIGIBLE")) return "YES";
   if (product.eligible_for_price_tag === false || product.price_tag_status) return "NO";
@@ -640,6 +642,7 @@ export default function ProductSearch({
     }
   }
   function toggleProduct(product: Product, checked: boolean) {
+    if (checked && catalogOnly(product)) return;
     const next = checked
       ? (queue.some(item => item.id === product.id) ? queue : [...queue, product])
       : queue.filter(item => item.id !== product.id);
@@ -650,7 +653,7 @@ export default function ProductSearch({
 
   function toggleVisible(checked: boolean) {
     const next = checked
-      ? [...queue, ...results.filter(product => !queue.some(item => item.id === product.id))]
+      ? [...queue, ...results.filter(product => !catalogOnly(product) && !queue.some(item => item.id === product.id))]
       : queue.filter(item => !results.some(product => product.id === item.id));
     setQueue(next);
     setQueuePage(current => Math.min(current, Math.max(1, Math.ceil(next.length / pageSize))));
@@ -659,7 +662,7 @@ export default function ProductSearch({
 
   function addVisibleBrand() {
     if (!bulkBrand.trim()) return;
-    const { queue: next, matching, additions } = appendVisibleBrandOffers(queue, results, bulkBrand);
+    const { queue: next, matching, additions } = appendVisibleBrandOffers(queue, results.filter(product => !catalogOnly(product)), bulkBrand);
     if (!matching.length) {
       setMessage("No visible products match the selected brand on this page.");
       return;
@@ -1036,7 +1039,7 @@ export default function ProductSearch({
         <div className="legacy-table-frame" aria-busy={loading}>
           <table className="legacy-products-table legacy-search-results-table">
             <thead><tr>
-              <th><input type="checkbox" aria-label="Select all visible products" checked={results.length > 0 && results.every(item => queue.some(queued => queued.id === item.id))} onChange={event => toggleVisible(event.target.checked)} /></th>
+              <th><input type="checkbox" aria-label="Select all visible products" disabled={!results.some(item => !catalogOnly(item))} checked={results.some(item => !catalogOnly(item)) && results.filter(item => !catalogOnly(item)).every(item => queue.some(queued => queued.id === item.id))} onChange={event => toggleVisible(event.target.checked)} /></th>
               <th>Barcode</th><th>Brand</th><th>Model</th><th>SRP</th><th>TAG THIS</th>{inventoryEnabled && <th className="ptg-available-qty">Available Qty</th>}<th>Status</th>
             </tr></thead>
             <tbody>
@@ -1044,12 +1047,12 @@ export default function ProductSearch({
                 className={product.campaign === "SUBDEALER" ? "ptg-search-subdealer" : product.campaign ? "ptg-search-promo" : undefined} onClick={event => {
                 if (!(event.target as HTMLElement).closest("input,button,select")) setActiveProduct(product);
               }}>
-                <td><input type="checkbox" aria-label={["Select", product.brand, product.model, memoInfo(product)?.memo_id].filter(Boolean).join(" ")} checked={queue.some(item => item.id === product.id)} onChange={event => toggleProduct(product, event.target.checked)} /></td>
+                <td><input type="checkbox" aria-label={["Select", product.brand, product.model, memoInfo(product)?.memo_id].filter(Boolean).join(" ")} disabled={catalogOnly(product)} checked={queue.some(item => item.id === product.id)} onChange={event => toggleProduct(product, event.target.checked)} /></td>
                 <td>{product.barcode}</td><td><strong>{product.brand || "—"}</strong></td><td><button className="legacy-product-detail-link" type="button" aria-haspopup="dialog"
                   aria-label={"View product details for " + (product.model || product.barcode)}
                   onClick={() => openProductDetails(product)}>{modelLabel(product)}</button><SearchOfferLabel product={product} /></td>
-                <td className="ptg-srp-amount"><span className="ptg-search-offer-amount">{peso(product.srp)}</span></td>
-                <td className="ptg-tag-this-amount"><span className="ptg-search-offer-amount">{peso(priceNow(product))}</span></td>
+                <td className="ptg-srp-amount"><span className="ptg-search-offer-amount">{catalogOnly(product) ? "" : peso(product.srp)}</span></td>
+                <td className="ptg-tag-this-amount"><span className="ptg-search-offer-amount">{catalogOnly(product) ? "" : peso(priceNow(product))}</span></td>
                 {inventoryEnabled && <td className="ptg-available-qty">{searchStock.rows === results && typeof searchStock.quantities[product.barcode] === "number"
                   ? <button type="button" className="legacy-product-detail-link" aria-haspopup="dialog" aria-label={searchStock.quantities[product.barcode] + " units. Show stock by branch for " + (product.model || product.barcode)}
                     onClick={() => openSearchStock(product)}>{searchStock.quantities[product.barcode]?.toLocaleString("en-PH")}</button>
