@@ -1,4 +1,5 @@
 "use client";
+import { readSharedCatalog, useSharedCatalog } from "@/lib/ptg/shared-catalog.mjs";
 import CampaignReferenceReview from "@/components/campaign-reference-review";
 
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -252,7 +253,9 @@ function CatalogPilot() {
       const expected=checked.map(row=>({...row,barcode:/^\d{1,7}$/.test(row.barcode)?row.barcode.padStart(8,"0"):row.barcode}));
       const evidence=[];
       for(const branch of expectedScope.branches){
-        const {data,error}=await current.from("products").select("barcode,model_description,brand,category,sub_category").eq("branch_id",branch.id).eq("active",true).in("barcode",expected.map(row=>row.barcode));
+        const {data,error}=useSharedCatalog()
+          ? {data:await readSharedCatalog(current,[branch],expected.map(row=>row.barcode)),error:null}
+          : await current.from("products").select("barcode,model_description,brand,category,sub_category").eq("branch_id",branch.id).eq("active",true).in("barcode",expected.map(row=>row.barcode));
         if(error||!Array.isArray(data))throw Error("Authorized Sales Tracker catalog check unavailable.");
         evidence.push({branch:branch.name,rows:reconcileCatalogRows(expected,data.map(row=>({...row,description:row.model_description})))});
       }

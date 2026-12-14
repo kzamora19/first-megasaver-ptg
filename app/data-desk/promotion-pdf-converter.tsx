@@ -1,4 +1,5 @@
 "use client";
+import { readSharedCatalog, useSharedCatalog } from "@/lib/ptg/shared-catalog.mjs";
 
 import { useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -37,10 +38,15 @@ async function syncReviewedSrps(access: Access, repairs: SrpRepair[]) {
   if(!repairs.length)return;
   const codes=[...new Set(repairs.map(row=>normalizeSrpBarcode(row.barcode)))];
   const refs=await readStandardSrps(codes);
-  const current: CatalogProduct[]=[];
+  const current: (CatalogProduct & {legacy_product_id?: string | null})[]=[];
   for(let first=0;first<codes.length;first+=100){
     const batch=codes.slice(first,first+100);
     const variants=[...new Set(batch.flatMap(code=>/^\d{8}$/.test(code)?[code,code.replace(/^0+(?=\d)/,"")]:[code]))];
+    if (useSharedCatalog()) {
+      const rows = await readSharedCatalog(access.client, access.scope.branches, variants);
+      current.push(...rows.map(row => ({...row, brand: row.brand ?? ""})));
+      continue;
+    }
     const {data,error}=await access.client.from("products").select("branch_id,barcode,brand,model_description,srp")
       .in("branch_id",access.scope.branches.map(branch=>branch.id)).in("barcode",variants).eq("active",true);
     if(error)throw new Error("Could not verify current branch SRPs.");
@@ -59,6 +65,13 @@ async function syncReviewedSrps(access: Access, repairs: SrpRepair[]) {
     if(Number(matches[0].srp)===row.srp)continue;
     if(!missingSrp(matches[0].srp)||!planned.some(p=>p.branch_id===row.branch_id&&p.barcode===row.barcode&&p.srp===row.srp))
       throw new Error("Standard SRP conflict. Existing prices have been preserved.");
+    if (useSharedCatalog() && matches[0].legacy_product_id === null) {
+      const {data,error} = await access.client.rpc("catalog_fill_standard_srp", {
+        p_branch: row.branch_id, p_code: row.barcode, p_description: row.model_description, p_srp: row.srp
+      });
+      if (error || Number(data) !== row.srp) throw Error("Shared SRP changed. Review again.");
+      continue;
+    }
     const {data,error}=await access.client.from("products").update({srp:row.srp,updated_at:new Date().toISOString()})
       .eq("branch_id",row.branch_id).eq("barcode",row.barcode).eq("model_description",row.model_description)
       .eq("active",true).or("srp.is.null,srp.eq.0").select("srp");
@@ -143,8 +156,8 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
     const active = jobs.some(job => job.key === currentJob);
     const status = memo.state === "duplicate" ? "Duplicate file" : memo.state === "reference" ? "Reference only" : memo.state === "failed" ? "Failed" : memo.state === "empty" ? "Needs review" :
       !selected ? "Excluded" : !review ? "Awaiting review" : active ? "Importing" : unconfirmed ? "Verify result" :
-      added + skipped > 0 && (ready > 0 || errors.length > 0 || memo.notes > 0) ? "Partial" :
-      blocked ? "Failed" : ready ? "Ready" : errors.length || memo.notes ? "Needs review" : added ? "Imported" : skipped ? "Skipped" : "No selected offers";
+      added + skipped > 0 && (ready > 0 || errors.length > 0 || blocked > 0) ? "Partial" :
+      blocked ? "Failed" : ready ? "Ready" : errors.length ? "Needs review" : added + skipped > 0 && memo.notes > 0 ? "Imported with notes" : added ? "Imported" : skipped ? "Skipped" : memo.notes ? "Needs review" : "No selected offers";
     const campaign = (destinations.campaignOverrides[memo.digest] ?? destinations.campaign).trim();
     const period = [memo.validFrom || destinations.start, memo.validTo || destinations.end].filter(Boolean).join(" to ");
     const scopes = [...new Set([...jobs.map(job => job.scope),...errors.map(item => item.destination),...prior.map(item => item.destination)])];
@@ -281,7 +294,10 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
       const catalog: CatalogProduct[] = [];
       const saved: SavedPromotion[] = [];
       const selectedOffers = result.offers.filter(offer => !excluded.has(offer.id) && !excludedFiles.has(offer.fileDigest));
-      if (access) for (let first = 0; ; first += 1000) {
+      if (access && useSharedCatalog()) {
+        const rows = await readSharedCatalog(access.client, access.scope.branches);
+        catalog.push(...rows.map(row => ({...row, brand: row.brand ?? ""})));
+      } else if (access) for (let first = 0; ; first += 1000) {
         const response = await access.client.from("products").select("branch_id,barcode,brand,model_description,srp")
           .in("branch_id", access.scope.branches.map(branch => branch.id)).eq("active", true)
           .order("branch_id").order("barcode").range(first, first + 999);
@@ -357,7 +373,10 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
         const offers=job.sales.params.p_offers as {p_components?:{barcode:string}[]}[]|undefined;
         const componentCodes=new Set((offers??[]).flatMap(offer=>(offer.p_components??[]).map(part=>part.barcode)));
         await syncReviewedSrps(sales,(review.srpRepairs??[]).filter(row=>row.branch_id===job.sales?.params.p_branch&&componentCodes.has(row.barcode)));
-        const { data, error } = await sales.client.rpc(job.sales.rpc, job.sales.params);
+        let { data, error } = await sales.client.rpc(job.sales.rpc, job.sales.params);
+        // SQLSTATE 57014 is a canceled statement: its transaction did not commit.
+        // Retry once only, and never blindly retry a transport/unknown outcome.
+        if (error?.code === "57014") ({ data, error } = await sales.client.rpc(job.sales.rpc, job.sales.params));
         if (error) {
           if (/^[0-9A-Z]{5}$/.test(error.code ?? "")) return { state: "blocked", detail: error.message };
           throw new Error(error.message);
@@ -408,11 +427,11 @@ export default function PromotionPdfConverter({ verifyPtg, verifySales }: Props)
                 </details>}
               </td>
               <td style={{padding:8}}>{row.memo.rows}<div><small>{review ? row.added+" saved · "+row.skipped+" skipped" : ""}</small></div></td>
-              <td style={{padding:8}}><strong style={{color:row.status==="Imported"?"#15803d":row.status==="Failed"?"#b91c1c":["Partial","Verify result","Needs review"].includes(row.status)?"#a16207":undefined}}>{row.status}</strong>{row.ready>0 && <div><small>{row.ready} destination rows ready</small></div>}</td>
+              <td style={{padding:8}}><strong style={{color:row.status==="Imported"?"#15803d":row.status==="Failed"?"#b91c1c":["Partial","Verify result","Needs review"].includes(row.status)?"#a16207":undefined}}>{row.status}</strong>{row.ready>0 && <div><small>{row.ready} destination rows pending</small></div>}{row.errors.length>0 && <div><small>{row.errors.length} validation exceptions · {row.errors[0].reason}</small></div>}{row.blocked>0 && <div><small>{row.jobs.find(job => job.state === "blocked")?.detail || "Destination blocked"}</small></div>}</td>
             </tr>)}</tbody>
           </table>
         </div>
-        <p><small>Product counts are extracted PDF rows; destination counts include each selected branch separately.</small></p>
+        <p><small>Product counts are extracted PDF rows; saved, skipped and pending counts are destination rows, including each selected branch separately. Imported with notes means all planned destination jobs finished, but PDF review notes remain.</small></p>
         {result.reviewCount > 0 && <p>Open the Review sheet for the PDF pages and rows that need attention.</p>}
         <button type="button" className="admin-button" onClick={() => downloadPromotionWorkbook(result.book)}>Download Excel for reference</button>
         <button type="button" className="admin-button" onClick={report}>Download import results</button>

@@ -212,8 +212,8 @@ export async function planPromotionPdfImport(offers: PromotionPdfOffer[], select
       group.push(offer);
       byMemo.set(offer.fileDigest, group);
     }
-    for (const [fileDigest, offers] of byMemo) for (let index = 0; index < offers.length; index += 500) {
-      const group = offers.slice(index, index + 500);
+    for (const [fileDigest, offers] of byMemo) for (let index = 0; index < offers.length; index += 25) {
+      const group = offers.slice(index, index + 25);
       const first = group[0];
       const payload = group.map(({fileDigest: _digest, campaign: _campaign, memoNumber: _memo, ...offer}) => offer);
       jobs.push({ key: branch.id + "-" + fileDigest + "-" + index, label: group.length + " promo offers · " + first.p_source_name, scope: "Sales Tracker · " + branch.name,
