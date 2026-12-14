@@ -1,4 +1,4 @@
--- Staging candidate: catalog identity without pricing. Existing priced offers and restricted filters retain precedence.
+-- Staging candidate: catalog identity without pricing.
 CREATE OR REPLACE FUNCTION public.ptg_ordered_product_search(p_query text, p_branch_id uuid, p_system_admin boolean, p_page integer, p_stock_barcodes text[], p_promotions_only boolean, p_campaign text, p_regular_only boolean)
  RETURNS jsonb
  LANGUAGE sql
@@ -177,59 +177,7 @@ AS $function$
       and (length(i.needle)<2 or strpos(lower(p.barcode),i.needle)>0
         or strpos(lower(coalesce(p.description,'')),i.needle)>0
         or strpos(lower(coalesce(p.brand,'')),i.needle)>0
-        or (i.needle ~ '^[0-9]+
-    select p.*,
-      length(i.needle) >= 2 and concat_ws(' ', p.sub_category, p.description, p.model) ~* 'SPLIT[ -]+TYPE' as is_split,
-      length(i.needle) >= 2 and concat_ws(' ', p.category, p.sub_category, p.description, p.model)
-        ~* '\m(AIR[ -]*CON(DITIONER|DITIONING)?|SPLIT[ -]+TYPE)\M' as is_aircon,
-      concat_ws(' ', p.description, p.model) ~* '\mOUTDOOR\M' as is_outdoor,
-      upper(coalesce(nullif(p.description, ''), p.model, '')) as model_text
-    from products p cross join input i
-    where p_stock_barcodes is null or public.ptg_srp_barcode_key(p.payload->>'barcode') = any(p_stock_barcodes)
-  ), sort_keys as (
-    select p.*,
-      case when p.is_aircon then
-        public.ptg_aircon_family_key(p.brand, p.model) end as family,
-      case when p.is_aircon then public.ptg_aircon_model_key(p.brand, p.model) end as model_key,
-      case when p.is_aircon then substring(concat_ws(' ', p.description, p.model)
-        from '(?i)\m([0-9]+(?:[.][0-9]+)?)[[:space:]]*HP\y')::numeric end as capacity,
-      case when p.is_aircon then case
-        when p.is_outdoor then 2
-        when p.remarks ~* 'UNIT[ -]+ONLY|WITHOUT[[:space:]]+INSTALLATION|NO[[:space:]]+INSTALLATION' then 1
-        when p.remarks ~* 'INSTALLATION' then 0
-        else 3 end end as installation
-    from aircon_models p
-  ), ordered as (
-    select p.payload, p.is_outdoor, case
-      when p.payload->>'campaign' = '7MBDS' then 2
-      when p.payload->>'campaign' is not null or (p.payload->'price_memos'->>'memo_id') ~ '^PDF-[0-9a-f]{64}$' then 1
-      else 0
-    end as offer_position,
-    row_number() over (order by case when p.is_split then 0 when p.is_aircon then 1 else p.source + 2 end,
-      upper(p.brand), p.family nulls last, p.capacity nulls last, p.model_key nulls last,
-      p.is_outdoor, p.installation nulls last,
-      p.source, upper(p.model), p.id) as position
-    from sort_keys p
-  ), grouped as (
-    select *, min(position) over (partition by public.ptg_srp_barcode_key(payload->>'barcode')) as first_position
-    from ordered
-  ), paged as (
-    -- Exactly five offer rows per search page, rather than five barcodes.
-    -- Keep family, capacity, model and offer ordering unchanged.
-    select *, row_number() over (order by first_position, offer_position, position) as result_position
-    from grouped
-  )
-  select jsonb_build_object('total', coalesce(max(result_position), 0), 'campaigns', (
-      select coalesce(jsonb_agg(distinct m.campaign order by m.campaign), '[]'::jsonb)
-      from scheduled_memos m cross join input i
-      where m.product_count > 0 and m.campaign is not null and i.today between m.opens_on and m.closes_on
-    ), 'products',
-    coalesce(jsonb_agg(payload order by result_position)
-      filter (where result_position between
-      (greatest(1, least(p_page, 1000000)) - 1) * 5 + 1 and greatest(1, least(p_page, 1000000)) * 5), '[]'::jsonb))
-  from paged
-$function$
- and public.ptg_srp_barcode_key(p.barcode)=public.ptg_srp_barcode_key(i.needle)))
+        or (i.needle ~ '^[0-9]+$' and public.ptg_srp_barcode_key(p.barcode)=public.ptg_srp_barcode_key(i.needle)))
       and not exists (select 1 from visible_memo_rows m where public.ptg_srp_barcode_key(m.barcode)=public.ptg_srp_barcode_key(p.barcode))
       and not exists (select 1 from srp_rows s where public.ptg_srp_barcode_key(s.barcode)=public.ptg_srp_barcode_key(p.barcode))
   ), aircon_models as (
@@ -284,6 +232,7 @@ $function$
       (greatest(1, least(p_page, 1000000)) - 1) * 5 + 1 and greatest(1, least(p_page, 1000000)) * 5), '[]'::jsonb))
   from paged
 $function$;
+
 
 CREATE OR REPLACE FUNCTION public.ptg_ordered_product_search_secure(p_query text, p_branch_id uuid, p_system_admin boolean, p_page integer, p_stock_barcodes text[], p_promotions_only boolean, p_campaign text, p_regular_only boolean, p_include_subdealer boolean)
  RETURNS jsonb
@@ -472,60 +421,7 @@ AS $function$
       and (length(i.needle)<2 or strpos(lower(p.barcode),i.needle)>0
         or strpos(lower(coalesce(p.description,'')),i.needle)>0
         or strpos(lower(coalesce(p.brand,'')),i.needle)>0
-        or (i.needle ~ '^[0-9]+
-    select p.*,
-      length(i.needle) >= 2 and concat_ws(' ', p.sub_category, p.description, p.model) ~* 'SPLIT[ -]+TYPE' as is_split,
-      length(i.needle) >= 2 and concat_ws(' ', p.category, p.sub_category, p.description, p.model)
-        ~* '\m(AIR[ -]*CON(DITIONER|DITIONING)?|SPLIT[ -]+TYPE)\M' as is_aircon,
-      concat_ws(' ', p.description, p.model) ~* '\mOUTDOOR\M' as is_outdoor,
-      upper(coalesce(nullif(p.description, ''), p.model, '')) as model_text
-    from products p cross join input i
-    where p_stock_barcodes is null or public.ptg_srp_barcode_key(p.payload->>'barcode') = any(p_stock_barcodes)
-  ), sort_keys as (
-    select p.*,
-      case when p.is_aircon then
-        public.ptg_aircon_family_key(p.brand, p.model) end as family,
-      case when p.is_aircon then public.ptg_aircon_model_key(p.brand, p.model) end as model_key,
-      case when p.is_aircon then substring(concat_ws(' ', p.description, p.model)
-        from '(?i)\m([0-9]+(?:[.][0-9]+)?)[[:space:]]*HP\y')::numeric end as capacity,
-      case when p.is_aircon then case
-        when p.is_outdoor then 2
-        when p.remarks ~* 'UNIT[ -]+ONLY|WITHOUT[[:space:]]+INSTALLATION|NO[[:space:]]+INSTALLATION' then 1
-        when p.remarks ~* 'INSTALLATION' then 0
-        else 3 end end as installation
-    from aircon_models p
-  ), ordered as (
-    select p.payload, p.is_outdoor, case
-      when p.payload->>'campaign' = 'SUBDEALER' and coalesce((p.payload->>'early_print_only')::boolean,false) then 2
-      when p.payload->>'campaign' = '7MBDS' then 2
-      when p.payload->>'campaign' is not null or (p.payload->'price_memos'->>'memo_id') ~ '^PDF-[0-9a-f]{64}$' then 1
-      else 0
-    end as offer_position,
-    row_number() over (order by case when p.is_split then 0 when p.is_aircon then 1 else p.source + 2 end,
-      upper(p.brand), p.family nulls last, p.capacity nulls last, p.model_key nulls last,
-      p.is_outdoor, p.installation nulls last,
-      p.source, upper(p.model), p.id) as position
-    from sort_keys p
-  ), grouped as (
-    select *, min(position) over (partition by public.ptg_srp_barcode_key(payload->>'barcode')) as first_position
-    from ordered
-  ), paged as (
-    -- Exactly five offer rows per search page, rather than five barcodes.
-    -- Keep family, capacity, model and offer ordering unchanged.
-    select *, row_number() over (order by first_position, offer_position, case when payload->>'campaign'='SUBDEALER' and coalesce((payload->>'early_print_only')::boolean,false) then payload->>'selling_starts_on' end nulls last, position) as result_position
-    from grouped
-  )
-  select jsonb_build_object('total', coalesce(max(result_position), 0), 'campaigns', (
-      select coalesce(jsonb_agg(distinct m.campaign order by m.campaign), '[]'::jsonb)
-      from scheduled_memos m cross join input i
-      where m.product_count > 0 and m.campaign is not null and i.today between m.opens_on and m.closes_on
-    ), 'products',
-    coalesce(jsonb_agg(payload order by result_position)
-      filter (where result_position between
-      (greatest(1, least(p_page, 1000000)) - 1) * 5 + 1 and greatest(1, least(p_page, 1000000)) * 5), '[]'::jsonb))
-  from paged
-$function$
- and public.ptg_srp_barcode_key(p.barcode)=public.ptg_srp_barcode_key(i.needle)))
+        or (i.needle ~ '^[0-9]+$' and public.ptg_srp_barcode_key(p.barcode)=public.ptg_srp_barcode_key(i.needle)))
       and not exists (select 1 from visible_memo_rows m where public.ptg_srp_barcode_key(m.barcode)=public.ptg_srp_barcode_key(p.barcode))
       and not exists (select 1 from srp_rows s where public.ptg_srp_barcode_key(s.barcode)=public.ptg_srp_barcode_key(p.barcode))
   ), aircon_models as (
