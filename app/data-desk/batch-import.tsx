@@ -56,7 +56,8 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
   const [parsers, setParsers] = useState<Awaited<ReturnType<typeof loadBatchEngine>>>();
   const included = sources.filter(source => !disabledSources.includes(source.file.name));
   const sheets = included.flatMap(source => source.sheets).filter(sheet => !excluded.includes(sheet.id));
-  const locations = operations.includes("inventory") ? parsers?.engine.sourceLocations(sheets) ?? [] : [];
+  // Quantity references retain original locations; live branch matches are validated by the shared importer.
+  const locations: string[] = [];
   const inventorySheets = operations.includes("inventory")
     ? sheets.filter(sheet => ["inventory", "serials"].includes(sheet.config.role)) : [];
   const singlePair = inventorySheets.length === 2 &&
@@ -161,13 +162,13 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
       }
       const needed = [...new Set([...selectedSales, ...(operations.includes("ptg-catalog") ? ["catalog" as const] : [])])];
       const [knownProducts, knownStock] = await Promise.all([
-        access && selectedSales.includes("catalog")
+        access && (selectedSales.includes("catalog") || selectedSales.includes("inventory"))
           ? readScope(access.client, "products", "branch_id,barcode,brand,model_description", branchList) : [],
         access && selectedSales.includes("inventory")
           ? readScope(access.client, "inventory_stock", "branch_id,barcode,serialized", branchList) : [],
       ]);
       const preview = needed.length ? engine.prepareImport(sheets, { branches: branchList, operations: needed, asOf, today,
-        locationMap, divisionMap, knownProducts, knownStock }, apis) : undefined;
+        locationMap, divisionMap, knownProducts, knownStock, globalInventory: selectedSales.includes("inventory") }, apis) : undefined;
       const memos = [];
       if (operations.includes("ptg-memos")) {
         for (const source of included) {
@@ -295,6 +296,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
         })}</label></p>)}
         {inventorySheets.length > 0 && <fieldset>
           <legend>Inventory snapshot and coverage</legend>
+          <p>All quantity locations, including warehouses and caravans, retain their original identity. Only complete, matched branch reports with the same confirmed snapshot time can replace live branch stock and serials. Other branch stock remains unchanged.</p>
           {singlePair ? <>
             <ul>{inventorySheets.map(sheet => <li key={sheet.id}>
               {sheet.file} · Printed timestamp {sheet.reportDate ? sheet.reportDate.slice(0, 19).replace("T", " ") : "unavailable"}
@@ -308,7 +310,7 @@ export default function BatchImport({ tool, verifyPtg, verifySales }: Props) {
             <p><strong>{sheet.file} · {sheet.name}</strong></p>
             <p><label>Snapshot time (Philippine time) <input type="datetime-local" step="1" value={sheet.config.reportDate.slice(0, 19)}
               onChange={event => configure(sheet.id, { reportDate: snapshotTime(event.target.value) })} /></label></p>
-            <p><label><input type="checkbox" checked={sheet.config.complete} onChange={event => configure(sheet.id, { complete: event.target.checked })} /> Report is complete for its included branches</label></p>
+            <p><label><input type="checkbox" checked={sheet.config.complete} onChange={event => configure(sheet.id, { complete: event.target.checked })} /> Report is complete for its included inventory locations</label></p>
           </div>)}
         </fieldset>}
         <p><button className="admin-button" type="button" disabled={!operations.length || !sheets.length} onClick={() => void prepare()}>Extract and review</button></p>
