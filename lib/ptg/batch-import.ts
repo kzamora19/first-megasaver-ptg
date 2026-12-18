@@ -46,7 +46,7 @@ export type Engine = {
   sourceLocations(sheets: Sheet[]): string[];
   prepareImport(sheets: Sheet[], options: {
     branches: Branch[]; operations: SalesOperation[]; locationMap: Record<string, string>; divisionMap: Record<string, string>;
-    asOf: string; today: string; knownProducts?: unknown[]; knownStock?: unknown[];
+    asOf: string; today: string; knownProducts?: unknown[]; knownStock?: unknown[]; globalInventory?: boolean;
   }, apis: unknown): SalesPreview;
   createImportJobs(preview: SalesPreview, uuid: () => string): SalesJob[];
   executeImportJobs(jobs: SalesJob[], rpc: (name: string, params: Record<string, unknown>) => PromiseLike<unknown>): Promise<unknown>;
@@ -111,14 +111,15 @@ export function buildBatchPlan(
   if (sales.length && preview?.valid) {
     const allowed = { catalog: "import_unified_products", sales: "import_unified_sales_history",
       daily: "import_daily_history_with_payments", inventory: "import_unified_inventory" };
-    const permitted = new Set(sales.map(operation => allowed[operation as SalesOperation]));
+    const permitted = new Set<string>(sales.map(operation => allowed[operation as SalesOperation]));
+    if (sales.includes("inventory")) permitted.add("import_ptg_location_quantities");
     for (const [index, job] of engine.createImportJobs(preview, uuid).filter(job => permitted.has(job.rpc)).entries()) {
       const name = (id: unknown) => branches.find(branch => branch.id === id)?.name;
       const id = job.params.p_branch;
       const entries = job.params.p_sales as { branch_id?: string }[] | undefined;
       const inventory = job.rpc === "import_unified_inventory";
       const stock = job.params.p_items as { quantity?: number; serials?: unknown[] }[] | undefined;
-      const scope = job.rpc === "import_unified_products" ? branches.map(branch => branch.name).join(", ")
+      const scope = job.rpc === "import_ptg_location_quantities" ? "All original inventory locations · quantity reference only" : job.rpc === "import_unified_products" ? branches.map(branch => branch.name).join(", ")
         : id ? name(id) ?? "Unknown branch"
         : [...new Set((entries ?? []).map(row => name(row.branch_id)))].filter(Boolean).join(", ");
       const label = inventory && stock ? "Replace inventory · " + stock.length + " products · " +
@@ -129,7 +130,7 @@ export function buildBatchPlan(
         target: "sales", state: "pending", sales: job });
     }
     for (const operation of sales) {
-      if (!jobs.some(job => job.sales?.rpc === allowed[operation as SalesOperation])) {
+      if (!jobs.some(job => job.sales?.rpc === allowed[operation as SalesOperation] || (operation === "inventory" && job.sales?.rpc === "import_ptg_location_quantities"))) {
         issues.push({ severity: isolated.partial && operation === "catalog" && deferred.some(row => row.destination === "Sales Tracker") ? "WARNING" : "ERROR", message: "No usable Sales Tracker records were found for the selected " + operation + " import." });
       }
     }
